@@ -260,6 +260,8 @@ type SettingsSectionId = "appearance" | "audio" | "shortcuts" | "voice_commands"
 const SIDEBAR_DEFAULT_WIDTH = 280;
 // Width of the collapsed sidebar (a rail of icons).
 const SIDEBAR_RAIL_WIDTH = 68;
+// Below this width the sidebar stays folded to its rail (same breakpoint as the narrow rules in index.css).
+const NARROW_VIEWPORT_QUERY = "(max-width: 700px)";
 const INSP_DEFAULT_WIDTH = 282;
 const INSP_MIN_WIDTH = 240;
 const INSP_MAX_WIDTH = 480;
@@ -319,9 +321,21 @@ export const Dashboard: React.FC = () => {
     // 248 was the old default (kept by its double-click reset): it cut the longest labels.
     return w >= 200 && w <= 340 && w !== 248 ? w : SIDEBAR_DEFAULT_WIDTH;
   });
-  const [sideCollapsed, setSideCollapsed] = useState<boolean>(
+  const [sideCollapsedPref, setSideCollapsed] = useState<boolean>(
     () => localStorage.getItem("kaona_side_collapsed") === "1"
   );
+  // Narrow window (phone width): the sidebar always shows as the icon rail, whatever the saved choice.
+  const [narrowViewport, setNarrowViewport] = useState<boolean>(
+    () => typeof window.matchMedia === "function" && window.matchMedia(NARROW_VIEWPORT_QUERY).matches
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia(NARROW_VIEWPORT_QUERY);
+    const onChange = () => setNarrowViewport(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  const sideCollapsed = sideCollapsedPref || narrowViewport;
   const toggleSideCollapsed = React.useCallback(() => {
     setSideCollapsed((prev) => {
       const next = !prev;

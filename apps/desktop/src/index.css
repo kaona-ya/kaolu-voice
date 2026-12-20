@@ -1847,3 +1847,48 @@ html[data-theme="light"] .k-seg[data-wrap] > button[aria-checked="true"], html[d
   transition: left .34s cubic-bezier(.22, 1, .36, 1), top .34s cubic-bezier(.22, 1, .36, 1);
 }
 @media (prefers-reduced-motion: reduce) { .k-tour__hole, .k-tour__card { transition: none; } }
+
+/* ─── Narrow window (phone width): icon rail, one content column, 44 px touch targets ─── */
+@media (max-width: 700px) {
+  .kaona-shell,
+  .kaona-shell.has-insp {
+    grid-template-columns: var(--side-w, 68px) minmax(0, 1fr);
+    gap: 6px;
+    padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  }
+  .kaona__insp {
+    display: none;
+  }
+  .kaona__main,
+  .kaona-shell.has-insp .kaona__main {
+    padding: 20px 12px 24px;
+  }
+  .kaona-shell.is-rail .nav__item,
+  .kaona-shell.is-rail .side__foot .nav__item {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .kaona-shell.is-rail .side-iconbtn {
+    width: 44px;
+    height: 44px;
+  }
+  /* Rows of controls wrap instead of running past the edge; controls are at least 44 px tall. */
+  .kaona__main .flex:not(.flex-col):not(.flex-nowrap) {
+    flex-wrap: wrap;
+  }
+  .kaona__main :is(button, select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])) {
+    min-height: 44px;
+    max-width: 100%;
+  }
+  /* Lists of choices (languages, themes) use two columns so that names are not cut. */
+  .kaona__main .grid.grid-cols-3,
+  .kaona__main .grid.grid-cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* The rail cannot be unfolded at this width: its toggle would do nothing. */
+  .kaona-shell .side-fold {
+    display: none;
+  }
+}
