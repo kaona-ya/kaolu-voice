@@ -7,9 +7,9 @@ Production Android application for **Kaolu Voice**, featuring a **Draggable Floa
 ## Key Capabilities
 
 1. **Draggable Floating Overlay Dictation Bubble (`KaonaOverlayBubbleService`)**
-   - Uses `TYPE_APPLICATION_OVERLAY` with `FLAG_NOT_FOCUSABLE` so tapping the floating Kaona Orb **never steals focus or closes Gboard / Samsung Keyboard / SwiftKey**.
+   - Uses `TYPE_APPLICATION_OVERLAY` with `FLAG_NOT_FOCUSABLE` so tapping the floating Kaolu Orb **never steals focus or closes Gboard / Samsung Keyboard / SwiftKey**.
    - **Collapsed Idle Orb (`~54dp`)**: Smooth drag anywhere on screen with magnetic edge-snap animation (`ValueAnimator`) and persistent screen position.
-   - **Expanded Live Capsule**: Animated Kaona Orb + Target App chip (e.g. `WhatsApp`) + live timer + **16-bar real-time voice spectrum (`WaveformBarsView`)** + tactile **Stop (`■`)** & **Cancel (`✕`)** controls.
+   - **Expanded Live Capsule**: Animated Kaolu Orb + Target App chip (e.g. `WhatsApp`) + live timer + **16-bar real-time voice spectrum (`WaveformBarsView`)** + tactile **Stop (`■`)** & **Cancel (`✕`)** controls.
    - **Post-Dictation Auto-Learn Toast (`12s`)**: Automatically detects when you edit a proper noun or URL within 45s of dictating and surfaces a 1-tap `📖 orig → corr [+ Dico] [✕]` learning bar.
 
 2. **Universal Direct Cursor Text Injector (`KaonaAccessibilityInjectorService`)**
@@ -23,7 +23,7 @@ Production Android application for **Kaolu Voice**, featuring a **Draggable Floa
 
 4. **Kaolu Account Cloud Sync & Bubble Appearance Studio**
    - Passwordless Magic Link sign-in (the address set in `kaona.apiUrl`, e.g. `https://api.example.com`) syncing dictionary, voice snippets, notes, history, and **automatic ContinuityMic PC pairing** (`kaonaspeech://pair?...` deep link also supported).
-   - **5 Surface Materials** (`Deep OLED`, `Dark Studio`, `Glassmorphism`, `Translucent Air`, `Frosted Light`), `20%–100%` opacity, **6 Accent Palettes**, ambient halo glow, `.kaona-backup` JSON export/import, **15 official Kaona languages** (`kaona:locale` with automatic OS detection, English fallback, and Arabic RTL), and centralized bug reporting to the Kaona team.
+   - **5 Surface Materials** (`Deep OLED`, `Dark Studio`, `Glassmorphism`, `Translucent Air`, `Frosted Light`), `20%–100%` opacity, **6 Accent Palettes**, ambient halo glow, `.kaona-backup` JSON export/import, **15 official Kaolu languages** (`kaona:locale` with automatic OS detection, English fallback, and Arabic RTL), and centralized bug reporting to the Kaona team.
 
 ---
 
@@ -75,4 +75,4 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
    - **Microphone** (16 kHz voice capture)
    - **Floating Bubble Overlay** (*Display over other apps*)
    - **Direct Cursor Injection** (*Accessibility → Installed apps → Kaolu Voice — Direct Cursor Dictation*)
-3. Tap **◉ Launch Floating Bubble** — open WhatsApp, Messages, Slack, or Chrome, tap any text input so your normal keyboard appears, and tap the floating **Kaona Orb** to dictate!
+3. Tap **◉ Launch Floating Bubble** — open WhatsApp, Messages, Slack, or Chrome, tap any text input so your normal keyboard appears, and tap the floating **Kaolu Orb** to dictate!
