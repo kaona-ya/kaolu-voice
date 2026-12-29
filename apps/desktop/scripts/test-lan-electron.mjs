@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import { testEnv } from '../../../scripts/test-env.mjs';
 
 const require = createRequire(import.meta.url);
 let bin = process.env.ELECTRON_BIN;
@@ -23,5 +24,5 @@ const files = fs
   .readdirSync('tests')
   .filter((f) => /^(lan-.*|qr-bridge)\.test\.mjs$/.test(f))
   .map((f) => `tests/${f}`);
-const r = spawnSync(bin, ['--test', ...files], { stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+const r = spawnSync(bin, ['--test', ...files], { stdio: 'inherit', env: testEnv({ ELECTRON_RUN_AS_NODE: '1' }) });
 process.exit(r.status === null ? 1 : r.status);

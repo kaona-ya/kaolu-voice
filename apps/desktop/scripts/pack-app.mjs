@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Packs a staged Kaona Flow app into resources/app.asar and sets the Electron fuses.
+// Packs a staged Kaolu Voice app into resources/app.asar and sets the Electron fuses.
 // Called by installer/build_win_release.ps1, installer/build_linux_release.sh and
 // apps/macos/build_full_app.sh, after the Electron runtime and resources/app are staged and
 // BEFORE any code signing (flipping a fuse rewrites the binary).
 //
-//   node scripts/pack-app.mjs pack   <resources dir> <electron binary | Kaona Speech.app>
-//   node scripts/pack-app.mjs verify <resources dir> <electron binary | Kaona Speech.app>
+//   node scripts/pack-app.mjs pack   <resources dir> <electron binary | Kaolu Voice.app>
+//   node scripts/pack-app.mjs verify <resources dir> <electron binary | Kaolu Voice.app>
 //
 // pack:   resources/app -> resources/app.asar (icons unpacked: the Windows shell reads the
 //         taskbar icon path itself, outside Electron), removes resources/app, flips the fuses.
@@ -87,7 +87,21 @@ function readMacIntegrity(app) {
 }
 
 const UNPACK = "*.{ico,png,icns}";
-const REQUIRED = ["/package.json", "/electron/main.cjs", "/electron/preload.cjs", "/electron/window-security.cjs", "/dist/index.html"];
+const REQUIRED = ["/package.json", "/electron/main.cjs", "/electron/brand.json", "/electron/preload.cjs", "/electron/window-security.cjs", "/dist/index.html"];
+
+/** Entries of the archive, as "/dir/file" with forward slashes on every OS. */
+export function asarEntries(asar) {
+  return listPackage(asar, { isPack: false }).map((f) => f.replace(/\\/g, "/"));
+}
+
+/**
+ * A file of the archive, named "dir/file" with forward slashes. @electron/asar walks the
+ * folders by splitting on the OS separator: on Windows "electron/lan/x.cjs" stays one name
+ * and is not found, so the name is given back with that separator.
+ */
+export function readAsarFile(asar, rel) {
+  return extractFile(asar, rel.split("/").join(path.sep));
+}
 
 function fail(msg) {
   console.error(`pack-app: ${msg}`);
@@ -113,12 +127,12 @@ async function verify(resDir, exe) {
   if (!fs.existsSync(asar)) fail("no app.asar");
   if (fs.existsSync(path.join(resDir, "app"))) fail("resources/app is still there");
   if (fs.existsSync(path.join(resDir, "default_app.asar"))) fail("default_app.asar is still there");
-  const files = listPackage(asar, { isPack: false }).map((f) => f.replace(/\\/g, "/"));
+  const files = asarEntries(asar);
   for (const f of REQUIRED) if (!files.includes(f)) fail(`${f} missing from app.asar`);
   const ours = fs.readFileSync(new URL("../electron/window-security.cjs", import.meta.url));
-  if (!extractFile(asar, "electron/window-security.cjs").equals(ours)) fail("window-security.cjs in app.asar differs from apps/desktop/electron");
+  if (!readAsarFile(asar, "electron/window-security.cjs").equals(ours)) fail("window-security.cjs in app.asar differs from apps/desktop/electron");
   for (const f of files.filter((x) => x.startsWith("/electron/") && x.endsWith(".cjs"))) {
-    const src = extractFile(asar, f.slice(1)).toString("utf8");
+    const src = readAsarFile(asar, f.slice(1)).toString("utf8");
     if (/bridgePort|localBridgeUrl\s*[,:=]|https?:\/\/127\.0\.0\.1:18769/.test(src)) fail(`${f} still points at Capture's port 18769`);
   }
   const icon = process.platform === "win32" ? "icon.ico" : "icon.png";

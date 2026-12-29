@@ -1,7 +1,18 @@
 import { WebDictation, isWebDemo, webApiFetch } from "./webDictation";
+import { resolveEnginePort } from "./enginePort";
+export { DEFAULT_ENGINE_PORT, resolveEnginePort } from "./enginePort";
 
-export const ENGINE_HTTP = "http://127.0.0.1:18765";
-export const ENGINE_WS = "ws://127.0.0.1:18765/ws";
+function electronEnginePort(): unknown {
+  try {
+    return typeof window !== "undefined" ? window.kaonaElectron?.getEnginePort?.() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const ENGINE_PORT = resolveEnginePort(electronEnginePort());
+export const ENGINE_HTTP = `http://127.0.0.1:${ENGINE_PORT}`;
+export const ENGINE_WS = `ws://127.0.0.1:${ENGINE_PORT}/ws`;
 
 // The engine requires its local token. The Electron main process reads it from the
 // user's profile and also adds it to every request to the engine; the renderer sends it too.
@@ -42,7 +53,7 @@ export function openEngineSocket(): WebSocket {
   return ws;
 }
 
-// ─── Web demo dictation (Kaona Studio, src/webDictation.ts) ───────────────────
+// ─── Web demo dictation (Kaolu Suite, src/webDictation.ts) ───────────────────
 let webDictationSingleton: WebDictation | null | undefined;
 
 /** The browser's dictation in the web demo, null in the desktop app. */
@@ -82,6 +93,7 @@ declare global {
   interface Window {
     kaonaElectron?: {
       getEngineToken?: () => string;
+      getEnginePort?: () => number;
       getPathForFile?: (file: File) => string;
       getSystemLocale?: () => string;
       setUiLanguage?: (lang: string) => void;
@@ -121,6 +133,12 @@ declare global {
       };
       /** Microsoft Store (MSIX) build: the Store updates the app. */
       windowsStore?: boolean;
+      /** Version de l'appli (app.getVersion), sans le moteur. */
+      appVersion?: string;
+      /** Windows, Linux : la page de l'appli, quand le moteur qui installe n'est pas là. */
+      openDownloadPage?: () => Promise<boolean>;
+      /** Aucun réglage enregistré : le moteur n'a jamais tourné sur ce poste. */
+      engineNeverRan?: () => Promise<boolean>;
       engineSetup?: {
         getState: () => Promise<EngineSetupState>;
         start: () => Promise<EngineSetupState>;
@@ -134,7 +152,7 @@ declare global {
   }
 }
 
-// ─── Kaona Clipboard (electron/clipboard-hub.cjs) ───
+// ─── Kaolu Clipboard (electron/clipboard-hub.cjs) ───
 export type ClipboardExpiry = "24h" | "7d" | "30d" | "forever";
 
 export interface ClipboardItemView {
@@ -145,11 +163,9 @@ export interface ClipboardItemView {
   fileName?: string;
   mimeType?: string;
   thumbnailDataUrl?: string;
-  shareUrl?: string;
-  cloudSynced: boolean;
+  /** The running hub serves this item on the local network: its link can be copied. */
+  hasLink: boolean;
   expiresIn?: ClipboardExpiry;
-  /** The date the relay gave the share (ISO), when it sent one. */
-  expiresAt?: string;
   deviceName?: string;
   sizeBytes: number;
   pinned: boolean;
@@ -181,8 +197,6 @@ export interface ClipboardHubView {
   lanPort: number;
   dropUrl: string;
   qrSvg: string;
-  iphoneHubUrl: string;
-  iphoneQrSvg: string;
 }
 
 export interface ClipboardState {
@@ -191,16 +205,13 @@ export interface ClipboardState {
   hubRunning: boolean;
   devices: ClipboardDevicesView;
   defaultExpiry: ClipboardExpiry;
-  strictLocal: boolean;
-  syncKeyLocked: boolean;
-  /** "ABCD-1234": first 8 hex digits of the relay key's SHA-256 (the phones show the same). */
-  syncKeyFingerprint?: string;
   hub: ClipboardHubView | null;
   items: ClipboardItemView[];
 }
 
 export interface KaonaClipboardBridge {
-  getState: () => Promise<ClipboardState>;
+  /** `opened`: the panel is being opened, so the phone's QR code gets a new address. */
+  getState: (opened?: boolean) => Promise<ClipboardState>;
   setHubEnabled: (enabled: boolean) => Promise<ClipboardState>;
   setExpiry: (expiry: ClipboardExpiry) => Promise<ClipboardState>;
   addText: (text: string) => Promise<{ ok: boolean; copied?: boolean; error?: string }>;
@@ -210,7 +221,6 @@ export interface KaonaClipboardBridge {
   togglePin: (id: string) => Promise<{ ok: boolean }>;
   copyLink: (id: string) => Promise<{ ok: boolean }>;
   sendToPeer: (itemId: string, peerId: string) => Promise<{ ok: boolean; refused?: boolean; canceled?: boolean; error?: string }>;
-  syncCloud: () => Promise<{ ok: boolean; importedCount?: number; strictLocal?: boolean }>;
   pairStart: (mode: "qr" | "code") => Promise<{ ok: boolean; error?: string }>;
   pairCancel: () => Promise<{ ok: boolean }>;
   /** Copies the pairing link; it leaves the clipboard when the pairing window ends. */
@@ -218,12 +228,8 @@ export interface KaonaClipboardBridge {
   pairWithLink: (uri: string) => Promise<{ ok: boolean; error?: string }>;
   pairWithCode: (address: string) => Promise<{ ok: boolean; error?: string }>;
   removeDevice: (peerId: string) => Promise<{ ok: boolean; canceled?: boolean; error?: string }>;
-  /** New relay key. `pairingQrSvg` is empty in 100% Local mode. */
-  regenerateKey?: () => Promise<ClipboardState & { pairingQrSvg?: string; error?: string }>;
-  /** Kaona ID signed out or another account: drops the relay token kept by the main process. */
-  resetRelayToken?: () => Promise<{ ok: boolean }>;
   onUpdated: (cb: (items: ClipboardItemView[]) => void) => () => void;
-  /** Clips from another device only (LAN hub, relay). */
+  /** Clips from another device only. */
   onReceived?: (cb: (info: { count: number; deviceName: string }) => void) => () => void;
 }
 

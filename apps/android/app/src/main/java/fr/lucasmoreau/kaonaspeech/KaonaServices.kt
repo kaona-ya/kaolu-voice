@@ -13,17 +13,13 @@ object KaonaServices {
 
     private var injected: Pair<String, String>? = null
 
-    /** Kaona ID account server (`https://host`), or "". */
+    /** Kaolu Account server (`https://host`), or "". */
     val apiBase: String get() = injected?.first ?: origin(BuildConfig.KAONA_API_URL)
 
-    /** Share relay and bug-report relay (`https://host`), or "". */
+    /** Bug-report relay (`https://host`), or "". */
     val relayBase: String get() = injected?.second ?: origin(BuildConfig.KAONA_RELAY_URL)
 
-    /** Host of [relayBase], or "". */
-    val relayHost: String get() = relayBase.removePrefix("https://")
-
     val isApiConfigured: Boolean get() = apiBase.isNotEmpty()
-    val isRelayConfigured: Boolean get() = relayBase.isNotEmpty()
 
     /** Replaces the build's addresses (tests); null goes back to them. */
     fun configure(api: String?, relay: String?) {

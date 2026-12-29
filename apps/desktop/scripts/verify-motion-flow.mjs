@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Kaona Flow: Kaona Kit 1.3.0 gestures in the built dashboard (dist/), in a headless Chrome with
+/* Kaolu Voice: Kaona Kit 1.3.0 gestures in the built dashboard (dist/), in a headless Chrome with
    the sound muted. Adapted from the Kaona Kit's verifier-motion.mjs.
    No dependency: Node 22+ (fetch, WebSocket) and Chrome over CDP.
 
@@ -305,9 +305,11 @@ async function soundChecks() {
   };
   await ev(`localStorage.clear()`);
   await load("normal");
-  await check("versions", `KaonaMotion.version === '1.3.0' && KaonaSons.version === '1.1.0' && typeof KaonaSons.reglages === 'function' && KaonaSons.__groupFilter === true`);
+  await check("versions", `KaonaMotion.version === '1.3.0' && KaonaSons.version === '1.2.0' && KaonaSons.collections() === 'flow' && typeof KaonaSons.reglages === 'function' && KaonaSons.__groupFilter === true`);
   await toSoundSettings();
   await check("one-switch-per-type", `['hover','click','toggles','notify','feedback','windows','dict-start','dict-stop','dict-done','dict-cancel','dict-error'].every((g) => document.querySelector('.ksons__ligne[data-groupe="' + g + '"] > .ktoggle'))`);
+  // Flow's own sounds: the collection, the volume, and the start of a dictation under its own switch
+  await check("own-sounds", `KaonaSons.perso.collection() === 'murmure' && document.querySelector('.ksons__volume') && document.querySelectorAll('.ksons__part').length === 3 && document.querySelector('.ksons__ligne[data-groupe="dict-start"] .ksons__regler') && !document.querySelector('.ksons__ligne[data-groupe="app"]') && KaonaSons.jouerBrut('start') && KaonaSons.jouerBrut('stop')`);
   await check("english-labels", `document.querySelector('.ksons__ligne--general .ksons__titre').textContent === 'Interface sounds' && document.querySelector('.ksons__ligne[data-groupe="hover"] .ksons__titre').textContent === 'Hover (mouse over)'`);
   if (SHOTS) await shot("settings-sounds", await box(".ksons"));
   // a muted type is silent, the other types and the dictation cues still play (the audio is muted in Chrome)
@@ -348,7 +350,7 @@ async function soundChecks() {
   };
   const calmOk = await flips("Reduce animations", `document.documentElement.classList.contains('kaona-calm') && localStorage.getItem('kaona:calm') === '1'`);
   await check("switch-reduce-animations", `${J(calmOk)}`);
-  const coverOk = await flips("Living Cover (Ambient Halo)", `localStorage.getItem('kaona_living_cover') !== '0'`);
+  const coverOk = await flips("Animated background", `localStorage.getItem('kaona_living_cover') === '1'`);
   await check("switch-living-cover", `${J(coverOk)}`);
   // the settings survive a restart (reload, same profile)
   await load("normal");

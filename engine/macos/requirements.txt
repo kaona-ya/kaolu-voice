@@ -1,4 +1,4 @@
-# Kaona Speech engine on macOS (Apple Silicon). Windows-only packages (pywin32, pycaw,
+# Kaolu Voice engine on macOS (Apple Silicon). Windows-only packages (pywin32, pycaw,
 # comtypes, uiautomation, PyAudioWPatch, CUDA) are replaced by engine/macos/*.
 faster-whisper>=1.1.0
 mlx-whisper

@@ -2,7 +2,7 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-APP_NAME="Kaona Speech"
+APP_NAME="Kaolu Voice"
 APP_BUNDLE="$SCRIPT_DIR/build/$APP_NAME.app"
 CONTENTS="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
@@ -18,15 +18,15 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
 <plist version="1.0">
 <dict>
     <key>CFBundleDisplayName</key>
-    <string>Kaona Speech</string>
+    <string>Kaolu Voice</string>
     <key>CFBundleExecutable</key>
-    <string>KaonaSpeechMac</string>
+    <string>KaoluVoiceMac</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>fr.lucasmoreau.kaonaspeech.mac</string>
     <key>CFBundleName</key>
-    <string>Kaona Speech</string>
+    <string>Kaolu Voice</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -38,9 +38,9 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
     <key>LSUIElement</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Kaona Speech utilise le microphone pour la dictée vocale instantanée et le nettoyage IA.</string>
+    <string>Kaolu Voice utilise le microphone pour la dictée vocale instantanée et le nettoyage IA.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Kaona Speech transcrit votre voix directement sur ce Mac, sans l'envoyer sur Internet.</string>
+    <string>Kaolu Voice transcrit votre voix directement sur ce Mac, sans l'envoyer sur Internet.</string>
 </dict>
 </plist>
 EOF
@@ -70,7 +70,7 @@ elif [ -f "$SCRIPT_DIR/icon-mac.png" ]; then
     rm -rf "$ICONSET"
 fi
 
-echo "Compiling Kaona Speech for macOS (arm64)..."
+echo "Compiling Kaolu Voice for macOS (arm64)..."
 # With several files, top-level code (app.run()) is only allowed in main.swift.
 cp "$SCRIPT_DIR/KaonaSpeechMac.swift" "$SCRIPT_DIR/build/main.swift"
 swiftc "$SCRIPT_DIR/build/main.swift" "$SCRIPT_DIR/LocalTranscriber.swift" \
@@ -79,7 +79,7 @@ swiftc "$SCRIPT_DIR/build/main.swift" "$SCRIPT_DIR/LocalTranscriber.swift" \
     -framework AVFoundation \
     -framework Speech \
     -framework ApplicationServices \
-    -o "$MACOS_DIR/KaonaSpeechMac"
+    -o "$MACOS_DIR/KaoluVoiceMac"
 
 # Developer ID when the keychain allows it (a Terminal session on the Mac): macOS then
 # keeps the Accessibility / Microphone permissions from one build to the next. Over SSH
@@ -92,7 +92,7 @@ fi
 # Replace (cp -R onto an existing bundle would nest the new one inside it), and
 # restart the running copy so the new version is the one listening.
 WAS_RUNNING=0
-pgrep -xq KaonaSpeechMac && WAS_RUNNING=1 && pkill -x KaonaSpeechMac && sleep 1
+pgrep -xq KaoluVoiceMac && WAS_RUNNING=1 && pkill -x KaoluVoiceMac && sleep 1
 rm -rf "/Applications/$APP_NAME.app"
 cp -R "$APP_BUNDLE" "/Applications/$APP_NAME.app"
 [ "$WAS_RUNNING" = 1 ] && open "/Applications/$APP_NAME.app"

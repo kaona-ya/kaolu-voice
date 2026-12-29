@@ -1,4 +1,4 @@
-"""Kaona ID : aucune session laissée ouverte et, sans DPAPI ni
+"""Compte Kaolu : aucune session laissée ouverte et, sans DPAPI ni
 trousseau, le jeton reste en mémoire. Sans réseau, sans le trousseau de cet ordinateur."""
 
 import tempfile

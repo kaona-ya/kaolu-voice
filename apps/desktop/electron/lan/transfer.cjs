@@ -26,6 +26,7 @@ const { execFile } = require('child_process');
 const { safeRelPath, collisionKey, displaySafe, numberedName, ensureDirUnder, isInside, PathError } = require('./paths.cjs');
 const { LanError } = require('./channel.cjs');
 const { MAX_CHUNK } = require('./frames.cjs');
+const { extensionBlocked } = require('./share-policy.cjs');
 
 const LIMITS = Object.freeze({
   maxEntries: 10000,
@@ -195,6 +196,9 @@ function validateOffer(msg, { maxEntries = LIMITS.maxEntries } = {}) {
 
 /** What the consent sheet shows (text only, controls and bidi neutralized). */
 function offerSummary(offer, peer) {
+  // what a double-click runs, named first
+  const runs = offer.entries.filter((e) => e.kind !== 'dir' && extensionBlocked(e.rel));
+  const named = [...new Set([...runs, ...offer.entries.slice(0, 10)])];
   return {
     offerId: offer.offerId,
     peer,
@@ -202,7 +206,8 @@ function offerSummary(offer, peer) {
     files: offer.files,
     dirs: offer.dirs,
     totalBytes: offer.totalBytes,
-    names: offer.entries.slice(0, 10).map((e) => displaySafe(e.rel, 160)),
+    names: named.slice(0, 10).map((e) => displaySafe(e.rel, 160)),
+    runs: runs.length,
   };
 }
 

@@ -111,16 +111,16 @@ enum KaonaTranslateL10n {
 
     static func languageFlag(_ lang: KaonaUILanguage) -> String {
         let parts = lang.nativeLabel.split(separator: " ", maxSplits: 1)
-        return parts.first.map(String.init) ?? "🌐"
+        return lang.rawValue.uppercased()
     }
 
     private static let strings: [KaonaUILanguage: [String: String]] = [
         .fr: [
             "nav.title": "Interprète & Lens",
-            "mode.face": "🗣️ Face-à-Face",
-            "mode.lens": "📸 Caméra Lens",
+            "mode.face": "Face-à-Face",
+            "mode.lens": "Caméra Lens",
             "face.fullscreen": "Plein écran",
-            "face.normal_view": "✕ Vue normale",
+            "face.normal_view": "Vue normale",
             "face.flip_180": "↻ 180°",
             "face.landscape": "⇄ Paysage",
             "face.upright": "↑ Portrait",
@@ -137,14 +137,14 @@ enum KaonaTranslateL10n {
             "face.type_prompt": "Écrire un texte à traduire…",
             "face.translate_btn": "Traduire",
             "lens.auto_detect": "Auto-détecter",
-            "lens.freeze": "❄️ Figer",
+            "lens.freeze": "Figer",
             "lens.live": "▶ Direct",
             "lens.import_short": "Photo",
             "lens.paste_short": "Coller",
-            "lens.listen": "🔊 Écouter",
-            "lens.copy": "📋 Copier",
-            "lens.copied": "✓ Copié",
-            "lens.dictate_reply": "🎙️ Dicter une réponse",
+            "lens.listen": "Écouter",
+            "lens.copy": "Copier",
+            "lens.copied": "Copié",
+            "lens.dictate_reply": "Dicter une réponse",
             "lens.stop_reply": "⏹ Terminer la réponse",
             "lens.scanning": "Pointe la caméra vers un menu, panneau ou texte…",
             "lens.detected_label": "TEXTE DÉTECTÉ",
@@ -152,18 +152,18 @@ enum KaonaTranslateL10n {
             "lens.reply_label": "RÉPONSE TRADUITE (COPIÉE)",
             "lens.cam_unavailable_title": "Caméra indisponible ou non autorisée",
             "lens.cam_unavailable_sub": "Importe n’importe quelle photo, menu ou capture d’écran pour traduire instantanément tous les textes en réalité augmentée.",
-            "lens.import_hero": "🖼️ Importer une photo ou capture d’écran",
-            "lens.paste_hero": "📋 Traduire une image du presse-papiers",
+            "lens.import_hero": "Importer une photo ou capture d’écran",
+            "lens.paste_hero": "Traduire une image du presse-papiers",
             "lens.open_settings": "Autoriser la caméra dans Réglages iOS",
             "lens.no_clipboard_img": "Aucune image trouvée dans le presse-papiers.",
             "status.offline_fallback": "Mode hors-ligne (lexique embarqué)"
         ],
         .en: [
             "nav.title": "Translate & Lens",
-            "mode.face": "🗣️ Face-to-Face",
-            "mode.lens": "📸 Camera Lens",
+            "mode.face": "Face-to-Face",
+            "mode.lens": "Camera Lens",
             "face.fullscreen": "Fullscreen",
-            "face.normal_view": "✕ Normal view",
+            "face.normal_view": "Normal view",
             "face.flip_180": "↻ 180°",
             "face.landscape": "⇄ Landscape",
             "face.upright": "↑ Portrait",
@@ -180,14 +180,14 @@ enum KaonaTranslateL10n {
             "face.type_prompt": "Type text to translate…",
             "face.translate_btn": "Translate",
             "lens.auto_detect": "Auto-detect",
-            "lens.freeze": "❄️ Freeze",
+            "lens.freeze": "Freeze",
             "lens.live": "▶ Live",
             "lens.import_short": "Photo",
             "lens.paste_short": "Paste",
-            "lens.listen": "🔊 Listen",
-            "lens.copy": "📋 Copy",
-            "lens.copied": "✓ Copied",
-            "lens.dictate_reply": "🎙️ Dictate reply",
+            "lens.listen": "Listen",
+            "lens.copy": "Copy",
+            "lens.copied": "Copied",
+            "lens.dictate_reply": "Dictate reply",
             "lens.stop_reply": "⏹ Finish reply",
             "lens.scanning": "Point camera at any sign, menu, or document…",
             "lens.detected_label": "DETECTED TEXT",
@@ -195,210 +195,210 @@ enum KaonaTranslateL10n {
             "lens.reply_label": "TRANSLATED REPLY (COPIED)",
             "lens.cam_unavailable_title": "Camera Unavailable or Permission Denied",
             "lens.cam_unavailable_sub": "Import any photo, menu, or screenshot to overlay instant AR translations on every line.",
-            "lens.import_hero": "🖼️ Import Photo or Screenshot",
-            "lens.paste_hero": "📋 Translate Image from Clipboard",
+            "lens.import_hero": "Import Photo or Screenshot",
+            "lens.paste_hero": "Translate Image from Clipboard",
             "lens.open_settings": "Allow Camera in iOS Settings",
             "lens.no_clipboard_img": "No image currently in clipboard.",
             "status.offline_fallback": "Offline phrasebook fallback"
         ],
         .es: [
             "nav.title": "Traductor y Lens",
-            "mode.face": "🗣️ Cara a Cara",
-            "mode.lens": "📸 Cámara Lens",
+            "mode.face": "Cara a Cara",
+            "mode.lens": "Cámara Lens",
             "face.fullscreen": "Pantalla completa",
-            "face.normal_view": "✕ Vista normal",
+            "face.normal_view": "Vista normal",
             "face.landscape": "⇄ Horizontal",
             "face.my_hint": "Toca el micrófono para hablar…",
             "face.partner_hint": "Toca el micrófono para hablar…",
             "lens.auto_detect": "Auto-detectar",
-            "lens.freeze": "❄️ Congelar",
+            "lens.freeze": "Congelar",
             "lens.live": "▶ En vivo",
-            "lens.listen": "🔊 Escuchar",
-            "lens.copy": "📋 Copiar",
-            "lens.dictate_reply": "🎙️ Dictar respuesta",
-            "lens.import_hero": "🖼️ Importar foto o captura",
-            "lens.paste_hero": "📋 Traducir imagen del portapapeles"
+            "lens.listen": "Escuchar",
+            "lens.copy": "Copiar",
+            "lens.dictate_reply": "Dictar respuesta",
+            "lens.import_hero": "Importar foto o captura",
+            "lens.paste_hero": "Traducir imagen del portapapeles"
         ],
         .de: [
             "nav.title": "Übersetzer & Lens",
-            "mode.face": "🗣️ Gespräch",
-            "mode.lens": "📸 Kamera-Lens",
+            "mode.face": "Gespräch",
+            "mode.lens": "Kamera-Lens",
             "face.fullscreen": "Vollbild",
-            "face.normal_view": "✕ Normale Ansicht",
+            "face.normal_view": "Normale Ansicht",
             "face.landscape": "⇄ Querformat",
             "face.my_hint": "Tippe auf das Mikrofon zum Sprechen…",
             "face.partner_hint": "Tippe auf das Mikrofon zum Sprechen…",
             "lens.auto_detect": "Automatisch",
-            "lens.freeze": "❄️ Einfrieren",
+            "lens.freeze": "Einfrieren",
             "lens.live": "▶ Live",
-            "lens.listen": "🔊 Anhören",
-            "lens.copy": "📋 Kopieren",
-            "lens.dictate_reply": "🎙️ Antwort diktieren",
-            "lens.import_hero": "🖼️ Foto oder Screenshot importieren",
-            "lens.paste_hero": "📋 Bild aus Zwischenablage übersetzen"
+            "lens.listen": "Anhören",
+            "lens.copy": "Kopieren",
+            "lens.dictate_reply": "Antwort diktieren",
+            "lens.import_hero": "Foto oder Screenshot importieren",
+            "lens.paste_hero": "Bild aus Zwischenablage übersetzen"
         ],
         .it: [
             "nav.title": "Traduttore & Lens",
-            "mode.face": "🗣️ Faccia a Faccia",
-            "mode.lens": "📸 Fotocamera Lens",
+            "mode.face": "Faccia a Faccia",
+            "mode.lens": "Fotocamera Lens",
             "face.fullscreen": "Schermo intero",
-            "face.normal_view": "✕ Vista normale",
+            "face.normal_view": "Vista normale",
             "face.landscape": "⇄ Orizzontale",
             "face.my_hint": "Tocca il microfono per parlare…",
             "face.partner_hint": "Tocca il microfono per parlare…",
-            "lens.freeze": "❄️ Blocca",
+            "lens.freeze": "Blocca",
             "lens.live": "▶ Live",
-            "lens.listen": "🔊 Ascolta",
-            "lens.copy": "📋 Copia",
-            "lens.dictate_reply": "🎙️ Detta risposta",
-            "lens.import_hero": "🖼️ Importa foto o screenshot",
-            "lens.paste_hero": "📋 Traduci immagine dagli appunti"
+            "lens.listen": "Ascolta",
+            "lens.copy": "Copia",
+            "lens.dictate_reply": "Detta risposta",
+            "lens.import_hero": "Importa foto o screenshot",
+            "lens.paste_hero": "Traduci immagine dagli appunti"
         ],
         .pt: [
             "nav.title": "Tradutor & Lens",
-            "mode.face": "🗣️ Cara a Cara",
-            "mode.lens": "📸 Câmera Lens",
+            "mode.face": "Cara a Cara",
+            "mode.lens": "Câmera Lens",
             "face.fullscreen": "Tela cheia",
-            "face.normal_view": "✕ Visão normal",
+            "face.normal_view": "Visão normal",
             "face.landscape": "⇄ Paisagem",
             "face.my_hint": "Toque no microfone para falar…",
             "face.partner_hint": "Toque no microfone para falar…",
-            "lens.freeze": "❄️ Congelar",
+            "lens.freeze": "Congelar",
             "lens.live": "▶ Ao vivo",
-            "lens.listen": "🔊 Ouvir",
-            "lens.copy": "📋 Copiar",
-            "lens.dictate_reply": "🎙️ Ditar resposta",
-            "lens.import_hero": "🖼️ Importar foto ou captura",
-            "lens.paste_hero": "📋 Traduzir imagem copiada"
+            "lens.listen": "Ouvir",
+            "lens.copy": "Copiar",
+            "lens.dictate_reply": "Ditar resposta",
+            "lens.import_hero": "Importar foto ou captura",
+            "lens.paste_hero": "Traduzir imagem copiada"
         ],
         .nl: [
             "nav.title": "Vertaler & Lens",
-            "mode.face": "🗣️ Gesprek",
-            "mode.lens": "📸 Camera Lens",
+            "mode.face": "Gesprek",
+            "mode.lens": "Camera Lens",
             "face.fullscreen": "Volledig scherm",
-            "face.normal_view": "✕ Normale weergave",
+            "face.normal_view": "Normale weergave",
             "face.my_hint": "Tik op de microfoon om te spreken…",
             "face.partner_hint": "Tik op de microfoon om te spreken…",
-            "lens.freeze": "❄️ Bevries",
+            "lens.freeze": "Bevries",
             "lens.live": "▶ Live",
-            "lens.listen": "🔊 Luister",
-            "lens.copy": "📋 Kopieer",
-            "lens.dictate_reply": "🎙️ Antwoord dicteren"
+            "lens.listen": "Luister",
+            "lens.copy": "Kopieer",
+            "lens.dictate_reply": "Antwoord dicteren"
         ],
         .pl: [
             "nav.title": "Tłumacz i Lens",
-            "mode.face": "🗣️ Rozmowa",
-            "mode.lens": "📸 Kamera Lens",
+            "mode.face": "Rozmowa",
+            "mode.lens": "Kamera Lens",
             "face.fullscreen": "Pełny ekran",
-            "face.normal_view": "✕ Widok normalny",
+            "face.normal_view": "Widok normalny",
             "face.my_hint": "Dotknij mikrofonu, aby mówić…",
             "face.partner_hint": "Dotknij mikrofonu, aby mówić…",
-            "lens.freeze": "❄️ Zatrzymaj",
+            "lens.freeze": "Zatrzymaj",
             "lens.live": "▶ Na żywo",
-            "lens.listen": "🔊 Słuchaj",
-            "lens.copy": "📋 Kopiuj",
-            "lens.dictate_reply": "🎙️ Podyktuj odpowiedź"
+            "lens.listen": "Słuchaj",
+            "lens.copy": "Kopiuj",
+            "lens.dictate_reply": "Podyktuj odpowiedź"
         ],
         .tr: [
             "nav.title": "Çeviri ve Lens",
-            "mode.face": "🗣️ Yüz Yüze",
-            "mode.lens": "📸 Kamera Lens",
+            "mode.face": "Yüz Yüze",
+            "mode.lens": "Kamera Lens",
             "face.fullscreen": "Tam ekran",
-            "face.normal_view": "✕ Normal görünüm",
+            "face.normal_view": "Normal görünüm",
             "face.my_hint": "Konuşmak için mikrofona dokunun…",
             "face.partner_hint": "Konuşmak için mikrofona dokunun…",
-            "lens.freeze": "❄️ Dondur",
+            "lens.freeze": "Dondur",
             "lens.live": "▶ Canlı",
-            "lens.listen": "🔊 Dinle",
-            "lens.copy": "📋 Kopyala",
-            "lens.dictate_reply": "🎙️ Yanıt dikte et"
+            "lens.listen": "Dinle",
+            "lens.copy": "Kopyala",
+            "lens.dictate_reply": "Yanıt dikte et"
         ],
         .ru: [
             "nav.title": "Перевод и Lens",
-            "mode.face": "🗣️ Диалог",
-            "mode.lens": "📸 Камера Lens",
+            "mode.face": "Диалог",
+            "mode.lens": "Камера Lens",
             "face.fullscreen": "Полный экран",
-            "face.normal_view": "✕ Обычный вид",
+            "face.normal_view": "Обычный вид",
             "face.my_hint": "Нажмите на микрофон, чтобы говорить…",
             "face.partner_hint": "Нажмите на микрофон, чтобы говорить…",
-            "lens.freeze": "❄️ Стоп-кадр",
+            "lens.freeze": "Стоп-кадр",
             "lens.live": "▶ Эфир",
-            "lens.listen": "🔊 Слушать",
-            "lens.copy": "📋 Копировать",
-            "lens.dictate_reply": "🎙️ Надиктовать ответ"
+            "lens.listen": "Слушать",
+            "lens.copy": "Копировать",
+            "lens.dictate_reply": "Надиктовать ответ"
         ],
         .ar: [
             "nav.title": "المترجم والعدسة",
-            "mode.face": "🗣️ وجهاً لوجه",
-            "mode.lens": "📸 عدسة الكاميرا",
+            "mode.face": "وجهاً لوجه",
+            "mode.lens": "عدسة الكاميرا",
             "face.fullscreen": "ملء الشاشة",
-            "face.normal_view": "✕ العرض العادي",
+            "face.normal_view": "العرض العادي",
             "face.my_hint": "اضغط على الميكروفون للتحدث…",
             "face.partner_hint": "اضغط على الميكروفون للتحدث…",
-            "lens.freeze": "❄️ تجميد",
+            "lens.freeze": "تجميد",
             "lens.live": "▶ مباشر",
-            "lens.listen": "🔊 استماع",
-            "lens.copy": "📋 نسخ",
-            "lens.dictate_reply": "🎙️ إملاء رد"
+            "lens.listen": "استماع",
+            "lens.copy": "نسخ",
+            "lens.dictate_reply": "إملاء رد"
         ],
         .sv: [
             "nav.title": "Översätt & Lens",
-            "mode.face": "🗣️ Samtal",
-            "mode.lens": "📸 Kamera Lens",
+            "mode.face": "Samtal",
+            "mode.lens": "Kamera Lens",
             "face.fullscreen": "Helskärm",
-            "face.normal_view": "✕ Normal vy",
+            "face.normal_view": "Normal vy",
             "face.my_hint": "Tryck på mikrofonen för att tala…",
             "face.partner_hint": "Tryck på mikrofonen för att tala…",
-            "lens.freeze": "❄️ Frys",
+            "lens.freeze": "Frys",
             "lens.live": "▶ Live",
-            "lens.listen": "🔊 Lyssna",
-            "lens.copy": "📋 Kopiera",
-            "lens.dictate_reply": "🎙️ Diktera svar"
+            "lens.listen": "Lyssna",
+            "lens.copy": "Kopiera",
+            "lens.dictate_reply": "Diktera svar"
         ],
         .ja: [
             "nav.title": "通訳 & レンズ",
-            "mode.face": "🗣️ 対面通訳",
-            "mode.lens": "📸 カメラレンズ",
+            "mode.face": "対面通訳",
+            "mode.lens": "カメラレンズ",
             "face.fullscreen": "全画面表示",
-            "face.normal_view": "✕ 通常表示に戻る",
+            "face.normal_view": "通常表示に戻る",
             "face.landscape": "⇄ 横向き",
             "face.my_hint": "マイクをタップして話す…",
             "face.partner_hint": "マイクをタップして話してください…",
-            "lens.freeze": "❄️ 静止",
+            "lens.freeze": "静止",
             "lens.live": "▶ ライブ",
-            "lens.listen": "🔊 読み上げ",
-            "lens.copy": "📋 コピー",
-            "lens.dictate_reply": "🎙️ 返答を音声入力"
+            "lens.listen": "読み上げ",
+            "lens.copy": "コピー",
+            "lens.dictate_reply": "返答を音声入力"
         ],
         .ko: [
             "nav.title": "통역 & 렌즈",
-            "mode.face": "🗣️ 대면 통역",
-            "mode.lens": "📸 카메라 렌즈",
+            "mode.face": "대면 통역",
+            "mode.lens": "카메라 렌즈",
             "face.fullscreen": "전체 화면",
-            "face.normal_view": "✕ 기본 화면",
+            "face.normal_view": "기본 화면",
             "face.landscape": "⇄ 가로 모드",
             "face.my_hint": "마이크를 눌러 말씀하세요…",
             "face.partner_hint": "마이크를 눌러 말씀하세요…",
-            "lens.freeze": "❄️ 화면 고정",
+            "lens.freeze": "화면 고정",
             "lens.live": "▶ 라이브",
-            "lens.listen": "🔊 듣기",
-            "lens.copy": "📋 복사",
-            "lens.dictate_reply": "🎙️ 답장 음성 입력"
+            "lens.listen": "듣기",
+            "lens.copy": "복사",
+            "lens.dictate_reply": "답장 음성 입력"
         ],
         .zh: [
             "nav.title": "对话翻译与镜头",
-            "mode.face": "🗣️ 面对面翻译",
-            "mode.lens": "📸 相机翻译",
+            "mode.face": "面对面翻译",
+            "mode.lens": "相机翻译",
             "face.fullscreen": "全屏显示",
-            "face.normal_view": "✕ 返回常规视图",
+            "face.normal_view": "返回常规视图",
             "face.landscape": "⇄ 横屏",
             "face.my_hint": "轻点麦克风开始说话…",
             "face.partner_hint": "轻点麦克风开始说话…",
-            "lens.freeze": "❄️ 定格",
+            "lens.freeze": "定格",
             "lens.live": "▶ 实时",
-            "lens.listen": "🔊 朗读",
-            "lens.copy": "📋 复制",
-            "lens.dictate_reply": "🎙️ 语音回复"
+            "lens.listen": "朗读",
+            "lens.copy": "复制",
+            "lens.dictate_reply": "语音回复"
         ]
     ]
 }
@@ -1630,7 +1630,7 @@ public final class KaonaTranslateManager: ObservableObject {
         Task { @MainActor in
             let flushedHint = await self.flushLiveSpeechTaskFast(initialHint: initialHint)
             self.tearDownLocalAudioEngineOnly()
-            // Restore warm standby engine for Kaona Flow Keyboard immediately!
+            // Restore warm standby engine for Kaolu Voice Keyboard immediately!
             _ = FlowAudioDaemon.shared.ensureAudioEngineWarm()
 
             if capturedSamples.count < 3200 && flushedHint.isEmpty {
@@ -2053,7 +2053,7 @@ public final class KaonaTranslateManager: ObservableObject {
         }
 
         let sysPrompt = """
-        You are Kaona Flow's real-time pocket interpreter. Translate the user's message \(sourceClause)into natural, idiomatic \(targetName) (\(targetLang.rawValue)). Preserve tone, politeness, numbers, and names. Output ONLY the translated text with zero explanations or quotes.
+        You are Kaolu Voice's real-time pocket interpreter. Translate the user's message \(sourceClause)into natural, idiomatic \(targetName) (\(targetLang.rawValue)). Preserve tone, politeness, numbers, and names. Output ONLY the translated text with zero explanations or quotes.
         """
 
         let networkAllowed = KaonaOfflinePolicy.shared.allowsNetwork
@@ -2389,7 +2389,7 @@ public struct KaonaTranslateTabView: View {
     @ObservedObject private var offlinePolicy = KaonaOfflinePolicy.shared
 
     private var uiLang: KaonaUILanguage { daemon.uiLanguage }
-    private let kaonaMint = Color(red: 0.56, green: 0.90, blue: 0.84)
+    private let kaonaMint = KaonaTheme.accent
 
     public init() {}
 
@@ -2459,9 +2459,9 @@ public struct KaonaTranslateTabView: View {
     private var ambientBackground: some View {
         LinearGradient(
             colors: [
-                Color(red: 0.04, green: 0.05, blue: 0.07),
-                Color(red: 0.06, green: 0.09, blue: 0.11),
-                Color(red: 0.03, green: 0.04, blue: 0.06)
+                Color(white: 0.053),
+                Color(white: 0.087),
+                Color(white: 0.043)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -2472,43 +2472,39 @@ public struct KaonaTranslateTabView: View {
     private var topModeSwitcherHeader: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    subModeButton(index: 0, label: KaonaTranslateL10n.tr("mode.face", uiLang))
-                    subModeButton(index: 1, label: KaonaTranslateL10n.tr("mode.lens", uiLang))
+                HStack(spacing: 4) {
+                    subModeButton(index: 0, symbol: "person.2.wave.2", label: KaonaTranslateL10n.tr("mode.face", uiLang))
+                    subModeButton(index: 1, symbol: "camera.viewfinder", label: KaonaTranslateL10n.tr("mode.lens", uiLang))
                 }
                 .padding(4)
-                .background(Capsule().fill(Color.white.opacity(0.08)))
-                .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.8))
+                .kaonaGlass(in: Capsule())
 
-            }
-
-            Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                showOfflinePacks = true
-            }) {
-                HStack(spacing: 6) {
+                // Packs hors ligne : un bouton rond dans la même rangée ; l'avion signale le mode strict.
+                Button(action: {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showOfflinePacks = true
+                }) {
                     Image(systemName: offlinePolicy.strictMode ? "airplane" : "arrow.down.circle")
-                    Text(KaonaOfflineL10n.tr("title", uiLang) + (offlinePolicy.strictMode ? " · ON" : ""))
+                        .font(.system(.body, weight: .medium))
+                        .foregroundColor(offlinePolicy.strictMode ? KaonaTheme.accent : Color.white.opacity(0.85))
+                        .frame(width: KaonaTheme.minTouch, height: KaonaTheme.minTouch)
+                        .contentShape(Circle())
                 }
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(offlinePolicy.strictMode ? .black : Color(white: 0.9))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(offlinePolicy.strictMode ? kaonaMint : Color.white.opacity(0.10)))
-                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+                .buttonStyle(.plain)
+                .kaonaGlass(in: Circle(), tint: offlinePolicy.strictMode ? KaonaTheme.accent : nil, interactive: true)
+                .accessibilityLabel(KaonaOfflineL10n.tr("title", uiLang) + (offlinePolicy.strictMode ? " · ON" : ""))
             }
-            .buttonStyle(.plain)
 
             if !manager.statusBanner.isEmpty {
                 Text(manager.statusBanner)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(.caption, weight: .medium))
                     .foregroundColor(.orange)
                     .lineLimit(1)
             }
         }
     }
 
-    private func subModeButton(index: Int, label: String) -> some View {
+    private func subModeButton(index: Int, symbol: String, label: String) -> some View {
         let isSelected = (manager.subMode == index)
         return Button(action: {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -2516,14 +2512,20 @@ public struct KaonaTranslateTabView: View {
                 manager.subMode = index
             }
         }) {
-            Text(label)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundColor(isSelected ? .black : Color(white: 0.84))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .background(
-                    Capsule().fill(isSelected ? kaonaMint : Color.clear)
-                )
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(.footnote, weight: .semibold))
+                Text(label)
+                    .font(.system(.subheadline, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .foregroundColor(isSelected ? .white : Color(white: 0.66))
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 36)
+            .background(
+                Capsule().fill(Color.white.opacity(isSelected ? 0.16 : 0))
+            )
         }
         .buttonStyle(.plain)
     }
@@ -2567,10 +2569,10 @@ public struct KaonaTranslateTabView: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(manager.myLang.nativeLabel)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(.footnote, weight: .semibold))
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(.caption, weight: .bold))
                         .foregroundColor(Color(white: 0.65))
                 }
                 .foregroundColor(.white)
@@ -2584,9 +2586,9 @@ public struct KaonaTranslateTabView: View {
                 manager.swapLanguages()
             }) {
                 Text("⇄")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(.subheadline, weight: .bold))
                     .foregroundColor(kaonaMint)
-                    .frame(width: 34, height: 34)
+                    .kaonaSmallButton(square: true)
                     .background(Circle().fill(Color.white.opacity(0.10)))
             }
             .buttonStyle(.plain)
@@ -2605,10 +2607,10 @@ public struct KaonaTranslateTabView: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(manager.partnerLang.nativeLabel)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(.footnote, weight: .semibold))
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(.caption, weight: .bold))
                         .foregroundColor(Color(white: 0.65))
                 }
                 .foregroundColor(.white)
@@ -2623,9 +2625,9 @@ public struct KaonaTranslateTabView: View {
                 manager.autoSpeakEnabled.toggle()
             }) {
                 Image(systemName: manager.autoSpeakEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(.footnote, weight: .bold))
                     .foregroundColor(manager.autoSpeakEnabled ? .black : Color(white: 0.65))
-                    .frame(width: 34, height: 34)
+                    .kaonaSmallButton(square: true)
                     .background(
                         Circle().fill(
                             manager.autoSpeakEnabled ? kaonaMint : Color.white.opacity(0.09)
@@ -2658,9 +2660,9 @@ public struct KaonaTranslateTabView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text("\(KaonaTranslateL10n.languageFlag(manager.partnerLang)) \(manager.partnerLang.nativeLabel)")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                     }
                     .foregroundColor(kaonaMint)
                     .padding(.horizontal, 10)
@@ -2670,7 +2672,7 @@ public struct KaonaTranslateTabView: View {
 
                 if isPartnerListening {
                     Text(KaonaTranslateL10n.tr("face.listening", manager.partnerLang))
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(.red)
                 } else if manager.isTranslating {
                     ProgressView()
@@ -2684,9 +2686,9 @@ public struct KaonaTranslateTabView: View {
                     manager.speak(manager.partnerText, language: manager.partnerLang, tag: "partner")
                 }) {
                     Image(systemName: isSpeakingPartner ? "stop.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(.footnote, weight: .semibold))
                         .foregroundColor(isSpeakingPartner ? .black : .white)
-                        .frame(width: 34, height: 34)
+                        .kaonaSmallButton(square: true)
                         .background(Circle().fill(isSpeakingPartner ? kaonaMint : Color.white.opacity(0.12)))
                 }
                 .buttonStyle(.plain)
@@ -2697,9 +2699,9 @@ public struct KaonaTranslateTabView: View {
                     manager.enterManualFullscreen(orientation: .upsideDown180)
                 }) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.system(.footnote, weight: .bold))
                         .foregroundColor(.white)
-                        .frame(width: 34, height: 34)
+                        .kaonaSmallButton(square: true)
                         .background(Circle().fill(Color.white.opacity(0.12)))
                 }
                 .buttonStyle(.plain)
@@ -2721,7 +2723,7 @@ public struct KaonaTranslateTabView: View {
                 Spacer()
                 micCircleButton(
                     isRecording: isPartnerListening,
-                    accentColor: Color(red: 0.42, green: 0.78, blue: 0.98),
+                    accentColor: Color(white: 0.718),
                     size: 52
                 ) {
                     manager.toggleVoiceCapture(for: .partner)
@@ -2750,7 +2752,7 @@ public struct KaonaTranslateTabView: View {
                 manager.swapLanguages()
             }) {
                 Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 12.5, weight: .bold))
+                    .font(.system(.footnote, weight: .bold))
                     .foregroundColor(.white)
                     .frame(width: 36, height: 34)
                     .background(Capsule().fill(Color.white.opacity(0.10)))
@@ -2762,9 +2764,9 @@ public struct KaonaTranslateTabView: View {
             }) {
                 HStack(spacing: 5) {
                     Image(systemName: "viewfinder")
-                        .font(.system(size: 12, weight: .bold))
-                    Text("⛶ \(KaonaTranslateL10n.tr("face.fullscreen", uiLang))")
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.system(.caption, weight: .bold))
+                    Text("\(KaonaTranslateL10n.tr("face.fullscreen", uiLang))")
+                        .font(.system(.footnote, weight: .bold))
                         .lineLimit(1)
                 }
                 .foregroundColor(.black)
@@ -2779,7 +2781,7 @@ public struct KaonaTranslateTabView: View {
                 showTypeSheet = true
             }) {
                 Image(systemName: "keyboard")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(.footnote, weight: .semibold))
                     .foregroundColor(.white)
                     .frame(width: 36, height: 34)
                     .background(Capsule().fill(Color.white.opacity(0.10)))
@@ -2792,7 +2794,7 @@ public struct KaonaTranslateTabView: View {
                 manager.clearConversationScreen()
             }) {
                 Image(systemName: "trash")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(.footnote, weight: .semibold))
                     .foregroundColor(Color(white: 0.78))
                     .frame(width: 36, height: 34)
                     .background(Capsule().fill(Color.white.opacity(0.09)))
@@ -2804,10 +2806,10 @@ public struct KaonaTranslateTabView: View {
             }) {
                 HStack(spacing: 4) {
                     Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(.footnote, weight: .semibold))
                     if !manager.conversationTurns.isEmpty {
                         Text("\(manager.conversationTurns.count)")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                     }
                 }
                 .foregroundColor(.white)
@@ -2841,9 +2843,9 @@ public struct KaonaTranslateTabView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text("\(KaonaTranslateL10n.languageFlag(manager.myLang)) \(manager.myLang.nativeLabel)")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                     }
                     .foregroundColor(.white)
                     .padding(.horizontal, 10)
@@ -2853,11 +2855,11 @@ public struct KaonaTranslateTabView: View {
 
                 if isMyListening {
                     Text(KaonaTranslateL10n.tr("face.listening", uiLang))
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(.red)
                 } else if manager.isTranslating {
                     Text(KaonaTranslateL10n.tr("face.translating", uiLang))
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(kaonaMint)
                 }
 
@@ -2871,9 +2873,9 @@ public struct KaonaTranslateTabView: View {
                     }
                 }) {
                     Image(systemName: isSpeakingAny ? "stop.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(.footnote, weight: .semibold))
                         .foregroundColor(isSpeakingAny ? .black : .white)
-                        .frame(width: 34, height: 34)
+                        .kaonaSmallButton(square: true)
                         .background(Circle().fill(isSpeakingAny ? kaonaMint : Color.white.opacity(0.12)))
                 }
                 .buttonStyle(.plain)
@@ -2885,9 +2887,9 @@ public struct KaonaTranslateTabView: View {
                 }) {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                         Text(KaonaTranslateL10n.tr("face.fullscreen", uiLang))
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(.caption, weight: .semibold))
                             .lineLimit(1)
                     }
                     .foregroundColor(.white)
@@ -2912,15 +2914,15 @@ public struct KaonaTranslateTabView: View {
                         }) {
                             HStack(spacing: 6) {
                                 Text(KaonaTranslateL10n.languageFlag(manager.partnerLang))
-                                    .font(.system(size: 12))
+                                    .font(.caption)
                                 Text(manager.partnerText)
-                                    .font(.system(size: 13, weight: .medium))
+                                    .font(.system(.footnote, weight: .medium))
                                     .foregroundColor(kaonaMint)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
                             }
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .kaonaSmallButton()
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(RoundedRectangle(cornerRadius: 11).fill(kaonaMint.opacity(0.11)))
                         }
@@ -3010,7 +3012,7 @@ public struct KaonaTranslateTabView: View {
             let isSpeakingPartner = (manager.speakingTag == "partner")
 
             ZStack {
-                Color(red: 0.03, green: 0.04, blue: 0.06)
+                Color(white: 0.043)
                     .ignoresSafeArea()
 
                 VStack(spacing: 14) {
@@ -3030,9 +3032,9 @@ public struct KaonaTranslateTabView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Text("\(KaonaTranslateL10n.languageFlag(manager.partnerLang)) \(manager.partnerLang.nativeLabel)")
-                                    .font(.system(size: 13, weight: .bold))
+                                    .font(.system(.footnote, weight: .bold))
                                 Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 9.5, weight: .bold))
+                                    .font(.system(.caption, weight: .bold))
                             }
                             .foregroundColor(kaonaMint)
                             .padding(.horizontal, 11)
@@ -3050,10 +3052,10 @@ public struct KaonaTranslateTabView: View {
                             manager.manualOrientation = wasFlipped ? .upright : .upsideDown180
                         }) {
                             Text(KaonaTranslateL10n.tr("face.flip_180", uiLang))
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                                 .foregroundColor(abs(targetMode.degrees - 180) < 1 ? .black : .white)
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
+                                .kaonaSmallButton()
                                 .background(
                                     Capsule().fill(
                                         abs(targetMode.degrees - 180) < 1 ? kaonaMint : Color.white.opacity(0.12)
@@ -3071,10 +3073,10 @@ public struct KaonaTranslateTabView: View {
                             manager.manualOrientation = wasLandscape ? .upright : .landscapeCW90
                         }) {
                             Text(KaonaTranslateL10n.tr("face.landscape", uiLang))
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                                 .foregroundColor(abs(abs(targetMode.degrees) - 90) < 1 ? .black : .white)
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
+                                .kaonaSmallButton()
                                 .background(
                                     Capsule().fill(
                                         abs(abs(targetMode.degrees) - 90) < 1 ? kaonaMint : Color.white.opacity(0.12)
@@ -3087,9 +3089,9 @@ public struct KaonaTranslateTabView: View {
                             manager.speak(primaryDisplay, language: manager.partnerLang, tag: "partner")
                         }) {
                             Image(systemName: isSpeakingPartner ? "stop.fill" : "speaker.wave.2.fill")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(.footnote, weight: .bold))
                                 .foregroundColor(isSpeakingPartner ? .black : .white)
-                                .frame(width: 34, height: 34)
+                                .kaonaSmallButton(square: true)
                                 .background(Circle().fill(isSpeakingPartner ? kaonaMint : Color.white.opacity(0.14)))
                         }
                         .buttonStyle(.plain)
@@ -3101,10 +3103,10 @@ public struct KaonaTranslateTabView: View {
                             manager.exitFullscreenToNormalView()
                         }) {
                             Text(KaonaTranslateL10n.tr("face.normal_view", uiLang))
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(.footnote, weight: .bold))
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
+                                .kaonaSmallButton()
                                 .background(Capsule().fill(Color.white))
                         }
                         .buttonStyle(.plain)
@@ -3124,7 +3126,7 @@ public struct KaonaTranslateTabView: View {
 
                     if !manager.myText.isEmpty {
                         Text("\(KaonaTranslateL10n.languageFlag(manager.myLang)) \(manager.myText)")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(.subheadline, weight: .medium))
                             .foregroundColor(Color(white: 0.62))
                             .lineLimit(2)
                     }
@@ -3217,13 +3219,13 @@ public struct KaonaTranslateTabView: View {
                         Text(KaonaTranslateL10n.languageFlag(det))
                     } else {
                         Image(systemName: "sparkles")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                     }
                     Text("→ \(manager.lensTargetLang.nativeLabel)")
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.system(.footnote, weight: .bold))
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(.caption, weight: .bold))
                 }
                 .foregroundColor(.white)
                 .padding(.horizontal, 11)
@@ -3238,8 +3240,8 @@ public struct KaonaTranslateTabView: View {
                     manager.setLensTargetLanguageManually(altLang)
                 }) {
                     Text(KaonaTranslateL10n.languageFlag(altLang))
-                        .font(.system(size: 14))
-                        .frame(width: 32, height: 32)
+                        .font(.subheadline)
+                        .kaonaSmallButton(square: true)
                         .background(Circle().fill(Color.white.opacity(0.09)))
                 }
                 .buttonStyle(.plain)
@@ -3251,9 +3253,9 @@ public struct KaonaTranslateTabView: View {
                 Button(action: {
                     manager.cameraController.toggleTorch()
                 }) {
-                    Text("🔦")
-                        .font(.system(size: 14))
-                        .frame(width: 34, height: 34)
+                    Image(systemName: "flashlight.on.fill")
+                        .font(.subheadline)
+                        .kaonaSmallButton(square: true)
                         .background(
                             Circle().fill(manager.isTorchActive ? kaonaMint : Color.white.opacity(0.10))
                         )
@@ -3267,10 +3269,10 @@ public struct KaonaTranslateTabView: View {
                     manager.toggleLensFreeze()
                 }) {
                     Text(KaonaTranslateL10n.tr(showLiveLabel ? "lens.live" : "lens.freeze", uiLang))
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(.caption, weight: .bold))
                         .foregroundColor(showLiveLabel ? .black : .white)
                         .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
+                        .kaonaSmallButton()
                         .background(
                             Capsule().fill(showLiveLabel ? kaonaMint : Color.white.opacity(0.12))
                         )
@@ -3280,7 +3282,7 @@ public struct KaonaTranslateTabView: View {
 
             PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
                 Image(systemName: "photo.on.rectangle.angled")
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(.footnote, weight: .semibold))
                     .foregroundColor(.white)
                     .frame(width: 34, height: 34)
                     .background(Circle().fill(Color.white.opacity(0.12)))
@@ -3291,9 +3293,9 @@ public struct KaonaTranslateTabView: View {
                 _ = manager.pasteClipboardImageForLens()
             }) {
                 Image(systemName: "doc.on.clipboard")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(.footnote, weight: .semibold))
                     .foregroundColor(.white)
-                    .frame(width: 34, height: 34)
+                    .kaonaSmallButton(square: true)
                     .background(Circle().fill(Color.white.opacity(0.12)))
             }
             .buttonStyle(.plain)
@@ -3332,7 +3334,7 @@ public struct KaonaTranslateTabView: View {
                                 Image(systemName: "viewfinder")
                                     .foregroundColor(kaonaMint)
                                 Text(KaonaTranslateL10n.tr("lens.scanning", uiLang))
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.system(.caption, weight: .medium))
                                     .foregroundColor(.white)
                             }
                             .padding(.horizontal, 14)
@@ -3375,7 +3377,7 @@ public struct KaonaTranslateTabView: View {
                     .minimumScaleFactor(0.42)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
+                    .kaonaSmallButton()
                     .frame(width: w, height: h)
                     .background(
                         RoundedRectangle(cornerRadius: 6)
@@ -3422,18 +3424,18 @@ public struct KaonaTranslateTabView: View {
                 .foregroundColor(kaonaMint)
 
             Text(KaonaTranslateL10n.tr("lens.cam_unavailable_title", uiLang))
-                .font(.system(size: 16, weight: .bold))
+                .font(.system(.body, weight: .bold))
                 .foregroundColor(.white)
                 .multilineTextAlignment(.center)
 
             Text(KaonaTranslateL10n.tr("lens.cam_unavailable_sub", uiLang))
-                .font(.system(size: 13))
+                .font(.footnote)
                 .foregroundColor(Color(white: 0.70))
                 .multilineTextAlignment(.center)
 
             PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
                 Text(KaonaTranslateL10n.tr("lens.import_hero", uiLang))
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(.subheadline, weight: .bold))
                     .foregroundColor(.black)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
@@ -3445,7 +3447,7 @@ public struct KaonaTranslateTabView: View {
                 _ = manager.pasteClipboardImageForLens()
             }) {
                 Text(KaonaTranslateL10n.tr("lens.paste_hero", uiLang))
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(.footnote, weight: .semibold))
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
@@ -3461,7 +3463,7 @@ public struct KaonaTranslateTabView: View {
                     }
                 }) {
                     Text(KaonaTranslateL10n.tr("lens.open_settings", uiLang))
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(.caption, weight: .medium))
                         .foregroundColor(kaonaMint)
                         .padding(.top, 4)
                 }
@@ -3469,7 +3471,7 @@ public struct KaonaTranslateTabView: View {
             }
         }
         .padding(22)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
     }
 
@@ -3481,7 +3483,7 @@ public struct KaonaTranslateTabView: View {
             HStack {
                 HStack(spacing: 6) {
                     Text(KaonaTranslateL10n.tr("lens.translated_label", uiLang))
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(.caption, weight: .bold))
                         .foregroundColor(kaonaMint)
                     if manager.isTranslating {
                         ProgressView()
@@ -3496,10 +3498,10 @@ public struct KaonaTranslateTabView: View {
                         showOriginalOCRInCard.toggle()
                     }) {
                         Text(KaonaTranslateL10n.tr("lens.detected_label", uiLang))
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(.caption, weight: .semibold))
                             .foregroundColor(showOriginalOCRInCard ? .black : Color(white: 0.76))
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .kaonaSmallButton()
                             .background(Capsule().fill(showOriginalOCRInCard ? kaonaMint : Color.white.opacity(0.12)))
                     }
                     .buttonStyle(.plain)
@@ -3511,9 +3513,9 @@ public struct KaonaTranslateTabView: View {
                     }
                 }) {
                     Image(systemName: isLensCardExpanded ? "chevron.down" : "chevron.up")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(.caption, weight: .bold))
                         .foregroundColor(.white)
-                        .frame(width: 28, height: 28)
+                        .kaonaSmallButton(square: true)
                         .background(Circle().fill(Color.white.opacity(0.14)))
                 }
                 .buttonStyle(.plain)
@@ -3524,14 +3526,14 @@ public struct KaonaTranslateTabView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if showOriginalOCRInCard && !manager.lensFullDetectedText.isEmpty {
                             Text(manager.lensFullDetectedText)
-                                .font(.system(size: 12))
+                                .font(.caption)
                                 .foregroundColor(Color(white: 0.68))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Divider().background(Color.white.opacity(0.15))
                         }
 
                         Text(manager.lensFullTranslatedText)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(.subheadline, weight: .semibold))
                             .foregroundColor(.white)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -3542,7 +3544,7 @@ public struct KaonaTranslateTabView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Text(KaonaTranslateL10n.tr("lens.reply_label", uiLang))
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                                 .foregroundColor(kaonaMint)
                             Spacer()
                             if !manager.lensReplyTranslated.isEmpty {
@@ -3551,7 +3553,7 @@ public struct KaonaTranslateTabView: View {
                                     manager.speak(manager.lensReplyTranslated, language: replyLang, tag: "lensReply")
                                 }) {
                                     Image(systemName: "speaker.wave.2.fill")
-                                        .font(.system(size: 12, weight: .bold))
+                                        .font(.system(.caption, weight: .bold))
                                         .foregroundColor(kaonaMint)
                                 }
                                 .buttonStyle(.plain)
@@ -3567,8 +3569,8 @@ public struct KaonaTranslateTabView: View {
                                     )
                                     manager.enterManualFullscreen(orientation: .upright)
                                 }) {
-                                    Text("⛶")
-                                        .font(.system(size: 13, weight: .bold))
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                        .font(.system(.footnote, weight: .bold))
                                         .foregroundColor(.white)
                                 }
                                 .buttonStyle(.plain)
@@ -3576,7 +3578,7 @@ public struct KaonaTranslateTabView: View {
                         }
 
                         Text(isRecordingReply ? (manager.lensReplyOriginal.isEmpty ? KaonaTranslateL10n.tr("face.listening", uiLang) : manager.lensReplyOriginal) : manager.lensReplyTranslated)
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(.subheadline, weight: .bold))
                             .foregroundColor(.white)
                     }
                     .padding(10)
@@ -3588,10 +3590,10 @@ public struct KaonaTranslateTabView: View {
                         manager.speak(manager.lensFullTranslatedText, language: manager.lensTargetLang, tag: "lensFull")
                     }) {
                         Text(isSpeakingLens ? "⏹ Stop" : KaonaTranslateL10n.tr("lens.listen", uiLang))
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .foregroundColor(isSpeakingLens ? .black : .white)
                             .padding(.horizontal, 11)
-                            .padding(.vertical, 8)
+                            .kaonaSmallButton()
                             .background(Capsule().fill(isSpeakingLens ? kaonaMint : Color.white.opacity(0.14)))
                     }
                     .buttonStyle(.plain)
@@ -3605,10 +3607,10 @@ public struct KaonaTranslateTabView: View {
                         }
                     }) {
                         Text(KaonaTranslateL10n.tr(didCopyLensToast ? "lens.copied" : "lens.copy", uiLang))
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 11)
-                            .padding(.vertical, 8)
+                            .kaonaSmallButton()
                             .background(Capsule().fill(Color.white.opacity(0.14)))
                     }
                     .buttonStyle(.plain)
@@ -3617,11 +3619,11 @@ public struct KaonaTranslateTabView: View {
                         manager.toggleVoiceCapture(for: .lensReply)
                     }) {
                         Text(KaonaTranslateL10n.tr(isRecordingReply ? "lens.stop_reply" : "lens.dictate_reply", uiLang))
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .foregroundColor(isRecordingReply ? .white : .black)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+                            .kaonaSmallButton()
                             .background(Capsule().fill(isRecordingReply ? Color.red : kaonaMint))
                     }
                     .buttonStyle(.plain)
@@ -3648,11 +3650,11 @@ public struct KaonaTranslateTabView: View {
     private var conversationHistorySheet: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.05, green: 0.06, blue: 0.08).ignoresSafeArea()
+                Color(white: 0.063).ignoresSafeArea()
 
                 if manager.conversationTurns.isEmpty {
                     Text(KaonaTranslateL10n.tr("face.history_empty", uiLang))
-                        .font(.system(size: 14))
+                        .font(.subheadline)
                         .foregroundColor(Color(white: 0.58))
                         .multilineTextAlignment(.center)
                         .padding(24)
@@ -3670,19 +3672,19 @@ public struct KaonaTranslateTabView: View {
                                     VStack(alignment: .leading, spacing: 6) {
                                         HStack {
                                             Text("\(KaonaTranslateL10n.languageFlag(turn.sourceLang)) → \(KaonaTranslateL10n.languageFlag(turn.targetLang))")
-                                                .font(.system(size: 12, weight: .bold))
+                                                .font(.system(.caption, weight: .bold))
                                                 .foregroundColor(kaonaMint)
                                             Spacer()
                                             Text(turn.timeLabel)
-                                                .font(.system(size: 11))
+                                                .font(.caption)
                                                 .foregroundColor(Color(white: 0.55))
                                         }
                                         Text(turn.sourceText)
-                                            .font(.system(size: 13))
+                                            .font(.footnote)
                                             .foregroundColor(Color(white: 0.78))
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                         Text(turn.translatedText)
-                                            .font(.system(size: 14.5, weight: .bold))
+                                            .font(.system(.subheadline, weight: .bold))
                                             .foregroundColor(.white)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                     }
@@ -3720,7 +3722,7 @@ public struct KaonaTranslateTabView: View {
     private var quickTypeTranslateSheet: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.05, green: 0.06, blue: 0.08).ignoresSafeArea()
+                Color(white: 0.063).ignoresSafeArea()
                 VStack(spacing: 12) {
                     TextEditor(text: $typedDraft)
                         .scrollContentBackground(.hidden)
@@ -3735,7 +3737,7 @@ public struct KaonaTranslateTabView: View {
                         manager.translateTypedInput(txt, fromPartner: false)
                     }) {
                         Text("\(KaonaTranslateL10n.tr("face.translate_btn", uiLang)) → \(manager.partnerLang.nativeLabel)")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(.subheadline, weight: .bold))
                             .foregroundColor(.black)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)

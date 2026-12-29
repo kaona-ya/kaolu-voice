@@ -280,20 +280,22 @@ export function useCopiedFlag(): [string | null, (id: string) => void] {
 
 /**
  * « Interface sounds » and one switch per sound type (Kaona Kit 1.3.0, `KaonaSons.reglages`): the master switch,
- * then Hover, Clicks, Switches, Notifications, Done/copy/cancel/error, Windows, then the app's own `extras`.
+ * the volume and the collection, then Hover, Clicks, Switches, Notifications, Done/copy/cancel/error, Windows, then the
+ * app's own `extras`; under each switch, its sounds one by one.
  * The Kit owns the block's DOM (React renders an empty host only) and saves to `kaona:sons` / `kaona:sons:off`.
  * No Hover row where there is no mouse (touch screen). Rebuilt when the labels change (language switch).
  */
 export const KaonaSoundSettings: React.FC<Omit<KaonaSoundSettingsOptions, "groupes"> & { className?: string }> = ({
   labels,
   extras,
+  langue,
   onChange,
   className,
 }) => {
   const ref = useRef<HTMLDivElement | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
-  const signature = JSON.stringify([labels, extras]);
+  const signature = JSON.stringify([labels, extras, langue]);
   useEffect(() => {
     const host = ref.current;
     const sons = getKaonaSons();
@@ -307,6 +309,7 @@ export const KaonaSoundSettings: React.FC<Omit<KaonaSoundSettingsOptions, "group
     const block = sons.reglages(host, {
       labels,
       extras,
+      langue,
       groupes,
       onChange: (state) => onChangeRef.current?.(state),
     });

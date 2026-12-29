@@ -1,4 +1,4 @@
-"""Addresses of the online services (account, updates, bug reports, share relay).
+"""Addresses of the online services (account, updates, bug reports).
 
 The repository holds no address: each one comes from the build. A build reads them from
 `services.local.json` next to this file (ignored by git, copied into the installed engine by the
@@ -7,7 +7,7 @@ An installed engine never reads the environment, so a program of the user's acco
 updates or the account session.
 
     api    KAONA_API         account and update server (origin, https)
-    relay  KAONA_RELAY_URL   share relay and release manifest (origin, https)
+    relay  KAONA_RELAY_URL   release manifest and bug reports (origin, https)
     site   KAONA_SITE_URL    public site that hosts the sign-in approval page (origin, https)
 
 A missing or invalid address is an empty string: the feature that needs it reports "service not

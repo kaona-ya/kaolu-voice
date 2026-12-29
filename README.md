@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="apps/desktop/electron/icon.png" alt="Kaona Flow" width="112" height="112">
+  <img src="apps/desktop/electron/icon.png" alt="Kaolu Voice" width="112" height="112">
 </p>
 
-<h1 align="center">Kaona Flow</h1>
+<h1 align="center">Kaolu Voice</h1>
 
 <p align="center">
   Dictez partout où vous écrivez : votre voix devient un texte propre, tapé directement sous le curseur.
@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://kaona.lucasmoreau.fr/kaona-flow"><b>Télécharger</b></a> ·
+  <a href="https://kaolu.lucasmoreau.fr/kaolu-voice"><b>Télécharger</b></a> ·
   <a href="#compiler-depuis-le-code">Compiler</a> ·
   <a href="#english">English</a>
 </p>
@@ -38,18 +38,18 @@
 - **Réécrit ou traduit une sélection** à la voix, et rédige une réponse à un e-mail dans le ton voulu.
 - **Transcrit les réunions** : plusieurs voix, résumé, export `.srt`, `.md` et `.txt`.
 - **Clavier mobile** sur iOS et Android, avec une bulle de dictée flottante sur Android.
-- **Presse-papiers universel** : envoyez un texte ou un fichier d'un appareil à l'autre sur le réseau local, ou par un lien.
-- **Local d'abord** : la transcription tourne sur votre machine ; un mode strict coupe tout accès au réseau. Le compte Kaona ID est facultatif.
+- **Presse-papiers universel** : envoyez un texte ou un fichier d'un appareil à l'autre sur le réseau local.
+- **Local d'abord** : la transcription tourne sur votre machine ; un mode strict coupe les connexions de Kaolu Voice vers Internet (votre réseau local reste ouvert). Le Compte Kaolu est facultatif.
 
 ## Installer
 
-Téléchargez la dernière version sur **[kaona.lucasmoreau.fr/kaona-flow](https://kaona.lucasmoreau.fr/kaona-flow)**.
+Téléchargez la dernière version sur **[kaolu.lucasmoreau.fr/kaolu-voice](https://kaolu.lucasmoreau.fr/kaolu-voice)**.
 
 ## Compiler depuis le code
 
 ```bash
-git clone https://github.com/kaonaya-studio/kaona-flow.git
-cd kaona-flow
+git clone https://github.com/kaona-ya/kaolu-voice.git
+cd kaolu-voice
 python -m venv engine/.venv && engine/.venv/Scripts/pip install -r engine/requirements.txt
 cd apps/desktop && npm ci && npm run dev
 ```
@@ -69,6 +69,9 @@ Android Studio (`apps/android/`).
 
 Tests du moteur, depuis la racine : `python -m unittest discover -s engine/tests -t .`
 
+Avant une pull request, `npm run verify` (depuis la racine) lance les tests du bureau, ceux du moteur et le
+contrôle des secrets (gitleaks requis). Le paquet Ubuntu se construit et s'essaie à la main : workflow « Linux (.deb) ».
+
 Avant de commiter, un crochet facultatif lance gitleaks sur ce qui est indexé : `sh scripts/gitleaks-pre-commit.sh --install` (la CI fait le même contrôle de toute façon).
 
 ## Licence
@@ -77,26 +80,26 @@ Avant de commiter, un crochet facultatif lance gitleaks sur ce qui est indexé :
 compiler, modifier et utiliser le code, chez vous comme au travail, mais pas pour en faire un produit
 concurrent. Deux ans après sa sortie, chaque version passe sous Apache 2.0.
 
-Le nom et le logo « Kaona » ne sont pas couverts par cette licence. Code d'autres auteurs :
+Les noms et logos « Kaolu » et « Kaonaya » ne sont pas couverts par cette licence. Code d'autres auteurs :
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Failles de sécurité : [SECURITY.md](SECURITY.md).
 
 ---
 
 ## English
 
-**Kaona Flow** turns your voice into clean text, typed straight at the cursor in whatever app you are using.
+**Kaolu Voice** turns your voice into clean text, typed straight at the cursor in whatever app you are using.
 
 - Hold a key, speak, release: the text lands in the active app.
 - Fillers, repeats and punctuation are fixed; lists and line breaks are formatted.
 - A different tone per app (code, chat, e-mail), picked from the active window.
 - Rewrite or translate a selection by voice, or draft a reply to an e-mail.
 - Meeting transcription with several speakers, summaries and `.srt` / `.md` / `.txt` export.
-- Mobile keyboards for iOS and Android, and a universal clipboard across your devices.
-- Local first: transcription runs on your machine, and a strict mode cuts all network access.
+- Mobile keyboards for iOS and Android, and a clipboard shared between your devices on your local network.
+- Local first: transcription runs on your machine, and a strict mode cuts Kaolu Voice's connections to the Internet (your local network stays open).
 
-Download it from [kaona.lucasmoreau.fr/kaona-flow](https://kaona.lucasmoreau.fr/kaona-flow), or build it
+Download it from [kaolu.lucasmoreau.fr/kaolu-voice](https://kaolu.lucasmoreau.fr/kaolu-voice), or build it
 from source (Node.js 22, Python 3.12) as shown above.
 
 Licensed under the [Functional Source License 1.1, Apache 2.0 Future License](LICENSE.md): free to use,
 modify and run, but not to build a competing product. Each release becomes Apache 2.0 two years after it
-ships. The Kaona name and logo are not licensed.
+ships. The Kaolu and Kaonaya names and logos are not licensed.

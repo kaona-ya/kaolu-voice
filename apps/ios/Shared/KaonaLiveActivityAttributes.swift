@@ -49,8 +49,8 @@ public struct KaonaDictationActivityAttributes: ActivityAttributes {
 // MARK: - Interactive Live Activity, Dynamic Island, Keyboard & Control Center Intents
 @available(iOS 18.0, *)
 public struct KaonaBackgroundAudioDictationIntent: AudioRecordingIntent {
-    public static var title: LocalizedStringResource = "Background Dictation (Kaona Flow)"
-    public static var description = IntentDescription("Wakes Kaona Flow directly in the background on iOS 18+ and starts live dictation + Dynamic Island without switching apps.")
+    public static var title: LocalizedStringResource = "Background Dictation (Kaolu Voice)"
+    public static var description = IntentDescription("Wakes Kaolu Voice directly in the background on iOS 18+ and starts live dictation + Dynamic Island without switching apps.")
     public static var openAppWhenRun: Bool = false
 
     @available(iOS 26.0, *)
@@ -86,7 +86,7 @@ public struct KaonaBackgroundAudioDictationIntent: AudioRecordingIntent {
 @available(iOS 17.0, *)
 public struct KaonaLiveToggleDictationIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Start or Finish Dictation"
-    public static var description = IntentDescription("Toggles Kaona Flow voice dictation directly from Dynamic Island, Lock Screen, or Control Center.")
+    public static var description = IntentDescription("Toggles Kaolu Voice voice dictation directly from Dynamic Island, Lock Screen, or Control Center.")
     public static var openAppWhenRun: Bool = false
 
     @available(iOS 26.0, *)
@@ -112,7 +112,7 @@ public struct KaonaLiveToggleDictationIntent: LiveActivityIntent {
 @available(iOS 17.0, *)
 public struct KaonaLiveStopDictationIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Finish & Transcribe"
-    public static var description = IntentDescription("Stops recording and runs instant Kaona AI transcription.")
+    public static var description = IntentDescription("Stops recording and runs instant Kaolu AI transcription.")
     public static var openAppWhenRun: Bool = false
 
     @available(iOS 26.0, *)
@@ -140,7 +140,7 @@ public struct KaonaLiveStopDictationIntent: LiveActivityIntent {
 @available(iOS 17.0, *)
 public struct KaonaLiveVoiceNoteIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Quick Voice Note"
-    public static var description = IntentDescription("Starts or finishes a synced Kaona Voice Note.")
+    public static var description = IntentDescription("Starts or finishes a synced Kaolu Voice Note.")
     public static var openAppWhenRun: Bool = false
 
     @available(iOS 26.0, *)
@@ -166,7 +166,7 @@ public struct KaonaLiveVoiceNoteIntent: LiveActivityIntent {
 @available(iOS 17.0, *)
 public struct KaonaLiveSleepStandbyIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Put Mic Standby to Sleep"
-    public static var description = IntentDescription("Ends Kaona microphone standby and dismisses the Dynamic Island session.")
+    public static var description = IntentDescription("Ends Kaolu microphone standby and dismisses the Dynamic Island session.")
     public static var openAppWhenRun: Bool = false
 
     @available(iOS 26.0, *)
@@ -194,8 +194,8 @@ public struct KaonaLiveSleepStandbyIntent: LiveActivityIntent {
 
 @available(iOS 17.0, *)
 public struct KaonaOpenAndDictateControlIntent: AppIntent {
-    public static var title: LocalizedStringResource = "Kaona Dictate"
-    public static var description = IntentDescription("Arms Kaona Flow and immediately starts voice dictation from Control Center or Lock Screen.")
+    public static var title: LocalizedStringResource = "Kaolu Dictate"
+    public static var description = IntentDescription("Arms Kaolu Voice and immediately starts voice dictation from Control Center or Lock Screen.")
     public static var openAppWhenRun: Bool = true
 
     public init() {}
@@ -209,8 +209,8 @@ public struct KaonaOpenAndDictateControlIntent: AppIntent {
 
 @available(iOS 17.0, *)
 public struct KaonaOpenAndVoiceNoteControlIntent: AppIntent {
-    public static var title: LocalizedStringResource = "Kaona Voice Note"
-    public static var description = IntentDescription("Opens Kaona Flow and immediately records a synced Voice Note.")
+    public static var title: LocalizedStringResource = "Kaolu Voice Note"
+    public static var description = IntentDescription("Opens Kaolu Voice and immediately records a synced Voice Note.")
     public static var openAppWhenRun: Bool = true
 
     public init() {}
@@ -227,7 +227,7 @@ public struct KaonaOpenAndVoiceNoteControlIntent: AppIntent {
 @available(iOS 17.0, *)
 public struct KaonaSetPokemonGoModeIntent: AppIntent {
     public static var title: LocalizedStringResource = "Pokémon GO Keyboard Mode (PogoSphere)"
-    public static var description = IntentDescription("Toggles Pokémon GO PogoSphere search suggestions in Kaona Flow Keyboard (ideal with an iOS Shortcuts automation when Pokémon GO opens and closes).")
+    public static var description = IntentDescription("Toggles Pokémon GO PogoSphere search suggestions in Kaolu Voice Keyboard (ideal with an iOS Shortcuts automation when Pokémon GO opens and closes).")
     public static var openAppWhenRun: Bool = false
 
     @available(iOS 26.0, *)
@@ -256,8 +256,8 @@ public struct KaonaSetPokemonGoModeIntent: AppIntent {
 
 @available(iOS 17.0, *)
 public struct KaonaCaptureConversationContextIntent: AppIntent {
-    public static var title: LocalizedStringResource = "Capture Conversation for Smart Reply (Kaona)"
-    public static var description = IntentDescription("Extracts visible chat messages from a screenshot (via on-device OCR) or passed text so Kaona Flow Keyboard can generate ultra-relevant contextual replies to the conversation above.")
+    public static var title: LocalizedStringResource = "Capture Conversation for Smart Reply (Kaolu)"
+    public static var description = IntentDescription("Extracts visible chat messages from a screenshot (via on-device OCR) or passed text so Kaolu Voice Keyboard can generate ultra-relevant contextual replies to the conversation above.")
     public static var openAppWhenRun: Bool = false
 
     @available(iOS 26.0, *)
@@ -291,8 +291,8 @@ public struct KaonaCaptureConversationContextIntent: AppIntent {
 
 @available(iOS 17.0, *)
 public struct KaonaTimeMachineCaptureIntent: AppIntent {
-    public static var title: LocalizedStringResource = "Catch Last 30 Seconds (Kaona Time-Machine)"
-    public static var description = IntentDescription("Retroactively captures and transcribes the last 30–60 seconds of speech from the RAM ring buffer into your Voice Notes, Clipboard, and Kaona Keyboard.")
+    public static var title: LocalizedStringResource = "Rewind 30 Seconds"
+    public static var description = IntentDescription("Turns the last 30 or 60 seconds into a note, and copies it. Rewind must be on.")
     public static var openAppWhenRun: Bool = false
 
     @available(iOS 26.0, *)

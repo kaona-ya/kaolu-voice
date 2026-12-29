@@ -36,18 +36,16 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
- * Kaona Flow Companion Studio UI for Android (v2.4.0).
- * Multi-tab Dark Kaona Studio interface (#0B0C10 / #141720):
+ * Kaolu Voice Companion Studio UI for Android (v2.4.0).
+ * Multi-tab Dark Kaolu Suite interface (#0B0C10 / #141720):
  *  - Tab 0: Bubble & Dictation (Permissions checklist, Floating Bubble toggle, Live Sandbox, Routing)
  *  - Tab 1: History & Voice Notes
  *  - Tab 2: Custom Dictionary & Voice Snippets
- *  - Tab 3: ContinuityMic Pairing & Kaona ID Cloud Sync
+ *  - Tab 3: ContinuityMic Pairing & Kaolu Account Cloud Sync
  *  - Tab 4: Bubble Appearance Studio, 15-Language Selector, Strict Local Shield, API Keys & Vault Backup
+ *  - Tab 5: Meetings (KaonaMeetingsTab), shown after History in the tab strip
  */
 class MainActivity : Activity() {
 
@@ -59,6 +57,7 @@ class MainActivity : Activity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeTabIndex: Int = 0
+    private var question: AlertDialog? = null
     private var pendingImportMergeMode: Boolean = true
     private var pendingBubbleStartAfterMicPerm: Boolean = false
 
@@ -75,17 +74,28 @@ class MainActivity : Activity() {
 
     private var headerLocalShieldBadge: TextView? = null
 
-    // Kaona Clipboard, receiving: last list from the relay (memory only), loading flag, and the
-    // list view of the Continuity & ID tab currently on screen.
-    private var clipReceived: KaonaClipboard.Fetch? = null
-    private var clipReceiveLoading: Boolean = false
-    private var clipReceiveList: LinearLayout? = null
+    private var renderedMeetingsPage: String? = null
+
+    private val meetingsTab by lazy {
+        KaonaMeetingsTab(
+            activity = this,
+            requestMic = { requestAudioAndNotifPermissions(false) },
+            openAccount = {
+                activeTabIndex = 3
+                rebuildFullScreen()
+            },
+            rerender = { if (activeTabIndex == KaonaMeetingRecorderService.MEETINGS_TAB_INDEX) renderActiveTab() }
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Key of a pairing this version no longer has.
+        KaonaSecretStore.forget(this, "kaona_clipboard", "kaona_clipboard_sync_v1")
         savedInstanceState?.let {
-            activeTabIndex = it.getInt("active_tab", 0).coerceIn(0, 4)
+            activeTabIndex = it.getInt("active_tab", 0).coerceIn(0, 5)
         }
+        openTabFromIntent(intent)
         rebuildFullScreen()
         KaonaI18n.registerListener(localeListener)
         KaonaConfigStore.registerConfigListener(configListener)
@@ -95,7 +105,24 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (openTabFromIntent(intent)) rebuildFullScreen()
         handleIncomingPairingIntent(intent)
+    }
+
+    /** The meeting notification opens the Réunions tab. */
+    private fun openTabFromIntent(incoming: Intent?): Boolean {
+        val tab = incoming?.getIntExtra(KaonaMeetingRecorderService.EXTRA_OPEN_TAB, -1) ?: -1
+        if (tab != KaonaMeetingRecorderService.MEETINGS_TAB_INDEX) return false
+        incoming?.removeExtra(KaonaMeetingRecorderService.EXTRA_OPEN_TAB)
+        activeTabIndex = tab
+        return true
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (activeTabIndex == KaonaMeetingRecorderService.MEETINGS_TAB_INDEX && meetingsTab.onBack()) return
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -110,18 +137,63 @@ class MainActivity : Activity() {
             renderActiveTab()
         }
         refreshHeaderBadgesOnly()
+        askWhatIsNotAnswered()
+    }
+
+    /** One question at a time, each asked once. */
+    private fun askWhatIsNotAnswered() {
+        if (isFinishing || isDestroyed || question?.isShowing == true) return
+        if (KaonaConfigStore.mustAskCloudAi(this)) askCloudAi()
+        else if (KaonaConfigStore.mustAskMeetingsNotes(this)) askMeetingsNotes()
+    }
+
+    /** Asked as soon as a key is on this phone; no audio goes to an AI service before a yes. */
+    private fun askCloudAi() {
+        fun answer(agree: Boolean) {
+            KaonaConfigStore.answerCloudAi(this, agree)
+            renderActiveTab()
+            mainHandler.post { askWhatIsNotAnswered() }
+        }
+        question = AlertDialog.Builder(this)
+            .setTitle(KaonaI18n.t(this, "cloud_ai_title"))
+            .setMessage(KaonaI18n.t(this, "cloud_ai_body"))
+            .setPositiveButton(KaonaI18n.t(this, "cloud_ai_allow")) { _, _ -> answer(true) }
+            .setNegativeButton(KaonaI18n.t(this, "cloud_ai_deny")) { _, _ -> answer(false) }
+            .setCancelable(false)
+            .show()
+    }
+
+    /** Asked once per Kaolu Account; no meeting or note is sent before the answer. */
+    private fun askMeetingsNotes() {
+        fun answer(agree: Boolean) {
+            KaonaConfigStore.answerMeetingsNotes(this, agree)
+            if (agree) KaonaIdClient.syncAll(this)
+            renderActiveTab()
+        }
+        question = AlertDialog.Builder(this)
+            .setTitle(KaonaI18n.t(this, "ask_sync_title"))
+            .setMessage(
+                KaonaI18n.t(this, "ask_sync_what").replace("%s", KaonaConfigStore.getKaonaIdEmail(this)) +
+                    "\n\n" + KaonaI18n.t(this, "ask_sync_until")
+            )
+            .setPositiveButton(KaonaI18n.t(this, "ask_sync_yes")) { _, _ -> answer(true) }
+            .setNegativeButton(KaonaI18n.t(this, "ask_sync_no")) { _, _ -> answer(false) }
+            .setCancelable(false)
+            .show()
     }
 
     override fun onDestroy() {
+        question?.dismiss()
         KaonaI18n.unregisterListener(localeListener)
         KaonaConfigStore.unregisterConfigListener(configListener)
+        meetingsTab.detach()
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
     private fun handleIncomingPairingIntent(incoming: Intent?) {
         val dataStr = incoming?.dataString ?: return
-        if (dataStr.startsWith("kaonaspeech://", ignoreCase = true)) {
+        if (KaonaBrand.LINK_SCHEMES.any { dataStr.startsWith("$it://", ignoreCase = true) }) {
             val link = KaonaConfigStore.parsePairingUri(dataStr)
             if (link is KaonaConfigStore.PairingLink.V3) {
                 // Lien v3 (sans secret) -> confirmation, code du PC, inscription épinglée.
@@ -153,14 +225,14 @@ class MainActivity : Activity() {
                         renderActiveTab()
                         Toast.makeText(
                             this,
-                            "✓ Paired with ${applied.pcName.ifBlank { applied.host }}",
+                            "${KaonaI18n.t(this, "pair_done")} · ${applied.pcName.ifBlank { applied.host }}",
                             Toast.LENGTH_LONG
                         ).show()
                         KaonaSpeechEngine.pingPcGateway(this) { _, msg ->
                             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                         }
                     }
-                    .setNegativeButton(android.R.string.cancel, null)
+                    .setNegativeButton(KaonaI18n.t(this, "common_cancel"), null)
                     .show()
             } else {
                 Toast.makeText(
@@ -212,7 +284,7 @@ class MainActivity : Activity() {
         }
         val statusView = TextView(this).apply {
             setTextColor(0xFFFB7185.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
             setPadding(0, dp(8), 0, 0)
         }
         val box = LinearLayout(this).apply {
@@ -227,7 +299,7 @@ class MainActivity : Activity() {
             .setMessage(message)
             .setView(box)
             .setPositiveButton(KaonaI18n.t(this, "pair_confirm_ok"), null)
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(KaonaI18n.t(this, "common_cancel"), null)
             .create()
         dialog.setOnShowListener {
             val okButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
@@ -359,19 +431,26 @@ class MainActivity : Activity() {
     }
 
     private fun buildTopHeaderBar(): View {
-        val app = KaonaConfigStore.getAppearance(this)
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(12), dp(14), dp(10))
         }
 
-        val orb = KaonaOverlayBubbleService.SoftKaonaOrbView(this).apply {
-            setColors(app.primaryColorInt, app.secondaryColorInt, app.glowEnabled)
+        // The application icon as a rounded square, like the desktop apps' brand mark.
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_launcher_kaona_speech)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, view.width * 0.2237f)
+                }
+            }
         }
         bar.addView(
-            orb,
-            LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
+            logo,
+            LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(10) }
         )
 
         val titleCol = LinearLayout(this).apply {
@@ -382,9 +461,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val brandTitle = TextView(this).apply {
-            text = "Kaona Flow"
+            text = "Kaolu Voice"
             setTextColor(0xFFF8FAFC.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.HEADER)
             paint.isFakeBoldText = true
         }
         titleRow.addView(brandTitle)
@@ -392,7 +471,7 @@ class MainActivity : Activity() {
         val strictBadge = TextView(this).apply {
             text = KaonaI18n.t(this@MainActivity, "strict_local_badge")
             setTextColor(0xFF34D399.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             paint.isFakeBoldText = true
             setPadding(dp(7), dp(2), dp(7), dp(2))
             visibility = if (KaonaConfigStore.isStrictLocalOnly(this@MainActivity)) View.VISIBLE else View.GONE
@@ -414,7 +493,7 @@ class MainActivity : Activity() {
         val subtitle = TextView(this).apply {
             text = KaonaI18n.t(this@MainActivity, "app_subtitle")
             setTextColor(0xFF8E99B0.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -428,59 +507,34 @@ class MainActivity : Activity() {
             }
         )
 
-        // Discreet "Report a Bug" / "Signaler un bug" button placed RIGHT NEXT TO the Settings button
-        val bugBtn = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(0xFF141720.toInt())
-                setStroke(1, 0xFF262C3F.toInt())
+        // Two square icon buttons (44 dp touch area): report a bug, settings.
+        fun headerIconButton(iconRes: Int, selected: Boolean, description: String, onClick: () -> Unit): View {
+            val button = FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(11).toFloat()
+                    setColor(if (selected) 0x2B8FE5D6 else 0x0FFFFFFF)
+                    setStroke(1, if (selected) 0x618FE5D6 else 0x1AFFFFFF)
+                }
+                contentDescription = description
+                setOnClickListener { onClick() }
             }
-            contentDescription = KaonaI18n.t(this@MainActivity, "report_bug")
-            setOnClickListener { BugReportDialog.show(this@MainActivity) }
+            val icon = ImageView(this).apply { setImageResource(iconRes) }
+            button.addView(icon, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+            return button
         }
-        val bugIcon = ImageView(this).apply {
-            setImageResource(R.drawable.ic_bug_subtle)
-        }
-        val bugText = TextView(this).apply {
-            text = KaonaI18n.t(this@MainActivity, "report_bug")
-            setTextColor(0xFFCBD5E1.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            maxLines = 1
-        }
-        bugBtn.addView(bugIcon, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(5) })
-        bugBtn.addView(bugText)
         bar.addView(
-            bugBtn,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) }
+            headerIconButton(R.drawable.ic_bug_subtle, false, KaonaI18n.t(this, "report_bug")) {
+                BugReportDialog.show(this@MainActivity)
+            },
+            LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(8) }
         )
-
-        // Settings button right next to Report a Bug
-        val settingsBtn = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(if (activeTabIndex == 4) 0x338B7CFF else 0xFF141720.toInt())
-                setStroke(1, if (activeTabIndex == 4) 0xFF8B7CFF.toInt() else 0xFF262C3F.toInt())
-            }
-            contentDescription = KaonaI18n.t(this@MainActivity, "settings_short")
-            setOnClickListener {
+        bar.addView(
+            headerIconButton(R.drawable.ic_settings_subtle, activeTabIndex == 4, KaonaI18n.t(this, "settings_short")) {
                 activeTabIndex = 4
                 rebuildFullScreen()
-            }
-        }
-        val settingsIcon = ImageView(this).apply {
-            setImageResource(R.drawable.ic_settings_subtle)
-        }
-        settingsBtn.addView(settingsIcon, LinearLayout.LayoutParams(dp(15), dp(15)))
-        bar.addView(settingsBtn)
+            },
+            LinearLayout.LayoutParams(dp(44), dp(44))
+        )
 
         return bar
     }
@@ -491,12 +545,15 @@ class MainActivity : Activity() {
     }
 
     private fun buildTabStrip(): View {
+        // (label, tab index): Réunions is shown after History but keeps index 5, so the
+        // indexes of the other tabs (Settings = 4) do not move.
         val tabKeys = listOf(
-            "tab_bubble",
-            "tab_history",
-            "tab_dict",
-            "tab_sync",
-            "tab_studio"
+            "tab_bubble" to 0,
+            "tab_history" to 1,
+            "tab_meetings" to KaonaMeetingRecorderService.MEETINGS_TAB_INDEX,
+            "tab_dict" to 2,
+            "tab_sync" to 3,
+            "tab_studio" to 4
         )
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -504,16 +561,19 @@ class MainActivity : Activity() {
         }
         val app = KaonaConfigStore.getAppearance(this)
 
-        for ((idx, key) in tabKeys.withIndex()) {
+        var selectedPill: View? = null
+        for ((key, idx) in tabKeys) {
             val selected = idx == activeTabIndex
             val pill = TextView(this).apply {
                 text = KaonaI18n.t(this@MainActivity, key)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
                 paint.isFakeBoldText = selected
                 setTextColor(if (selected) 0xFF0B0C10.toInt() else 0xFF94A3B8.toInt())
-                setPadding(dp(14), dp(8), dp(14), dp(8))
+                gravity = Gravity.CENTER
+                minHeight = dp(KaonaUi.CHIP)
+                setPadding(dp(14), dp(6), dp(14), dp(6))
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(18).toFloat()
+                    cornerRadius = dp(20).toFloat()
                     if (selected) {
                         setColor(app.secondaryColorInt)
                     } else {
@@ -528,6 +588,7 @@ class MainActivity : Activity() {
                     }
                 }
             }
+            if (selected) selectedPill = pill
             row.addView(
                 pill,
                 LinearLayout.LayoutParams(
@@ -540,16 +601,23 @@ class MainActivity : Activity() {
         return HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(row)
+            // The open tab stays in view, with its neighbours on both sides.
+            post { selectedPill?.let { scrollTo(it.left - (width - it.width) / 2, 0) } }
         }
     }
 
     private fun renderActiveTab() {
+        // The Réunions tab repaints itself as passages arrive: keep the reader where they were.
+        val previousScrollY = (tabContentHolder.getChildAt(0) as? ScrollView)?.scrollY ?: 0
+        val previousPage = renderedMeetingsPage
         tabContentHolder.removeAllViews()
+        if (activeTabIndex == KaonaMeetingRecorderService.MEETINGS_TAB_INDEX) meetingsTab.attach() else meetingsTab.detach()
         val contentView = when (activeTabIndex) {
             0 -> buildTab1BubbleAndDictate()
             1 -> buildTab2HistoryAndNotes()
             2 -> buildTab3DictionaryAndSnippets()
             3 -> buildTab4ContinuityAndKaonaId()
+            KaonaMeetingRecorderService.MEETINGS_TAB_INDEX -> meetingsTab.build()
             else -> buildTab5BubbleStudioAndSettings()
         }
         val scroll = ScrollView(this).apply {
@@ -557,6 +625,32 @@ class MainActivity : Activity() {
             addView(contentView)
         }
         tabContentHolder.addView(scroll)
+        renderedMeetingsPage =
+            if (activeTabIndex == KaonaMeetingRecorderService.MEETINGS_TAB_INDEX) meetingsTab.pageKey else null
+        if (renderedMeetingsPage != null && renderedMeetingsPage == previousPage) {
+            scroll.post { scroll.scrollTo(0, previousScrollY) }
+        }
+        updateMeetingBackCallback()
+    }
+
+    // Android 13+: the back gesture closes an open meeting before leaving the app
+    // (onBackPressed is no longer called on Android 16 for this targetSdk).
+    private var meetingBackCallback: Any? = null
+
+    private fun updateMeetingBackCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val wanted = renderedMeetingsPage != null && renderedMeetingsPage != "list"
+        val current = meetingBackCallback as? android.window.OnBackInvokedCallback
+        if (wanted && current == null) {
+            val cb = android.window.OnBackInvokedCallback { meetingsTab.onBack() }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb
+            )
+            meetingBackCallback = cb
+        } else if (!wanted && current != null) {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(current)
+            meetingBackCallback = null
+        }
     }
 
     // =========================================================================
@@ -574,49 +668,34 @@ class MainActivity : Activity() {
         bubbleCard.addView(sectionCaption(KaonaI18n.t(this, "bubble_card_desc")))
 
         val statusBadge = TextView(this).apply {
-            text = if (bubbleLive) {
-                "●  ${KaonaI18n.t(this@MainActivity, "bubble_running")}"
-            } else {
-                "○  ${KaonaI18n.t(this@MainActivity, "bubble_stopped")}"
-            }
+            text = KaonaI18n.t(this@MainActivity, if (bubbleLive) "bubble_running" else "bubble_stopped")
+            KaonaUi.leadingDot(this, if (bubbleLive) 0xFF34D399.toInt() else 0xFF64748B.toInt())
             setTextColor(if (bubbleLive) 0xFF34D399.toInt() else 0xFF94A3B8.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             paint.isFakeBoldText = true
             setPadding(0, dp(8), 0, dp(12))
         }
         bubbleCard.addView(statusBadge)
+        val bubbleListens = KaonaDictationRule.bubbleListens(
+            seesFields = KaonaAccessibilityInjectorService.isEnabled(this),
+            onlineAi = KaonaSpeechEngine.mayUseOnlineAi(this)
+        )
+        if (!bubbleListens) {
+            bubbleCard.addView(sectionCaption(KaonaI18n.t(this, "bubble_needs_a11y")).apply { setPadding(0, 0, 0, dp(12)) })
+        }
 
-        val toggleBubbleBtn = TextView(this).apply {
-            text = if (bubbleLive) {
-                KaonaI18n.t(this@MainActivity, "bubble_stop")
+        val toggleBubble: () -> Unit = {
+            if (KaonaOverlayBubbleService.isRunning) {
+                KaonaOverlayBubbleService.stop(this)
+                mainHandler.postDelayed({ renderActiveTab() }, 180L)
             } else {
-                KaonaI18n.t(this@MainActivity, "bubble_start")
-            }
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            paint.isFakeBoldText = true
-            setPadding(dp(20), dp(14), dp(20), dp(14))
-            setTextColor(if (bubbleLive) 0xFFF8FAFC.toInt() else 0xFF0B0C10.toInt())
-            background = GradientDrawable().apply {
-                cornerRadius = dp(22).toFloat()
-                if (bubbleLive) {
-                    setColor(0xFF272E42.toInt())
-                    setStroke(1, 0xFFFB7185.toInt())
-                } else {
-                    colors = intArrayOf(app.primaryColorInt, app.secondaryColorInt)
-                    orientation = GradientDrawable.Orientation.LEFT_RIGHT
-                }
-            }
-            setOnClickListener {
-                if (KaonaOverlayBubbleService.isRunning) {
-                    KaonaOverlayBubbleService.stop(this@MainActivity)
-                    mainHandler.postDelayed({ renderActiveTab() }, 180L)
-                } else {
-                    startFloatingBubbleWithChecks()
-                }
+                startFloatingBubbleWithChecks()
             }
         }
-        bubbleCard.addView(toggleBubbleBtn)
+        bubbleCard.addView(
+            if (bubbleLive) createSecondaryButton(KaonaI18n.t(this, "bubble_stop"), toggleBubble)
+            else createPrimaryActionButton(KaonaI18n.t(this, "bubble_start"), toggleBubble)
+        )
         col.addView(bubbleCard, cardLayoutParams())
 
         // 2. Onboarding / System Permissions Checklist Card
@@ -691,60 +770,97 @@ class MainActivity : Activity() {
 
         val sandboxStatus = TextView(this).apply {
             setTextColor(0xFF94A3B8.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             visibility = View.GONE
             setPadding(0, 0, 0, dp(8))
         }
         sandboxCard.addView(sandboxStatus)
 
-        val testBtn = createPrimaryActionButton(KaonaI18n.t(this, "test_dictate_btn")) {}
+        val testBtn = createPrimaryActionButton("") {}
+        val forgetBtn = createSecondaryButton(KaonaI18n.t(this, "bug_cancel_btn")) {}
+        var offersAgain = false
+        // Nothing is under way: a dictation that waits is offered first.
+        val showIdle = {
+            offersAgain = KaonaSpeechEngine.hasKeptDictation
+            testBtn.text = KaonaI18n.t(this, if (offersAgain) "send_again" else "test_dictate_btn")
+            forgetBtn.visibility = if (offersAgain) View.VISIBLE else View.GONE
+            sandboxWave.setProcessingState(false)
+            sandboxWave.visibility = View.GONE
+            sandboxStatus.text = KaonaI18n.t(this, "dictation_kept")
+            sandboxStatus.visibility = if (offersAgain) View.VISIBLE else View.GONE
+        }
+        val showTranscribing = {
+            sandboxStatus.text = KaonaI18n.t(this, "transcribing")
+            sandboxWave.setProcessingState(true)
+            testBtn.text = KaonaI18n.t(this, "test_dictate_btn")
+        }
+        val onOutcome: (KaonaSpeechEngine.TranscriptionOutcome) -> Unit = { outcome ->
+            showIdle()
+            sandboxStatus.visibility = View.VISIBLE
+            if (outcome.ok && outcome.text.isNotBlank()) {
+                val cur = sandboxInput.text?.toString().orEmpty()
+                val sep = if (cur.isBlank() || cur.endsWith(" ") || cur.endsWith("\n")) "" else " "
+                val updated = cur + sep + outcome.text + " "
+                sandboxInput.setText(updated)
+                sandboxInput.setSelection(updated.length)
+                sandboxStatus.text = "${KaonaI18n.t(this, "injected_ok")} · ${routeLabel(outcome.routeUsed)} (${outcome.latencyMs} ms)"
+            } else if (outcome.deliveredToPc) {
+                sandboxStatus.text = KaonaI18n.t(this, "sent_to_pc")
+            } else {
+                val reason = outcome.errorMessage.ifBlank { KaonaI18n.t(this, "no_speech") }
+                sandboxStatus.text = if (outcome.kept) "$reason ${KaonaI18n.t(this, "dictation_kept")}" else reason
+            }
+        }
+        forgetBtn.setOnClickListener {
+            KaonaSpeechEngine.forgetKeptDictation()
+            showIdle()
+        }
         testBtn.setOnClickListener {
             if (!micGranted) {
                 requestAudioAndNotifPermissions(startBubbleOnSuccess = false)
                 return@setOnClickListener
             }
-            if (!KaonaSpeechEngine.isRecording) {
+            if (!KaonaSpeechEngine.isRecording && offersAgain) {
+                if (KaonaSpeechEngine.hasKeptDictation) {
+                    forgetBtn.visibility = View.GONE
+                    sandboxWave.visibility = View.VISIBLE
+                    showTranscribing()
+                    KaonaSpeechEngine.sendAgain(this, onOutcome)
+                } else {
+                    showIdle()
+                }
+            } else if (!KaonaSpeechEngine.isRecording) {
                 sandboxWave.visibility = View.VISIBLE
                 sandboxStatus.visibility = View.VISIBLE
                 sandboxStatus.text = KaonaI18n.t(this, "listening")
                 testBtn.text = KaonaI18n.t(this, "test_stop_btn")
                 KaonaSpeechEngine.startRecording(
                     context = this,
-                    targetApp = "Kaona Sandbox",
+                    targetApp = "Kaolu Voice",
                     onLevels = { bars -> sandboxWave.updateLevels(bars) },
                     onError = { err ->
+                        showIdle()
                         sandboxStatus.text = err
-                        sandboxWave.visibility = View.GONE
-                        testBtn.text = KaonaI18n.t(this, "test_dictate_btn")
+                        sandboxStatus.visibility = View.VISIBLE
                     }
                 )
             } else {
-                sandboxStatus.text = KaonaI18n.t(this, "transcribing")
-                sandboxWave.setProcessingState(true)
-                testBtn.text = KaonaI18n.t(this, "test_dictate_btn")
+                showTranscribing()
                 KaonaSpeechEngine.stopAndTranscribe(
                     context = this,
-                    targetApp = "Kaona Sandbox",
-                    saveToHistory = true
-                ) { outcome ->
-                    sandboxWave.setProcessingState(false)
-                    sandboxWave.visibility = View.GONE
-                    if (outcome.ok && outcome.text.isNotBlank()) {
-                        val cur = sandboxInput.text?.toString().orEmpty()
-                        val sep = if (cur.isBlank() || cur.endsWith(" ") || cur.endsWith("\n")) "" else " "
-                        val updated = cur + sep + outcome.text + " "
-                        sandboxInput.setText(updated)
-                        sandboxInput.setSelection(updated.length)
-                        sandboxStatus.text = "${KaonaI18n.t(this, "injected_ok")} · ${outcome.routeUsed} (${outcome.latencyMs} ms)"
-                    } else if (outcome.deliveredToPc) {
-                        sandboxStatus.text = KaonaI18n.t(this, "sent_to_pc")
-                    } else {
-                        sandboxStatus.text = outcome.errorMessage.ifBlank { KaonaI18n.t(this, "no_speech") }
-                    }
-                }
+                    targetApp = "Kaolu Voice",
+                    saveToHistory = true,
+                    onComplete = onOutcome
+                )
             }
         }
-        sandboxCard.addView(testBtn)
+        showIdle()
+        val testRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        testRow.addView(testBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        testRow.addView(forgetBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = dp(8)
+        })
+        sandboxCard.addView(testRow)
         col.addView(sandboxCard, cardLayoutParams())
 
         // 4. Quick Routing Engine Selector Card
@@ -759,21 +875,9 @@ class MainActivity : Activity() {
         )
         for ((modeId, modeLabel) in routes) {
             val active = currentRoute == modeId
-            val rowBtn = TextView(this).apply {
-                text = if (active) "◉  $modeLabel" else "○  $modeLabel"
-                setTextColor(if (active) 0xFFF8FAFC.toInt() else 0xFF94A3B8.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                paint.isFakeBoldText = active
-                setPadding(dp(14), dp(11), dp(14), dp(11))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(if (active) 0xFF1E2436.toInt() else 0xFF0E1017.toInt())
-                    setStroke(1, if (active) app.primaryColorInt else 0xFF23293A.toInt())
-                }
-                setOnClickListener {
-                    KaonaConfigStore.setRoutingMode(this@MainActivity, modeId)
-                    renderActiveTab()
-                }
+            val rowBtn = KaonaUi.choiceRow(this, modeLabel, active, app.secondaryColorInt) {
+                KaonaConfigStore.setRoutingMode(this, modeId)
+                renderActiveTab()
             }
             routeCard.addView(
                 rowBtn,
@@ -788,6 +892,16 @@ class MainActivity : Activity() {
         return col
     }
 
+    /** The name of what wrote the text, as the person knows it. */
+    private fun routeLabel(route: String): String = when {
+        route.startsWith("pc:") -> KaonaI18n.t(this, "continuity_title")
+        route.startsWith("android") -> KaonaI18n.t(this, "route_phone")
+        route.contains("gemini") -> "Gemini"
+        route.contains("groq") -> "Groq"
+        route.contains("openai") -> "OpenAI"
+        else -> KaonaBrand.accountName(this)
+    }
+
     private fun buildPermissionRow(
         label: String,
         granted: Boolean,
@@ -797,14 +911,9 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
+            setPadding(0, dp(4), 0, dp(4))
         }
-        val dot = TextView(this).apply {
-            text = if (granted) "✓" else if (optional) "◦" else "!"
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            paint.isFakeBoldText = true
-            setTextColor(if (granted) 0xFF0B0C10.toInt() else 0xFFF8FAFC.toInt())
+        val mark = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(
@@ -816,12 +925,18 @@ class MainActivity : Activity() {
                 )
             }
         }
-        row.addView(dot, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) })
+        if (granted) {
+            mark.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_check_subtle)
+                setColorFilter(KaonaUi.ON_ACCENT)
+            }, FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER))
+        }
+        row.addView(mark, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) })
 
         val tv = TextView(this).apply {
             text = label
             setTextColor(0xFFE2E8F0.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
         }
         row.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginEnd = dp(8)
@@ -833,8 +948,11 @@ class MainActivity : Activity() {
             } else {
                 KaonaI18n.t(this@MainActivity, "perm_grant")
             }
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             paint.isFakeBoldText = true
+            gravity = Gravity.CENTER
+            minHeight = dp(KaonaUi.CHIP)
+            minWidth = dp(84)
             setPadding(dp(12), dp(6), dp(12), dp(6))
             setTextColor(if (granted) 0xFF34D399.toInt() else 0xFF0B0C10.toInt())
             background = GradientDrawable().apply {
@@ -843,7 +961,7 @@ class MainActivity : Activity() {
                     setColor(0x1F34D399)
                     setStroke(1, 0x5534D399)
                 } else {
-                    setColor(0xFF5EEAD4.toInt())
+                    setColor(KaonaConfigStore.getAppearance(this@MainActivity).secondaryColorInt)
                 }
             }
             setOnClickListener { onAction() }
@@ -937,7 +1055,7 @@ class MainActivity : Activity() {
 
     private fun buildTab2HistoryAndNotes(): View {
         val col = createPageColumn()
-        val fmt = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
+        val stamp = { ms: Long -> KaonaI18n.date(this, "dMMMHm", ms) }
 
         // 1. Voice Notes Vault Card
         val notesCard = createCard()
@@ -953,21 +1071,35 @@ class MainActivity : Activity() {
         )
 
         val noteBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val voiceNoteBtn = createPrimaryActionButton(KaonaI18n.t(this, "notes_record_btn")) {}
+        val noteIdleLabel = { KaonaI18n.t(this, if (KaonaSpeechEngine.hasKeptDictation) "send_again" else "notes_record_btn") }
+        val voiceNoteBtn = createPrimaryActionButton(noteIdleLabel()) {}
+        val onNoteOutcome: (KaonaSpeechEngine.TranscriptionOutcome) -> Unit = { outcome ->
+            if (outcome.ok && outcome.text.isNotBlank()) {
+                KaonaConfigStore.addNote(this, outcome.text, "voice")
+                KaonaIdClient.syncAll(this)
+            } else if (!outcome.ok && outcome.errorMessage.isNotBlank()) {
+                val reason = if (outcome.kept) "${outcome.errorMessage} ${KaonaI18n.t(this, "dictation_kept")}" else outcome.errorMessage
+                Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+            }
+            renderActiveTab()
+        }
         voiceNoteBtn.setOnClickListener {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 requestAudioAndNotifPermissions(false)
                 return@setOnClickListener
             }
-            if (!KaonaSpeechEngine.isRecording) {
+            if (!KaonaSpeechEngine.isRecording && KaonaSpeechEngine.hasKeptDictation) {
+                voiceNoteBtn.text = KaonaI18n.t(this, "transcribing")
+                KaonaSpeechEngine.sendAgain(this, onNoteOutcome)
+            } else if (!KaonaSpeechEngine.isRecording) {
                 voiceNoteBtn.text = KaonaI18n.t(this, "test_stop_btn")
                 KaonaSpeechEngine.startRecording(
                     context = this,
                     targetApp = "Voice Notes",
                     onLevels = {},
                     onError = { err ->
-                        Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
-                        voiceNoteBtn.text = KaonaI18n.t(this, "notes_record_btn")
+                        Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                        voiceNoteBtn.text = noteIdleLabel()
                     }
                 )
             } else {
@@ -975,16 +1107,9 @@ class MainActivity : Activity() {
                 KaonaSpeechEngine.stopAndTranscribe(
                     context = this,
                     targetApp = "Voice Notes",
-                    saveToHistory = false
-                ) { outcome ->
-                    if (outcome.ok && outcome.text.isNotBlank()) {
-                        KaonaConfigStore.addNote(this, outcome.text, "voice")
-                        KaonaIdClient.syncAll(this)
-                    } else if (!outcome.ok && outcome.errorMessage.isNotBlank()) {
-                        Toast.makeText(this, outcome.errorMessage, Toast.LENGTH_SHORT).show()
-                    }
-                    renderActiveTab()
-                }
+                    saveToHistory = false,
+                    onComplete = onNoteOutcome
+                )
             }
         }
         val saveManualNoteBtn = createSecondaryButton(KaonaI18n.t(this, "notes_add_manual")) {
@@ -1000,6 +1125,12 @@ class MainActivity : Activity() {
             marginEnd = dp(8)
         })
         noteBtnRow.addView(saveManualNoteBtn)
+        if (KaonaSpeechEngine.hasKeptDictation) {
+            noteBtnRow.addView(createSecondaryButton(KaonaI18n.t(this, "bug_cancel_btn")) {
+                KaonaSpeechEngine.forgetKeptDictation()
+                renderActiveTab()
+            })
+        }
         notesCard.addView(noteBtnRow)
 
         val notes = KaonaConfigStore.getNotes(this)
@@ -1010,10 +1141,17 @@ class MainActivity : Activity() {
                 notesCard.addView(
                     buildCopyShareDeleteItem(
                         primaryText = n.text,
-                        metaText = "${fmt.format(Date(n.createdAt))} · ${n.source}",
+                        metaText = stamp(n.createdAt) + if (n.source == "voice") " · ${KaonaI18n.t(this, "note_dictated")}" else "",
                         onDelete = {
-                            KaonaConfigStore.removeNote(this, n.id)
-                            renderActiveTab()
+                            AlertDialog.Builder(this)
+                                .setTitle(KaonaI18n.t(this, "note_delete_title"))
+                                .setMessage(n.text.take(160))
+                                .setNegativeButton(KaonaI18n.t(this, "common_cancel"), null)
+                                .setPositiveButton(KaonaI18n.t(this, "common_delete")) { _, _ ->
+                                    KaonaConfigStore.removeNote(this, n.id)
+                                    renderActiveTab()
+                                }
+                                .show()
                         }
                     )
                 )
@@ -1033,14 +1171,16 @@ class MainActivity : Activity() {
         )
         val history = KaonaConfigStore.getHistory(this)
         if (history.isNotEmpty()) {
-            val clearBtn = TextView(this).apply {
-                text = "✕"
-                setTextColor(0xFF94A3B8.toInt())
-                setPadding(dp(10), dp(4), dp(6), dp(4))
-                setOnClickListener {
-                    KaonaConfigStore.clearHistory(this@MainActivity)
-                    renderActiveTab()
-                }
+            val clearBtn = createTextButton(KaonaI18n.t(this, "history_clear")) {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(KaonaI18n.t(this@MainActivity, "history_clear_title"))
+                    .setMessage(String.format(KaonaI18n.t(this@MainActivity, "history_clear_body"), history.size))
+                    .setNegativeButton(KaonaI18n.t(this@MainActivity, "bug_cancel_btn"), null)
+                    .setPositiveButton(KaonaI18n.t(this@MainActivity, "history_clear")) { _, _ ->
+                        KaonaConfigStore.clearHistory(this@MainActivity)
+                        renderActiveTab()
+                    }
+                    .show()
             }
             histHeader.addView(clearBtn)
         }
@@ -1053,7 +1193,7 @@ class MainActivity : Activity() {
                 histCard.addView(
                     buildCopyShareDeleteItem(
                         primaryText = h.text,
-                        metaText = "${h.targetApp} · ${h.routeUsed} · ${h.latencyMs} ms · ${fmt.format(Date(h.createdAt))}",
+                        metaText = "${h.targetApp} · ${routeLabel(h.routeUsed)} · ${stamp(h.createdAt)}",
                         onDelete = null
                     )
                 )
@@ -1071,7 +1211,7 @@ class MainActivity : Activity() {
     ): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(12), dp(10), dp(4), dp(0))
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
                 setColor(0xFF0E1018.toInt())
@@ -1084,46 +1224,44 @@ class MainActivity : Activity() {
         val body = TextView(this).apply {
             text = primaryText
             setTextColor(0xFFF1F5F9.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
         }
         box.addView(body)
 
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, 0)
         }
         val meta = TextView(this).apply {
             text = metaText
-            setTextColor(0xFF64748B.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(KaonaUi.SOFT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
         }
         bottom.addView(meta, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        val shareBtn = TextView(this).apply {
-            text = "↗"
-            setTextColor(0xFF94A3B8.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(dp(8), dp(2), dp(8), dp(2))
-            setOnClickListener {
+        bottom.addView(
+            KaonaUi.iconButton(this, R.drawable.ic_copy_subtle, KaonaUi.SOFT, KaonaI18n.t(this, "meeting_copy")) {
+                copyTextWithToast(primaryText)
+            },
+            LinearLayout.LayoutParams(dp(KaonaUi.CONTROL), dp(KaonaUi.CONTROL))
+        )
+        bottom.addView(
+            KaonaUi.iconButton(this, R.drawable.ic_share_subtle, KaonaUi.SOFT, KaonaI18n.t(this, "common_share")) {
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, primaryText)
                 }
-                startActivity(Intent.createChooser(sendIntent, "Kaona Flow"))
-            }
-        }
-        bottom.addView(shareBtn)
-
+                startActivity(Intent.createChooser(sendIntent, "Kaolu Voice"))
+            },
+            LinearLayout.LayoutParams(dp(KaonaUi.CONTROL), dp(KaonaUi.CONTROL))
+        )
         if (onDelete != null) {
-            val delBtn = TextView(this).apply {
-                text = "✕"
-                setTextColor(0xFFFB7185.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setPadding(dp(8), dp(2), dp(4), dp(2))
-                setOnClickListener { onDelete() }
-            }
-            bottom.addView(delBtn)
+            bottom.addView(
+                KaonaUi.iconButton(this, R.drawable.ic_delete_subtle, KaonaUi.DANGER, KaonaI18n.t(this, "common_delete")) {
+                    onDelete()
+                },
+                LinearLayout.LayoutParams(dp(KaonaUi.CONTROL), dp(KaonaUi.CONTROL))
+            )
         }
         box.addView(bottom)
 
@@ -1147,7 +1285,9 @@ class MainActivity : Activity() {
         val dictCard = createCard()
         dictCard.addView(sectionTitle(KaonaI18n.t(this, "dict_title")))
         dictCard.addView(
-            sectionCaption("Built-in: Uppwind Studio · Kaona Flow · Claude Code · Antigravity")
+            sectionCaption(
+                KaonaI18n.t(this, "dict_known").replace("%s", "Uppwind Studio, Kaolu Voice, Claude Code, Antigravity")
+            )
         )
 
         val origInput = createStyledEditText(KaonaI18n.t(this, "dict_orig_hint"))
@@ -1173,7 +1313,7 @@ class MainActivity : Activity() {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(9), dp(10), dp(9))
+                setPadding(dp(12), 0, 0, 0)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(12).toFloat()
                     setColor(0xFF0E1018.toInt())
@@ -1183,19 +1323,16 @@ class MainActivity : Activity() {
             val label = TextView(this).apply {
                 text = "$orig  →  $corr"
                 setTextColor(0xFFE2E8F0.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
             }
-            val del = TextView(this).apply {
-                text = "✕"
-                setTextColor(0xFFFB7185.toInt())
-                setPadding(dp(10), dp(4), dp(6), dp(4))
-                setOnClickListener {
-                    KaonaConfigStore.removeDictionaryEntry(this@MainActivity, orig)
-                    renderActiveTab()
-                }
+            val del = KaonaUi.iconButton(
+                this, R.drawable.ic_delete_subtle, KaonaUi.DANGER, KaonaI18n.t(this, "common_delete")
+            ) {
+                KaonaConfigStore.removeDictionaryEntry(this, orig)
+                renderActiveTab()
             }
             row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(del)
+            row.addView(del, LinearLayout.LayoutParams(dp(KaonaUi.CONTROL), dp(KaonaUi.CONTROL)))
             dictCard.addView(row, fieldLayoutParams())
         }
         col.addView(dictCard, cardLayoutParams())
@@ -1228,7 +1365,7 @@ class MainActivity : Activity() {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(9), dp(10), dp(9))
+                setPadding(dp(12), 0, 0, 0)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(12).toFloat()
                     setColor(0xFF0E1018.toInt())
@@ -1236,21 +1373,18 @@ class MainActivity : Activity() {
                 }
             }
             val txt = TextView(this).apply {
-                text = "🎙 \"${snip.trigger}\"  →  ${snip.expansion}"
+                text = "${snip.trigger}  →  ${snip.expansion}"
                 setTextColor(0xFFE2E8F0.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
             }
-            val del = TextView(this).apply {
-                text = "✕"
-                setTextColor(0xFFFB7185.toInt())
-                setPadding(dp(10), dp(4), dp(6), dp(4))
-                setOnClickListener {
-                    KaonaConfigStore.removeSnippet(this@MainActivity, snip.id)
-                    renderActiveTab()
-                }
+            val del = KaonaUi.iconButton(
+                this, R.drawable.ic_delete_subtle, KaonaUi.DANGER, KaonaI18n.t(this, "common_delete")
+            ) {
+                KaonaConfigStore.removeSnippet(this, snip.id)
+                renderActiveTab()
             }
             row.addView(txt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(del)
+            row.addView(del, LinearLayout.LayoutParams(dp(KaonaUi.CONTROL), dp(KaonaUi.CONTROL)))
             snipCard.addView(row, fieldLayoutParams())
         }
         col.addView(snipCard, cardLayoutParams())
@@ -1266,7 +1400,7 @@ class MainActivity : Activity() {
         val col = createPageColumn()
         val app = KaonaConfigStore.getAppearance(this)
 
-        // 1. Kaona ID Cloud Sync Card
+        // 1. Kaolu Account Cloud Sync Card
         val idCard = createCard()
         idCard.addView(sectionTitle(KaonaI18n.t(this, "kaona_id_title")))
         idCard.addView(sectionCaption(KaonaI18n.t(this, "kaona_id_desc")))
@@ -1275,24 +1409,51 @@ class MainActivity : Activity() {
         val savedEmail = KaonaConfigStore.getKaonaIdEmail(this)
         val syncStatusLabel = TextView(this).apply {
             setTextColor(0xFF5EEAD4.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             setPadding(0, dp(8), 0, dp(4))
+            visibility = View.GONE
+        }
+
+        val showAccountStatus = { message: String, good: Boolean ->
+            syncStatusLabel.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
+            syncStatusLabel.setTextColor(if (good) 0xFF5EEAD4.toInt() else KaonaUi.DANGER)
+            syncStatusLabel.text = message
         }
 
         if (signedToken.isNotBlank()) {
             val lastMs = KaonaConfigStore.getLastSyncMs(this)
-            val syncInfo = if (lastMs > 0L) {
-                val fmt = SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault())
-                "✓ $savedEmail · Sync ${fmt.format(Date(lastMs))}"
+            val synced = if (lastMs > 0L) {
+                savedEmail + "\n" + KaonaI18n.t(this, "sync_done_at").replace("%s", KaonaI18n.date(this, "dMMMHm", lastMs))
             } else {
-                "✓ $savedEmail"
+                savedEmail
             }
-            syncStatusLabel.text = syncInfo
+            showAccountStatus(synced, true)
             idCard.addView(syncStatusLabel)
 
             idCard.addView(
+                buildSwitchRow(
+                    KaonaI18n.t(this, "opt_meetings_notes"),
+                    KaonaConfigStore.getAccountChoice(this).meetingsNotes == true
+                ) { on ->
+                    KaonaConfigStore.answerMeetingsNotes(this, on)
+                    if (on) KaonaIdClient.syncAll(this)
+                }
+            )
+            idCard.addView(
+                buildSwitchRow(
+                    KaonaI18n.t(this, "opt_history"),
+                    KaonaConfigStore.getAccountChoice(this).history
+                ) { on ->
+                    KaonaConfigStore.setHistorySync(this, on)
+                    if (on) KaonaIdClient.syncAll(this)
+                }
+            )
+            idCard.addView(sectionCaption(KaonaI18n.t(this, "opt_history_note")))
+            idCard.addView(sectionCaption(KaonaI18n.t(this, "opt_off_note")))
+
+            idCard.addView(
                 createPrimaryActionButton(KaonaI18n.t(this, "sync_now_btn")) {
-                    syncStatusLabel.text = "↻ Synchronizing…"
+                    showAccountStatus(KaonaI18n.t(this, "meeting_sync_running"), true)
                     KaonaIdClient.syncAll(this) { res ->
                         Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
                         renderActiveTab()
@@ -1302,8 +1463,8 @@ class MainActivity : Activity() {
             )
             idCard.addView(
                 createSecondaryButton(KaonaI18n.t(this, "sign_out_btn")) {
-                    KaonaConfigStore.clearKaonaIdSession(this)
-                    renderActiveTab()
+                    showAccountStatus("…", true)
+                    KaonaIdClient.signOut(this) { renderActiveTab() }
                 },
                 fieldLayoutParams()
             )
@@ -1319,9 +1480,9 @@ class MainActivity : Activity() {
             idCard.addView(
                 createSecondaryButton(KaonaI18n.t(this, "send_code_btn")) {
                     val em = emailInput.text?.toString()?.trim().orEmpty()
-                    syncStatusLabel.text = "…"
+                    showAccountStatus("…", true)
                     KaonaIdClient.requestMagicLink(this, em) { res ->
-                        syncStatusLabel.text = if (res.ok) "✓ Code sent to $em" else "✕ ${res.message}"
+                        showAccountStatus(if (res.ok) KaonaI18n.t(this, "code_sent").replace("%s", em) else res.message, res.ok)
                     }
                 },
                 fieldLayoutParams()
@@ -1331,15 +1492,24 @@ class MainActivity : Activity() {
                 createPrimaryActionButton(KaonaI18n.t(this, "verify_code_btn")) {
                     val em = emailInput.text?.toString()?.trim().orEmpty()
                     val cd = codeInput.text?.toString()?.trim().orEmpty()
-                    syncStatusLabel.text = "…"
+                    showAccountStatus("…", true)
                     KaonaIdClient.verifyMagicCode(this, em, cd) { res ->
-                        Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
-                        renderActiveTab()
+                        // What was typed stays on screen when the code is refused.
+                        if (res.ok) {
+                            Toast.makeText(this, res.message, Toast.LENGTH_SHORT).show()
+                            renderActiveTab()
+                            askWhatIsNotAnswered()
+                        } else {
+                            showAccountStatus(res.message, false)
+                        }
                     }
                 },
                 fieldLayoutParams()
             )
             idCard.addView(syncStatusLabel)
+            if (KaonaConfigStore.hasKaonaIdSessionEnded(this)) {
+                showAccountStatus(KaonaI18n.t(this, "account_session_ended"), false)
+            }
         }
         col.addView(idCard, cardLayoutParams())
 
@@ -1370,11 +1540,11 @@ class MainActivity : Activity() {
                             // Appairage v3 en place, l'ancien format est refusé.
                             showLegacyPairingBlocked()
                         } else {
-                            Toast.makeText(this, "✓ Paired (${parsed.host}:${parsed.port})", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this, KaonaI18n.t(this, "pair_done"), Toast.LENGTH_SHORT).show()
                             renderActiveTab()
                         }
                     }
-                    null -> Toast.makeText(this, "Invalid kaonaspeech://pair URI", Toast.LENGTH_SHORT).show()
+                    null -> Toast.makeText(this, KaonaI18n.t(this, "pair_invalid_or_untrusted"), Toast.LENGTH_LONG).show()
                 }
             },
             fieldLayoutParams()
@@ -1382,8 +1552,14 @@ class MainActivity : Activity() {
 
         val pingResultView = TextView(this).apply {
             setTextColor(0xFF5EEAD4.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             setPadding(0, dp(6), 0, dp(4))
+            visibility = View.GONE
+        }
+        val showPing = { message: String, color: Int ->
+            pingResultView.visibility = View.VISIBLE
+            pingResultView.setTextColor(color)
+            pingResultView.text = message
         }
         val v3Fingerprint = if (cont.secure) KaonaConfigStore.storedGatewayV3Fingerprint(this) else null
         if (v3Fingerprint != null) {
@@ -1395,15 +1571,14 @@ class MainActivity : Activity() {
                     .replace("{endpoint}", "${cont.host}:${cont.port}")
                     .replace("{fp}", KaonaGatewayTls.shortFingerprint(v3Fingerprint))
                 setTextColor(0xFF5EEAD4.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
                 setPadding(0, dp(8), 0, dp(4))
             })
             pcCard.addView(
                 createPrimaryActionButton(KaonaI18n.t(this, "ping_btn")) {
-                    pingResultView.text = "…"
+                    showPing(KaonaI18n.t(this, "ping_progress"), KaonaUi.SOFT)
                     KaonaSpeechEngine.pingPcGateway(this) { ok, msg ->
-                        pingResultView.setTextColor(if (ok) 0xFF34D399.toInt() else 0xFFFB7185.toInt())
-                        pingResultView.text = msg
+                        showPing(msg, if (ok) 0xFF34D399.toInt() else KaonaUi.DANGER)
                     }
                 },
                 fieldLayoutParams()
@@ -1416,19 +1591,19 @@ class MainActivity : Activity() {
                 fieldLayoutParams()
             )
         } else {
-            val hostInput = createStyledEditText(KaonaI18n.t(this, "pc_host_hint")).apply {
+            val hostInput = createStyledEditText("").apply {
                 setText(cont.host)
             }
-            val portInput = createStyledEditText(KaonaI18n.t(this, "pc_port_hint")).apply {
+            val portInput = createStyledEditText("").apply {
                 inputType = InputType.TYPE_CLASS_NUMBER
                 setText(cont.port.toString())
             }
-            val tokenInput = createStyledEditText(KaonaI18n.t(this, "pc_token_hint")).apply {
+            val tokenInput = createStyledEditText("").apply {
                 setText(cont.token)
             }
-            pcCard.addView(hostInput, fieldLayoutParams())
-            pcCard.addView(portInput, fieldLayoutParams())
-            pcCard.addView(tokenInput, fieldLayoutParams())
+            addLabelledField(pcCard, KaonaI18n.t(this, "pc_host_hint"), hostInput)
+            addLabelledField(pcCard, KaonaI18n.t(this, "pc_port_hint"), portInput)
+            addLabelledField(pcCard, KaonaI18n.t(this, "pc_token_hint"), tokenInput)
 
             pcCard.addView(
                 createPrimaryActionButton(KaonaI18n.t(this, "save_ping_btn")) {
@@ -1438,10 +1613,9 @@ class MainActivity : Activity() {
                         token = tokenInput.text?.toString()?.trim().orEmpty()
                     )
                     KaonaConfigStore.saveContinuityConfig(this, updated)
-                    pingResultView.text = "Pinging…"
+                    showPing(KaonaI18n.t(this, "ping_progress"), KaonaUi.SOFT)
                     KaonaSpeechEngine.pingPcGateway(this) { ok, msg ->
-                        pingResultView.setTextColor(if (ok) 0xFF34D399.toInt() else 0xFFFB7185.toInt())
-                        pingResultView.text = msg
+                        showPing(msg, if (ok) 0xFF34D399.toInt() else KaonaUi.DANGER)
                     }
                 },
                 fieldLayoutParams()
@@ -1453,7 +1627,7 @@ class MainActivity : Activity() {
         val actionTitle = TextView(this).apply {
             text = KaonaI18n.t(this@MainActivity, "continuity_action_label")
             setTextColor(0xFFCBD5E1.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             paint.isFakeBoldText = true
             setPadding(0, dp(12), 0, dp(4))
         }
@@ -1466,93 +1640,15 @@ class MainActivity : Activity() {
         )
         for ((actId, actLabel) in actions) {
             val selected = cont.continuityAction == actId
-            val btn = TextView(this).apply {
-                text = if (selected) "◉  $actLabel" else "○  $actLabel"
-                setTextColor(if (selected) 0xFFF8FAFC.toInt() else 0xFF94A3B8.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                paint.isFakeBoldText = selected
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(if (selected) 0xFF1E2436.toInt() else 0xFF0E1017.toInt())
-                    setStroke(1, if (selected) app.secondaryColorInt else 0xFF23293A.toInt())
-                }
-                setOnClickListener {
-                    KaonaConfigStore.setContinuityAction(this@MainActivity, actId)
-                    renderActiveTab()
-                }
+            val btn = KaonaUi.choiceRow(this, actLabel, selected, app.secondaryColorInt) {
+                KaonaConfigStore.setContinuityAction(this, actId)
+                renderActiveTab()
             }
             pcCard.addView(btn, fieldLayoutParams())
         }
 
         col.addView(pcCard, cardLayoutParams())
 
-        // 3. Kaona Clipboard pairing (v1: relay, see KaonaClipboard.kt)
-        val clipCard = createCard()
-        clipCard.addView(sectionTitle(KaonaClipboard.t(this, "title")))
-        clipCard.addView(sectionCaption(KaonaClipboard.t(this, "desc")))
-        val clipPaired = KaonaClipboard.isPaired(this)
-        clipCard.addView(TextView(this).apply {
-            text = KaonaClipboard.t(this@MainActivity, if (clipPaired) "paired" else "not_paired")
-            setTextColor(if (clipPaired) 0xFF5EEAD4.toInt() else 0xFF94A3B8.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(0, dp(8), 0, dp(4))
-        })
-        if (clipPaired) {
-            // Receiving (computer -> phone): the relay's vault, with a Copy button per clip.
-            clipCard.addView(subLabel(KaonaClipboard.t(this, "recv_title")))
-            val receivedList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            clipReceiveList = receivedList
-            clipCard.addView(receivedList, fieldLayoutParams())
-            clipCard.addView(
-                createSecondaryButton(KaonaClipboard.t(this, "recv_refresh")) { loadReceivedClips() },
-                fieldLayoutParams()
-            )
-            renderReceivedClips()
-            if (clipReceived == null) loadReceivedClips()
-            clipCard.addView(
-                createSecondaryButton(KaonaClipboard.t(this, "unpair_btn")) {
-                    KaonaClipboard.clearSyncKey(this)
-                    clipReceived = null
-                    clipReceiveList = null
-                    renderActiveTab()
-                },
-                fieldLayoutParams()
-            )
-        } else {
-            val clipLinkInput = createStyledEditText(KaonaClipboard.t(this, "paste_hint")).apply {
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            }
-            clipCard.addView(clipLinkInput, fieldLayoutParams())
-            clipCard.addView(
-                createPrimaryActionButton(KaonaClipboard.t(this, "pair_btn")) {
-                    val key = KaonaClipboard.parsePairingKey(clipLinkInput.text?.toString())
-                    if (key == null) {
-                        Toast.makeText(this, KaonaClipboard.t(this, "pair_invalid"), Toast.LENGTH_SHORT).show()
-                    } else {
-                        // « coller le lien » demande toujours confirmation, avec
-                        // l'empreinte de la clé (et de l'ancienne s'il y en a une).
-                        AlertDialog.Builder(this)
-                            .setTitle(KaonaClipboard.t(this, "title"))
-                            .setMessage(KaonaClipboardPairingPrompt.message(this, key))
-                            .setPositiveButton(KaonaClipboard.t(this, "pair_btn")) { _, _ ->
-                                val ok = KaonaClipboard.saveSyncKey(this, key)
-                                Toast.makeText(
-                                    this,
-                                    KaonaClipboard.t(this, if (ok) "pair_ok" else "pair_invalid"),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                if (ok) renderActiveTab()
-                            }
-                            .setNegativeButton(KaonaClipboard.t(this, "cancel"), null)
-                            .setCancelable(true)
-                            .show()
-                    }
-                },
-                fieldLayoutParams()
-            )
-        }
-        col.addView(clipCard, cardLayoutParams())
         return col
     }
 
@@ -1584,8 +1680,8 @@ class MainActivity : Activity() {
         }
         val previewOrb = KaonaOverlayBubbleService.SoftKaonaOrbView(this)
         val previewTargetBadge = TextView(this).apply {
-            text = "WhatsApp"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            text = "Messages"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             setPadding(dp(8), dp(2), dp(8), dp(2))
         }
         val previewWave = WaveformBarsView(this).apply {
@@ -1616,16 +1712,18 @@ class MainActivity : Activity() {
         // 5 Surface Modes
         studioCard.addView(subLabel(KaonaI18n.t(this, "surface_mode_label")))
         val surfaceRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for ((modeKey, modeTitle) in KaonaConfigStore.SURFACE_MODES) {
+        for (modeKey in KaonaConfigStore.SURFACE_MODES) {
             val active = currentApp.surfaceMode == modeKey
             val pill = TextView(this).apply {
-                text = modeTitle
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                text = KaonaI18n.t(this@MainActivity, "surface_$modeKey")
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
                 paint.isFakeBoldText = active
                 setTextColor(if (active) 0xFF0B0C10.toInt() else 0xFFCBD5E1.toInt())
-                setPadding(dp(12), dp(7), dp(12), dp(7))
+                gravity = Gravity.CENTER
+                minHeight = dp(KaonaUi.CHIP)
+                setPadding(dp(14), dp(6), dp(14), dp(6))
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
+                    cornerRadius = dp(20).toFloat()
                     setColor(if (active) currentApp.secondaryColorInt else 0xFF1A1F2E.toInt())
                 }
                 setOnClickListener {
@@ -1649,7 +1747,7 @@ class MainActivity : Activity() {
 
         // Opacity SeekBar (20% - 100%)
         val opPctInitial = (currentApp.opacity * 100).toInt()
-        val opLabel = subLabel("${KaonaI18n.t(this, "opacity_label")}: $opPctInitial%")
+        val opLabel = subLabel("${KaonaI18n.t(this, "opacity_label")} · $opPctInitial %")
         studioCard.addView(opLabel)
         val opacitySeek = SeekBar(this).apply {
             max = 80 // maps 0..80 -> 20%..100%
@@ -1657,7 +1755,7 @@ class MainActivity : Activity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                     val pct = (progress + 20).coerceIn(20, 100)
-                    opLabel.text = "${KaonaI18n.t(this@MainActivity, "opacity_label")}: $pct%"
+                    opLabel.text = "${KaonaI18n.t(this@MainActivity, "opacity_label")} · $pct %"
                     currentApp = currentApp.copy(opacity = pct / 100f)
                     KaonaConfigStore.saveAppearance(this@MainActivity, currentApp)
                     refreshLivePreview()
@@ -1674,22 +1772,21 @@ class MainActivity : Activity() {
         val accentRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (preset in KaonaConfigStore.ACCENT_PRESETS) {
             val pColor = KaonaConfigStore.parseHexColor(preset.primaryHex, Color.MAGENTA)
-            val sColor = KaonaConfigStore.parseHexColor(preset.secondaryHex, Color.CYAN)
             val isSelected = currentApp.accentPrimary.equals(preset.primaryHex, ignoreCase = true)
 
             val colorPill = TextView(this).apply {
-                text = if (isSelected) "✓ ${preset.label}" else preset.label
-                setTextColor(0xFF0B0C10.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                paint.isFakeBoldText = true
-                setPadding(dp(14), dp(8), dp(14), dp(8))
+                text = KaonaI18n.t(this@MainActivity, "accent_${preset.id}")
+                KaonaUi.leadingDot(this, pColor)
+                setTextColor(if (isSelected) 0xFFF8FAFC.toInt() else 0xFFCBD5E1.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
+                paint.isFakeBoldText = isSelected
+                gravity = Gravity.CENTER
+                minHeight = dp(KaonaUi.CHIP)
+                setPadding(dp(14), dp(6), dp(14), dp(6))
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(16).toFloat()
-                    colors = intArrayOf(pColor, sColor)
-                    orientation = GradientDrawable.Orientation.LEFT_RIGHT
-                    if (isSelected) {
-                        setStroke(dp(2), 0xFFFFFFFF.toInt())
-                    }
+                    cornerRadius = dp(20).toFloat()
+                    setColor(0xFF1A1F2E.toInt())
+                    if (isSelected) setStroke(dp(2), 0xFFF8FAFC.toInt())
                 }
                 setOnClickListener {
                     currentApp = currentApp.copy(
@@ -1747,7 +1844,7 @@ class MainActivity : Activity() {
         val langLabels = mutableListOf(KaonaI18n.t(this, "lang_auto"))
         for (opt in KaonaI18n.SUPPORTED_LANGUAGES) {
             langCodes.add(opt.code)
-            langLabels.add("${opt.nativeName} (${opt.code.uppercase(Locale.ROOT)})")
+            langLabels.add(opt.nativeName)
         }
 
         val currentPref = KaonaI18n.getRawLocalePref(this)
@@ -1765,7 +1862,8 @@ class MainActivity : Activity() {
                 setColor(0xFF1E2436.toInt())
                 setStroke(1, 0xFF334155.toInt())
             }
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            minimumHeight = dp(KaonaUi.CONTROL)
+            setPadding(dp(10), 0, dp(10), 0)
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                     (view as? TextView)?.setTextColor(0xFFF8FAFC.toInt())
@@ -1800,34 +1898,50 @@ class MainActivity : Activity() {
         val keysCard = createCard()
         keysCard.addView(sectionTitle(KaonaI18n.t(this, "keys_title")))
 
-        val geminiInput = createStyledEditText("Gemini API Key (AIza...)", secret = true).apply {
+        val geminiInput = createStyledEditText("AIza…", secret = true).apply {
             setText(KaonaConfigStore.getApiKey(this@MainActivity, "gemini"))
         }
-        val geminiModelInput = createStyledEditText("Gemini Model (gemini-2.5-flash)").apply {
+        val geminiModelInput = createStyledEditText(KaonaCloudModels.GEMINI).apply {
             setText(KaonaConfigStore.getGeminiModel(this@MainActivity))
         }
-        val groqInput = createStyledEditText("Groq API Key (gsk_...)", secret = true).apply {
+        val groqInput = createStyledEditText("gsk_…", secret = true).apply {
             setText(KaonaConfigStore.getApiKey(this@MainActivity, "groq"))
         }
-        val openaiInput = createStyledEditText("OpenAI API Key (sk-...)", secret = true).apply {
+        val openaiInput = createStyledEditText("sk-…", secret = true).apply {
             setText(KaonaConfigStore.getApiKey(this@MainActivity, "openai"))
         }
 
-        keysCard.addView(geminiInput, fieldLayoutParams())
-        keysCard.addView(geminiModelInput, fieldLayoutParams())
-        keysCard.addView(groqInput, fieldLayoutParams())
-        keysCard.addView(openaiInput, fieldLayoutParams())
+        val keyLabel = { service: String -> KaonaI18n.t(this, "key_hint").replace("%s", service) }
+        addLabelledField(keysCard, keyLabel("Gemini"), geminiInput)
+        addLabelledField(keysCard, KaonaI18n.t(this, "key_model_hint"), geminiModelInput)
+        addLabelledField(keysCard, keyLabel("Groq"), groqInput)
+        addLabelledField(keysCard, keyLabel("OpenAI"), openaiInput)
+        keysCard.addView(sectionCaption(KaonaI18n.t(this, "cloud_ai_key_note")))
         keysCard.addView(
-            createPrimaryActionButton("✓ Save AI Keys") {
+            createPrimaryActionButton(KaonaI18n.t(this, "keys_save")) {
+                val before = KaonaCloudAi.PROVIDERS.map { KaonaConfigStore.getApiKey(this, it) }
                 KaonaConfigStore.setApiKey(this, "gemini", geminiInput.text?.toString().orEmpty())
                 KaonaConfigStore.setGeminiModel(this, geminiModelInput.text?.toString().orEmpty())
                 KaonaConfigStore.setApiKey(this, "groq", groqInput.text?.toString().orEmpty())
                 KaonaConfigStore.setApiKey(this, "openai", openaiInput.text?.toString().orEmpty())
+                val answer = KaonaConfigStore.getCloudAiAnswer(this)
+                val saved = KaonaCloudAi.PROVIDERS.map { KaonaConfigStore.getApiKey(this, it) }
+                val now = KaonaCloudAi.answerAfterSaving(answer, before, saved)
+                if (now != null && now != answer) KaonaConfigStore.answerCloudAi(this, now)
                 KaonaIdClient.syncAll(this)
-                Toast.makeText(this, "✓ Keys saved", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, KaonaI18n.t(this, "keys_saved"), Toast.LENGTH_SHORT).show()
+                renderActiveTab()
             },
             fieldLayoutParams()
         )
+        if (KaonaConfigStore.hasCloudKey(this)) {
+            keysCard.addView(
+                buildSwitchRow(
+                    KaonaI18n.t(this, "cloud_ai_switch"),
+                    KaonaConfigStore.getCloudAiAnswer(this) == true
+                ) { on -> KaonaConfigStore.answerCloudAi(this, on) }
+            )
+        }
         col.addView(keysCard, cardLayoutParams())
 
         // 5. Vault Backup Export / Import (.kaona-backup)
@@ -1851,7 +1965,7 @@ class MainActivity : Activity() {
         val importBtn = createSecondaryButton(KaonaI18n.t(this, "import_vault_btn")) {
             AlertDialog.Builder(this)
                 .setTitle(KaonaI18n.t(this, "import_vault_btn"))
-                .setItems(arrayOf("Merge with current vault", "Replace current vault")) { _, which ->
+                .setItems(arrayOf(KaonaI18n.t(this, "import_merge"), KaonaI18n.t(this, "import_replace"))) { _, which ->
                     pendingImportMergeMode = (which == 0)
                     val openIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
@@ -1860,7 +1974,7 @@ class MainActivity : Activity() {
                     try {
                         startActivityForResult(openIntent, REQ_IMPORT_VAULT)
                     } catch (_: Exception) {
-                        Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, KaonaI18n.t(this, "file_picker_none"), Toast.LENGTH_LONG).show()
                     }
                 }
                 .show()
@@ -1888,9 +2002,9 @@ class MainActivity : Activity() {
                     contentResolver.openOutputStream(uri)?.use { os ->
                         os.write(json.toByteArray(Charsets.UTF_8))
                     }
-                    Toast.makeText(this, "✓ Vault exported (.kaona-backup)", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(this, "Export error: ${e.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, KaonaI18n.t(this, "backup_exported"), Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                    Toast.makeText(this, KaonaI18n.t(this, "backup_export_failed"), Toast.LENGTH_LONG).show()
                 }
             }
             REQ_IMPORT_VAULT -> {
@@ -1899,18 +2013,18 @@ class MainActivity : Activity() {
                     val ok = KaonaConfigStore.importVaultJson(this, raw, merge = pendingImportMergeMode)
                     Toast.makeText(
                         this,
-                        if (ok) "✓ Vault imported" else "✕ Invalid .kaona-backup file",
+                        KaonaI18n.t(this, if (ok) "backup_imported" else "backup_import_failed"),
                         Toast.LENGTH_SHORT
                     ).show()
                     if (ok) rebuildFullScreen()
-                } catch (e: Exception) {
-                    Toast.makeText(this, "Import error: ${e.message}", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                    Toast.makeText(this, KaonaI18n.t(this, "backup_import_failed"), Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
 
-    // --- Reusable Dark Kaona Studio UI Builders ---
+    // --- Reusable Dark Kaolu Suite UI Builders ---
 
     private fun createPageColumn(): LinearLayout {
         return LinearLayout(this).apply {
@@ -1949,7 +2063,8 @@ class MainActivity : Activity() {
         return TextView(this).apply {
             text = textStr
             setTextColor(0xFFF8FAFC.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.TITLE)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             paint.isFakeBoldText = true
         }
     }
@@ -1958,7 +2073,7 @@ class MainActivity : Activity() {
         return TextView(this).apply {
             text = textStr
             setTextColor(0xFF8E99B0.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             setPadding(0, dp(4), 0, dp(4))
         }
     }
@@ -1967,7 +2082,7 @@ class MainActivity : Activity() {
         return TextView(this).apply {
             text = textStr
             setTextColor(0xFFCBD5E1.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             paint.isFakeBoldText = true
             setPadding(0, dp(10), 0, dp(2))
         }
@@ -1976,8 +2091,8 @@ class MainActivity : Activity() {
     private fun emptyHintLabel(textStr: String): TextView {
         return TextView(this).apply {
             text = textStr
-            setTextColor(0xFF64748B.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextColor(KaonaUi.SOFT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             setPadding(0, dp(12), 0, dp(4))
         }
     }
@@ -1991,8 +2106,9 @@ class MainActivity : Activity() {
             this.hint = hint
             setHintTextColor(0xFF64748B.toInt())
             setTextColor(0xFFF8FAFC.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setPadding(dp(14), dp(11), dp(14), dp(11))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
+            minimumHeight = dp(KaonaUi.CONTROL)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             inputType = when {
                 secret -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 multiLine -> InputType.TYPE_CLASS_TEXT or
@@ -2021,9 +2137,10 @@ class MainActivity : Activity() {
             text = label
             gravity = Gravity.CENTER
             setTextColor(0xFF0B0C10.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
             paint.isFakeBoldText = true
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            minHeight = dp(KaonaUi.CONTROL)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(app.secondaryColorInt)
@@ -2037,9 +2154,10 @@ class MainActivity : Activity() {
             text = label
             gravity = Gravity.CENTER
             setTextColor(0xFFE2E8F0.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
             paint.isFakeBoldText = true
-            setPadding(dp(14), dp(11), dp(14), dp(11))
+            minHeight = dp(KaonaUi.CONTROL)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(0xFF1C2233.toInt())
@@ -2047,6 +2165,27 @@ class MainActivity : Activity() {
             }
             setOnClickListener { onClick() }
         }
+    }
+
+    /** A quiet action next to a title: text only, with a full touch area. */
+    private fun createTextButton(label: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(0xFFCBD5E1.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
+            minHeight = dp(KaonaUi.CONTROL)
+            minWidth = dp(KaonaUi.CONTROL)
+            setPadding(dp(12), 0, dp(4), 0)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    /** A field whose name stays readable once it is filled. */
+    private fun addLabelledField(card: LinearLayout, label: String, field: EditText) {
+        if (field.id == View.NO_ID) field.id = View.generateViewId()
+        card.addView(subLabel(label).apply { labelFor = field.id })
+        card.addView(field, fieldLayoutParams().apply { topMargin = dp(4) })
     }
 
     private fun buildSwitchRow(
@@ -2057,12 +2196,13 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, dp(6))
+            minimumHeight = dp(KaonaUi.CONTROL)
+            setPadding(0, dp(4), 0, dp(4))
         }
         val tv = TextView(this).apply {
             text = label
             setTextColor(0xFFE2E8F0.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
         }
         val sw = Switch(this).apply {
             isChecked = checked
@@ -2072,89 +2212,14 @@ class MainActivity : Activity() {
             marginEnd = dp(8)
         })
         row.addView(sw)
-        return row
-    }
-
-    /** Lists the relay's vault on a background thread; nothing in 100% Local mode. */
-    private fun loadReceivedClips() {
-        if (clipReceiveLoading) return
-        if (KaonaConfigStore.isStrictLocalOnly(this)) {
-            renderReceivedClips()
-            return
-        }
-        val key = KaonaClipboard.loadSyncKey(this) ?: return
-        clipReceiveLoading = true
-        renderReceivedClips()
-        Thread {
-            val result = KaonaClipboard.fetchItems(key)
-            mainHandler.post {
-                clipReceiveLoading = false
-                clipReceived = result
-                if (!isFinishing && !isDestroyed) renderReceivedClips()
-            }
-        }.start()
-    }
-
-    private fun renderReceivedClips() {
-        val list = clipReceiveList ?: return
-        list.removeAllViews()
-        val result = clipReceived
-        when {
-            KaonaConfigStore.isStrictLocalOnly(this) ->
-                list.addView(emptyHintLabel(KaonaClipboard.t(this, "recv_strict")))
-            clipReceiveLoading ->
-                list.addView(emptyHintLabel(KaonaClipboard.t(this, "recv_loading")))
-            result == null -> Unit
-            result.error != null ->
-                list.addView(emptyHintLabel(KaonaClipboard.t(this, "recv_failed").format(result.error)))
-            result.clips.isEmpty() ->
-                list.addView(emptyHintLabel(KaonaClipboard.t(this, "recv_empty")))
-            else -> for (clip in result.clips) list.addView(buildReceivedClipRow(clip), fieldLayoutParams())
-        }
-    }
-
-    private fun buildReceivedClipRow(clip: KaonaClipboard.RemoteClip): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(0xFF0E1017.toInt())
-                setStroke(1, 0xFF23293A.toInt())
-            }
-        }
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(TextView(this).apply {
-            text = "${clip.deviceName} · ${clip.title}"
-            setTextColor(0xFF8E99B0.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        })
-        texts.addView(TextView(this).apply {
-            text = if (clip.kind == "text") clip.text.orEmpty() else (clip.fileName ?: clip.title)
-            setTextColor(0xFFE2E8F0.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            maxLines = 3
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        })
-        row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = dp(10)
-        })
-        val label = KaonaClipboard.t(this, if (clip.kind == "text") "copy_btn" else "copy_link_btn")
-        row.addView(createSecondaryButton(label) {
-            val value = clip.copyValue ?: return@createSecondaryButton
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            cm?.setPrimaryClip(ClipData.newPlainText("Kaona Clipboard", value))
-            Toast.makeText(this, KaonaClipboard.t(this, "copied"), Toast.LENGTH_SHORT).show()
-        })
+        // The whole line answers, not only the switch.
+        row.setOnClickListener { sw.toggle() }
         return row
     }
 
     private fun copyTextWithToast(text: String) {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText("Kaona Flow", text))
+        cm?.setPrimaryClip(ClipData.newPlainText("Kaolu Voice", text))
         Toast.makeText(this, KaonaI18n.t(this, "copied_toast"), Toast.LENGTH_SHORT).show()
     }
 

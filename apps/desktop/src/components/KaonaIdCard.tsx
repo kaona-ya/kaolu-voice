@@ -15,13 +15,16 @@ import {
 import { ENGINE_HTTP, apiFetch, engineHeaders } from "../api";
 import { reportKaonaIdStatus, useAdminMode } from "../adminMode";
 import { useI18n } from "../i18n/I18nContext";
+import { accountName } from "../brand";
 import type { TranslationKey } from "../i18n/translations";
+import KeysOnlyHere from "./KeysOnlyHere";
+import { answerMeetingsNotes, onKaonaIdStatus, shareKaonaIdStatus } from "./MeetingsNotesQuestion";
 
-// Kaona ID: sign in with the Kaona account so the dictionary, snippets, styles, and notes follow
-// across your computers. Sensitive data (keys, history, conferences, voiceprints) are strictly
-// opt-in.
+// Kaolu Account: sign in with the Kaona account so the dictionary, snippets, styles and app settings follow
+// across your computers. Meetings and notes, dictation history and API keys only when turned on here
+// (the first is also asked once, MeetingsNotesQuestion.tsx). Audio and voiceprints are never sent.
 // Two ways in: the browser (the engine asks kaona-api for a device
-// code for kaona-flow, this card opens Kaona ID's approval page and shows the code, the engine
+// code for kaona-flow, this card opens Kaolu Account's approval page and shows the code, the engine
 // polls; the poll token never reaches this window) or a code by e-mail.
 // The engine does the work (engine/sync/kaona_id.py, routes /api/kaona-id/*).
 
@@ -48,9 +51,15 @@ type Status = {
   account_full?: string | null;
   counts?: { pulled?: number; pushed?: number; keys?: number };
   sync_keys?: boolean;
+  // Names of the keys the account does not have, never the keys. They leave only with the button.
+  keys_only_here?: string[];
+  // The account can no longer open its keys.
+  keys_vault_unreadable?: boolean;
   sync_history?: boolean;
-  sync_conferences?: boolean;
-  sync_voiceprints?: boolean;
+  sync_meetings_notes?: boolean;
+  ask_meetings_notes?: boolean;
+  // Another account than the last one: nothing is exchanged before the answer (AccountDataQuestion.tsx).
+  ask_account_data?: boolean;
 };
 
 type Props = {
@@ -98,6 +107,7 @@ export default function KaonaIdCard(p: Props) {
 
   const applyStatus = (st: Status) => {
     setStatus(st);
+    shareKaonaIdStatus(st);
     reportKaonaIdStatus(st);
     const left = st.browser_sign_in?.expires_in;
     deadlineRef.current = typeof left === "number" ? Date.now() + left * 1000 : null;
@@ -105,6 +115,7 @@ export default function KaonaIdCard(p: Props) {
   };
 
   const refresh = () => call("/api/kaona-id").then(applyStatus).catch(() => {});
+  useEffect(() => onKaonaIdStatus((st) => setStatus(st as Status)), []);
   const waiting = Boolean(status?.browser_sign_in_pending);
   useEffect(() => {
     refresh();
@@ -160,6 +171,8 @@ export default function KaonaIdCard(p: Props) {
       setStep("email");
     });
   const syncNow = () => run(() => call("/api/kaona-id/sync", {}));
+  const keysOnlyHere = status?.keys_only_here ?? [];
+  const sendKeys = () => run(() => call("/api/kaona-id/keys", { names: keysOnlyHere }));
   const logout = () =>
     run(async () => {
       const st = await call("/api/kaona-id/logout", {});
@@ -182,6 +195,8 @@ export default function KaonaIdCard(p: Props) {
     }
   };
 
+  const toggleMeetingsNotes = () => run(() => answerMeetingsNotes(!status?.sync_meetings_notes));
+
   const input = `px-3 py-2 rounded-xl text-sm bg-black/20 border border-white/10 outline-none focus:border-[#68bdb0]/60 ${p.textPrimary}`;
 
   return (
@@ -190,7 +205,7 @@ export default function KaonaIdCard(p: Props) {
         <div className="flex items-center gap-2">
           <UserCircle2 className="w-5 h-5 text-[#68bdb0]" />
           <div>
-            <h3 className={`text-sm font-semibold ${p.textPrimary}`}>Kaona ID</h3>
+            <h3 className={`text-sm font-semibold ${p.textPrimary}`}>{accountName(lang)}</h3>
             <p className={`text-xs ${p.textSecondary}`}>
               {t("kaonaId.desc")}
             </p>
@@ -214,7 +229,7 @@ export default function KaonaIdCard(p: Props) {
             <div className="flex items-center gap-2">
               <button
                 onClick={syncNow}
-                disabled={busy}
+                disabled={busy || status.ask_account_data}
                 className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${p.btnSecondary}`}
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${busy ? "animate-spin" : ""}`} /> <span className="k-lab">{t("kaonaId.sync")}</span>
@@ -234,7 +249,7 @@ export default function KaonaIdCard(p: Props) {
             {status.device ? ` · ${status.device}` : ""}
           </div>
           {status.session_persisted === false ? (
-            <div className="text-[11px] text-amber-200">{t("kaonaId.sessionMemoryOnly")}</div>
+            <div className="text-note text-amber-200">{t("kaonaId.sessionMemoryOnly")}</div>
           ) : null}
           {/* Data Sovereignty & Privacy Opt-Ins */}
           <div className="pt-2 border-t border-white/5 space-y-2">
@@ -242,29 +257,43 @@ export default function KaonaIdCard(p: Props) {
               <Shield className="w-3.5 h-3.5" />
               <span>{t("kaonaId.privacyTitle")}</span>
             </div>
-            <p className={`text-[11px] leading-relaxed ${p.textMuted}`}>
+            <p className={`text-note leading-relaxed ${p.textMuted}`}>
               {t("kaonaId.privacyDesc")}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
               {[
-                { key: "kaona_id_sync_keys", label: t("kaonaId.optKeys"), active: !!status.sync_keys },
-                { key: "kaona_id_sync_history", label: t("kaonaId.optHistory"), active: !!status.sync_history },
-                { key: "kaona_id_sync_conferences", label: t("kaonaId.optConferences"), active: !!status.sync_conferences },
-                { key: "kaona_id_sync_voiceprints", label: t("kaonaId.optVoiceprints"), active: !!status.sync_voiceprints },
+                {
+                  label: t("kaonaId.optMeetingsNotes"),
+                  active: !!status.sync_meetings_notes,
+                  toggle: toggleMeetingsNotes,
+                },
+                {
+                  label: t("kaonaId.optHistory"),
+                  active: !!status.sync_history,
+                  toggle: () => toggleOptIn("kaona_id_sync_history", status.sync_history),
+                },
+                {
+                  label: t("kaonaId.optKeys"),
+                  active: !!status.sync_keys,
+                  toggle: () => toggleOptIn("kaona_id_sync_keys", status.sync_keys),
+                },
               ].map((opt) => (
                 <button
-                  key={opt.key}
+                  key={opt.label}
                   type="button"
-                  onClick={() => toggleOptIn(opt.key, opt.active)}
-                  className={`flex items-center justify-between p-2.5 rounded-xl border text-left text-xs transition cursor-pointer ${
+                  role="switch"
+                  aria-checked={opt.active}
+                  disabled={status.ask_account_data}
+                  onClick={opt.toggle}
+                  className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border text-left text-xs transition cursor-pointer disabled:opacity-50 ${
                     opt.active
                       ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-                      : "bg-white/20 border-white/5 text-neutral-400 hover:border-white/10"
+                      : `bg-white/[0.06] border-white/10 hover:border-white/20 ${p.textSecondary}`
                   }`}
                 >
-                  <span className="truncate pr-2">{opt.label}</span>
+                  <span className="min-w-0">{opt.label}</span>
                   <span
-                    className={`w-7 h-4 rounded-full transition-colors relative flex items-center px-0.5 ${
+                    className={`w-7 h-4 shrink-0 rounded-full transition-colors relative flex items-center px-0.5 ${
                       opt.active ? "bg-emerald-500" : "bg-neutral-700"
                     }`}
                   >
@@ -277,6 +306,16 @@ export default function KaonaIdCard(p: Props) {
                 </button>
               ))}
             </div>
+            <KeysOnlyHere
+              t={t}
+              names={keysOnlyHere}
+              vaultUnreadable={!!status.keys_vault_unreadable}
+              busy={busy}
+              onSend={sendKeys}
+              textSecondary={p.textSecondary}
+              btnSecondary={p.btnSecondary}
+            />
+            <p className={`text-note leading-relaxed ${p.textMuted}`}>{t("kaonaId.voiceStays")}</p>
           </div>
           {status.account_full ? (
             <div className="p-3 rounded-xl border border-amber-400/35 bg-amber-500/10 space-y-1">
@@ -284,13 +323,13 @@ export default function KaonaIdCard(p: Props) {
                 <AlertTriangle className="w-3.5 h-3.5" />
                 {t("kaonaId.accountFullTitle")}
               </div>
-              <p className="text-[11px] leading-relaxed text-amber-100/90">{status.account_full}</p>
-              <p className={`text-[11px] leading-relaxed ${p.textMuted}`}>{t("kaonaId.accountFullHint")}</p>
+              <p className="text-note leading-relaxed text-amber-100/90">{status.account_full}</p>
+              <p className={`text-note leading-relaxed ${p.textMuted}`}>{t("kaonaId.accountFullHint")}</p>
             </div>
           ) : null}
           {status.last_error ? <div className="text-xs text-red-300">{status.last_error}</div> : null}
           {showAdminOptions ? (
-            <div className={`pt-2 border-t border-white/5 text-[11px] space-y-0.5 ${p.textMuted}`}>
+            <div className={`pt-2 border-t border-white/5 text-note space-y-0.5 ${p.textMuted}`}>
               <div className="font-medium">{t("kaonaId.adminDetails")}</div>
               <div>
                 {t("kaonaId.adminServer")} : <code>{status.api}</code>
@@ -320,13 +359,13 @@ export default function KaonaIdCard(p: Props) {
                   <div>
                     <p className={`text-xs ${p.textSecondary}`}>{t("kaonaId.browser.codeLabel")}</p>
                     <div
-                      className={`mt-1.5 font-mono text-2xl font-semibold tracking-[0.18em] select-all ${p.textPrimary}`}
+                      className={`mt-1.5 font-mono text-xl font-semibold tracking-[0.18em] select-all ${p.textPrimary}`}
                       data-no-i18n="true"
                     >
                       {browser.code}
                     </div>
                   </div>
-                  <p className={`text-[11px] leading-relaxed ${p.textMuted}`}>
+                  <p className={`text-note leading-relaxed ${p.textMuted}`}>
                     {t("kaonaId.browser.manual", { page: browser.page })}
                   </p>
                 </>
@@ -360,7 +399,7 @@ export default function KaonaIdCard(p: Props) {
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
                 <span className="k-lab">{t("kaonaId.browser.button")}</span>
               </button>
-              <p className={`text-[11px] ${p.textMuted}`}>{t("kaonaId.browser.hint")}</p>
+              <p className={`text-note ${p.textMuted}`}>{t("kaonaId.browser.hint")}</p>
               {browserError ? (
                 <div className="text-xs text-red-300">
                   {t(`kaonaId.browser.err.${browserError}` as TranslationKey)}
@@ -370,7 +409,7 @@ export default function KaonaIdCard(p: Props) {
           )}
 
           <div className={`pt-3 border-t border-white/5 space-y-2 ${waiting ? "opacity-60" : ""}`}>
-            <p className={`text-[11px] font-medium ${p.textSecondary}`}>{t("kaonaId.orEmail")}</p>
+            <p className={`text-note font-medium ${p.textSecondary}`}>{t("kaonaId.orEmail")}</p>
       {step === "email" ? (
         <div className="flex items-center gap-2 flex-wrap">
           <input

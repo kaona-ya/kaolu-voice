@@ -1,1 +1,6 @@
-Kaona Clipboard now works both ways: share text, images and files from your phone to your computer, and copy here what your computer sends (Continuity & ID, Copy button). Pairing uses the QR code shown by Kaona Clipboard on your computer, not your Kaona account. Items go through the Kaona relay and expire after 7 days. The sync key and your Kaona ID session are encrypted with the Android Keystore. Plain HTTP now only reaches your PC on the local network or Tailscale.
+Kaona Flow is now Kaolu Voice.
+• Same app, new name: nothing to reinstall.
+• The keyboard and the bubble now appear as Kaolu Voice in your phone's settings.
+• The app tells you when your account session is closed.
+• Kaona ID is now Kaolu ID. Same e-mail address to sign in.
+• Meetings, notes and dictation history sync only if you turn it on.

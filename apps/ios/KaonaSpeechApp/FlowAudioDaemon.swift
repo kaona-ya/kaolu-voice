@@ -56,6 +56,7 @@ private final class AudioTapBridge: @unchecked Sendable {
     private let lock = NSLock()
     private var _isCapturing: Bool = false
     private var _speechRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var _isPrivate: Bool = false
     private var _noiseGateEnabled: Bool = true
     private var _thresholdDb: Float = -45.0
     private var _whisperBoostEnabled: Bool = false
@@ -74,6 +75,13 @@ private final class AudioTapBridge: @unchecked Sendable {
         lock.lock()
         _isCapturing = active
         _speechRequest = request
+        lock.unlock()
+    }
+
+    /// The dictation about to be captured is for a password field: it stays out of the time machine.
+    func setPrivate(_ isPrivate: Bool) {
+        lock.lock()
+        _isPrivate = isPrivate
         lock.unlock()
     }
 
@@ -100,7 +108,7 @@ private final class AudioTapBridge: @unchecked Sendable {
     func shouldEmitIdleMeter(nowTs: TimeInterval) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        if (nowTs - _lastIdleMeterTs) >= 0.11 {
+        if (nowTs - _lastIdleMeterTs) >= 0.2 {
             _lastIdleMeterTs = nowTs
             return true
         }
@@ -119,6 +127,7 @@ private final class AudioTapBridge: @unchecked Sendable {
 
     func snapshot() -> (
         isCapturing: Bool,
+        isPrivate: Bool,
         request: SFSpeechAudioBufferRecognitionRequest?,
         noiseGateEnabled: Bool,
         thresholdDb: Float,
@@ -127,13 +136,14 @@ private final class AudioTapBridge: @unchecked Sendable {
     ) {
         lock.lock()
         let cap = _isCapturing
+        let priv = _isPrivate
         let req = _speechRequest
         let ng = _noiseGateEnabled
         let th = _thresholdDb
         let wb = _whisperBoostEnabled
         let mi = _meterInIdle
         lock.unlock()
-        return (cap, req, ng, th, wb, mi)
+        return (cap, priv, req, ng, th, wb, mi)
     }
 
     /// Appends downsampled 16kHz PCM samples into the circular RAM ring buffer.
@@ -226,9 +236,11 @@ public final class FlowAudioDaemon: ObservableObject {
     @Published public var uiLanguage: KaonaUILanguage = KaonaL10n.current
     @Published public var languagePreference: String = KaonaL10n.languagePreference
     @Published public var layoutPreference: KaonaPhysicalLayout = KaonaL10n.layoutPreference
-    @Published public var keyboardSettings: KaonaKeyboardSettings = KaonaSharedConfig.keyboardSettings
+    @Published public var keyboardSettings: KaonaKeyboardSettings = KaonaSharedConfig.keyboardSettings {
+        didSet { if keyboardSettings.liveFieldStreamingDictation { mayBeInField = true } }
+    }
 
-    // Persistent Collections & Kaona ID Cloud Status
+    // Persistent Collections & Kaolu Account Cloud Status
     @Published public var history: [KaonaHistoryEntry] = KaonaSharedConfig.savedHistory
     @Published public var notes: [KaonaNoteEntry] = KaonaSharedConfig.savedNotes
     @Published public var customDictionary: [KaonaDictEntry] = KaonaSharedConfig.customDictionary
@@ -240,7 +252,7 @@ public final class FlowAudioDaemon: ObservableObject {
     // Optional target: when true, next completed dictation in the app also creates a Voice Note automatically
     @Published public var captureNextDictationAsNote: Bool = false
 
-    // v3.4: Direct Voice Editing (`🪄`) & Ask Kaona Memory Voice Input (`🧠`)
+    // v3.4: Direct Voice Editing (``) & Ask Kaolu Memory Voice Input (``)
     @Published public var isVoiceEditSession: Bool = false
     private var activeVoiceEditRequest: KaonaPendingVoiceEditRequest? = nil
     @Published public var isMemoryVoiceQuerySession: Bool = false
@@ -265,6 +277,29 @@ public final class FlowAudioDaemon: ObservableObject {
     private var liveStreamFinalContinuation: CheckedContinuation<String, Never>?
     private var skipCleanupRequested: Bool = false
 
+    /// The dictation under way, or the last one. Its words go back to the keyboard with this number.
+    private var dictationNumber = ""
+    private var dictationBegan = Date.distantPast
+    /// The keyboard asked for it: it doesn't go on without the keyboard.
+    private var isDictationOfKeyboard = false
+    /// The dictation under way began in a password field. The keyboard may lower its flag before the end.
+    private var beganInPasswordField = false
+    private var isForPassword: Bool { beganInPasswordField || KaonaSharedConfig.dictationTargetIsSensitiveField }
+    /// The words heard so far, for a screen: the app, the keyboard, the Live Activity. Empty for a password.
+    public var shownLiveWords: String { isForPassword ? "" : livePartialTranscript }
+    /// The last time the keyboard asked for something during this dictation. nil: it is not back from the app yet.
+    private var keyboardSeen: Date?
+    private var keyboardWatch: Task<Void, Never>?
+    private var keyboardClosing: Task<Void, Never>?
+    /// The dictation that waits for « Send again » in the keyboard. Its sound has the recovery place.
+    private var keptDictation: (number: String, words: String, live: String)?
+    /// What was heard live at the end of the dictation under way. The keyboard wrote it in the field, or its beginning.
+    /// Empty when it wrote none.
+    private var liveWords = ""
+    /// Words were written live in the field at some time of the dictation under way: the button of the keyboard can turn
+    /// that off, and what is already there stays.
+    private var mayBeInField = true
+
     // Continuity Hands-Free VAD state
     private var vadSpeechActiveFrames: Int = 0
     private var vadTrailingSilenceSec: Double = 0.0
@@ -272,6 +307,8 @@ public final class FlowAudioDaemon: ObservableObject {
 
     // Standby Keep-Alive & Configurable Auto-Sleep Timer
     private var silentKeepAlivePlayer: AVAudioPlayer?
+    /// iOS refused the silent sound that should be keeping the app awake.
+    private var isSilenceMissing = false
     private var standbySleepTimer: Timer?
     private var standbySleepDeadline: Date? = nil
     private var lastWarmAccountingDate: Date? = nil
@@ -293,7 +330,7 @@ public final class FlowAudioDaemon: ObservableObject {
     @Published public var processMemoryMB: Double = 0.0
     @Published public var batteryPercent: Int = 100
     @Published public var isChargingBattery: Bool = false
-    @Published public var thermalStateBadge: String = "Nominal"
+    @Published public var thermalStateBadge: String = "nominal"
 
     public var estimatedBatteryDrainPercentToday: Double {
         // ~2.7% / hour (~0.045% / min) on iPhone 16 Pro Max (4685 mAh) when .playAndRecord blocks S2R deep sleep
@@ -337,8 +374,20 @@ public final class FlowAudioDaemon: ObservableObject {
     private var heartbeatTimer: Timer?
     private var ipcListener: NWListener?
 
-    private var tempWavURL: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("kaona_ios_capture.wav")
+    private static let captureFilePrefix = "kaona_ios_capture"
+
+    /// The sound of one dictation while it is transcribed. One file each: a dictation that ends late never removes the
+    /// file of the next one.
+    private func captureWavURL(of entryId: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("\(Self.captureFilePrefix)_\(entryId).wav")
+    }
+
+    /// At launch nothing is being transcribed: what the app left when it was closed in the middle goes.
+    private static func removeCaptureFiles() {
+        let dir = FileManager.default.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasPrefix(captureFilePrefix) {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+        }
     }
 
     private var recoveryWavURL: URL {
@@ -363,13 +412,21 @@ public final class FlowAudioDaemon: ObservableObject {
         cleanupOrphanedLiveActivities()
         registerDarwinObservers()
         observeAudioSessionAndRouteEvents()
+        #if !KAONA_APP_STORE
+        KaonaClosingLog.shared.follow(self)
+        #endif
         startNetworkPathMonitor()
         startLocalIPCServer()
         refreshKeyboardStatus()
 
-        try? FileManager.default.removeItem(at: recoveryWavURL)
-        hasRecoverableAudio = false
-        KaonaSharedConfig.hasRecoverableAudio = false
+        Self.removeCaptureFiles()
+        // A recording waiting to be recovered stays across launches; only an empty file is cleared.
+        let recoverySize = (try? FileManager.default.attributesOfItem(atPath: recoveryWavURL.path))?[.size] as? Int ?? 0
+        if recoverySize <= 44 {
+            try? FileManager.default.removeItem(at: recoveryWavURL)
+        }
+        hasRecoverableAudio = recoverySize > 44
+        KaonaSharedConfig.hasRecoverableAudio = recoverySize > 44
         KaonaSharedConfig.recordingState = "idle"
         KaonaSharedConfig.livePartialShared = ""
         KaonaSharedConfig.timeMachineBufferedSecShared = 0
@@ -399,6 +456,8 @@ public final class FlowAudioDaemon: ObservableObject {
     /// into the cross-process Keychain group (`P5XGV7D886.fr.lucasmoreau.kaonaspeech.shared`)
     /// so `KaonaSpeechKeyboard`, `KaonaSpeechWidgets`, and `KaonaSpeechShareExtension` read them immediately.
     private func migrateSharedKeychainBridgeOnLaunch() {
+        // Key of a pairing this version no longer has.
+        KaonaSharedConfig.setSharedKeychainData(nil, forKey: "kaona_clipboard_sync_key_v1")
         let gem = KaonaSharedConfig.storedGeminiApiKey
         if !gem.isEmpty { KaonaSharedConfig.storedGeminiApiKey = gem }
         let grq = KaonaSharedConfig.storedGroqApiKey
@@ -466,43 +525,52 @@ public final class FlowAudioDaemon: ObservableObject {
             lastWarmAccountingDate = nil
         }
 
+        let nextStandbyRemaining: Int
         if isStandbyMicWarm, let dl = standbySleepDeadline {
-            standbyRemainingSeconds = max(0, Int(dl.timeIntervalSince(now).rounded()))
+            nextStandbyRemaining = max(0, Int(dl.timeIntervalSince(now).rounded()))
         } else {
-            standbyRemainingSeconds = 0
+            nextStandbyRemaining = 0
         }
+        if standbyRemainingSeconds != nextStandbyRemaining { standbyRemainingSeconds = nextStandbyRemaining }
 
+        let nextWalkRemaining: Int
         if isTimeMachineWalkArmed, let tmDl = timeMachineWalkDeadline {
-            timeMachineWalkRemainingSec = max(0, Int(tmDl.timeIntervalSince(now).rounded()))
+            nextWalkRemaining = max(0, Int(tmDl.timeIntervalSince(now).rounded()))
         } else {
-            timeMachineWalkRemainingSec = 0
+            nextWalkRemaining = 0
         }
+        if timeMachineWalkRemainingSec != nextWalkRemaining { timeMachineWalkRemainingSec = nextWalkRemaining }
         let latestBufSec = tapBridge.bufferedSeconds()
         if timeMachineBufferedSeconds != latestBufSec {
             timeMachineBufferedSeconds = latestBufSec
             KaonaSharedConfig.timeMachineBufferedSecShared = latestBufSec
         }
 
-        processMemoryMB = Self.currentProcessFootprintMB()
+        let nextMemoryMB = Self.currentProcessFootprintMB()
+        if abs(processMemoryMB - nextMemoryMB) >= 4.0 { processMemoryMB = nextMemoryMB }
         let rawLvl = UIDevice.current.batteryLevel
         if rawLvl >= 0 {
-            batteryPercent = Int((rawLvl * 100.0).rounded())
+            let nextBattery = Int((rawLvl * 100.0).rounded())
+            if batteryPercent != nextBattery { batteryPercent = nextBattery }
         }
         let bState = UIDevice.current.batteryState
-        isChargingBattery = (bState == .charging || bState == .full)
+        let nextCharging = (bState == .charging || bState == .full)
+        if isChargingBattery != nextCharging { isChargingBattery = nextCharging }
 
+        let nextThermal: String
         switch ProcessInfo.processInfo.thermalState {
         case .nominal:
-            thermalStateBadge = "Nominal ❄️"
+            nextThermal = "nominal"
         case .fair:
-            thermalStateBadge = "Tiède"
+            nextThermal = "fair"
         case .serious:
-            thermalStateBadge = "Chaud ⚠️"
+            nextThermal = "serious"
         case .critical:
-            thermalStateBadge = "Critique 🔥"
+            nextThermal = "critical"
         @unknown default:
-            thermalStateBadge = "Nominal"
+            nextThermal = "nominal"
         }
+        if thermalStateBadge != nextThermal { thermalStateBadge = nextThermal }
     }
 
     private static func currentProcessFootprintMB() -> Double {
@@ -646,7 +714,8 @@ public final class FlowAudioDaemon: ObservableObject {
 
         let hasPrompts = !KaonaPromptArchitectCoordinator.shared.queuedPrompts.isEmpty
         let hasRtxNotes = !KaonaSharedConfig.pendingHomeRtxUpgrades.isEmpty
-        let unsyncedHistCount = history.filter { $0.device.hasPrefix("iPhone") && !$0.syncedToPC }.count
+        let unsyncedHistCount = KaonaIdClient.shared.currentStatus.handsHistoryToComputer
+            ? history.filter { $0.device.hasPrefix("iPhone") && !$0.syncedToPC }.count : 0
         guard hasPrompts || hasRtxNotes || unsyncedHistCount > 0 || reason == "manual" else { return }
 
         let primaryBase = KaonaSharedConfig.engineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -687,9 +756,7 @@ public final class FlowAudioDaemon: ObservableObject {
         let syncedHist = max(0, beforeUnsynced - afterUnsynced)
 
         if flushedPrompts > 0 || upgradedNotes > 0 || (reason == "manual" && syncedHist > 0) {
-            let summaryFr = "🏠 Auto-Flush RTX 4070S : \(flushedPrompts) prompt(s) · \(upgradedNotes) note(s) affinée(s)"
-            let summaryEn = "🏠 Home RTX Auto-Flush: \(flushedPrompts) prompt(s) · \(upgradedNotes) note(s) refined"
-            let summary = uiLanguage == .fr ? summaryFr : summaryEn
+            let summary = KaonaL10n.tr("eco.sent", uiLanguage, with: [flushedPrompts, upgradedNotes])
             lastAutoFlushSummary = summary
             statusMessage = summary
             KaonaSharedConfig.postAgentToastForKeyboard(summary)
@@ -740,7 +807,7 @@ public final class FlowAudioDaemon: ObservableObject {
             let payload: [String: Any] = [
                 "audio_wav_base64": wavData.base64EncodedString(),
                 "raw_text": existingHint,
-                "app_name": "Kaona Auto-Flush RTX (iPhone)",
+                "app_name": "Kaolu Voice (iPhone)",
                 "language": item.language
             ]
             req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
@@ -754,12 +821,9 @@ public final class FlowAudioDaemon: ObservableObject {
                let polished = (json["polished_text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !polished.isEmpty {
                 if let idx = notes.firstIndex(where: { $0.id == item.noteId }) {
-                    let nowIso = ISO8601DateFormatter().string(from: Date())
+                    let nowIso = KaonaSharedConfig.changeDate()
                     let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
                     notes[idx].content = polished
-                    if !notes[idx].title.contains("RTX") {
-                        notes[idx].title = "\(notes[idx].title) · ✨ RTX"
-                    }
                     notes[idx].updatedAt = nowIso
                     notes[idx].timestampMs = nowMs
                     KaonaSharedConfig.savedNotes = notes
@@ -770,7 +834,7 @@ public final class FlowAudioDaemon: ObservableObject {
                             kind: "note",
                             title: updated.title,
                             content: updated.content,
-                            device: "iPhone → RTX 4070S",
+                            device: "iPhone",
                             appName: "Notes",
                             windowTitle: updated.title,
                             createdAtISO: updated.createdAt,
@@ -835,9 +899,7 @@ public final class FlowAudioDaemon: ObservableObject {
                 }
             }
         }
-        let msg = uiLanguage == .fr
-            ? "⏪ Time-Machine activée pour \(mins) min (coupe-circuit batterie auto)"
-            : "⏪ Time-Machine armed for \(mins) min (auto battery cutout)"
+        let msg = KaonaL10n.tr("rewind.on", uiLanguage, with: [mins])
         statusMessage = msg
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
@@ -854,14 +916,12 @@ public final class FlowAudioDaemon: ObservableObject {
     }
 
     @discardableResult
-    public func captureTimeMachineRetroactive(seconds: Int? = nil, injectToKeyboard: Bool = false) async -> String? {
+    public func captureTimeMachineRetroactive(seconds: Int? = nil, injectToKeyboard: Bool = false, dictation: String? = nil) async -> String? {
         guard !isCapturingTimeMachine else { return nil }
         let reqSec = max(10, min(60, seconds ?? keyboardSettings.timeMachineWindowSeconds))
         let rawSamples = tapBridge.snapshotTimeMachineSamples(lastSeconds: reqSec)
         guard rawSamples.count >= 8_000 else {
-            let emptyMsg = uiLanguage == .fr
-                ? "⏪ Micro en veille profonde (0 % batterie) : active le Mode Balade (15–60 min) ou ouvre le micro pour mémoriser les 30 dernières secondes."
-                : "⏪ Mic in deep sleep (0% battery): arm Walk Mode (15–60 min) or warm mic first to buffer the last 30s."
+            let emptyMsg = KaonaL10n.tr("rewind.nothing", uiLanguage)
             statusMessage = emptyMsg
             KaonaSharedConfig.postAgentToastForKeyboard(emptyMsg)
             return nil
@@ -879,7 +939,7 @@ public final class FlowAudioDaemon: ObservableObject {
         let skipCellular = isOnCellularOnly && keyboardSettings.ecoMobileDataAutoFlushEnabled
         var finalOut = ""
         var rawOut = ""
-        var usedSource = "Time-Machine A18 Pro"
+        var usedSource = KaonaDeviceChip.current.chipLabel
         var syncedPC = false
 
         if !skipCellular && KaonaSharedConfig.useHomePcWhenAvailable && isPcConnected {
@@ -889,7 +949,7 @@ public final class FlowAudioDaemon: ObservableObject {
                 beforeText: nil,
                 afterText: nil,
                 language: uiLanguage == .fr ? "fr+en" : uiLanguage.rawValue,
-                appName: "Kaona Time-Machine (-\(actualSec)s)"
+                appName: "Kaolu Voice"
             ) {
                 let cleaned = KaonaSharedConfig.stripSubtitleHallucinations(remote.text)
                 let cleanedRaw = KaonaSharedConfig.stripSubtitleHallucinations(remote.rawText)
@@ -898,7 +958,7 @@ public final class FlowAudioDaemon: ObservableObject {
                     finalOut = Self.isDestructiveTruncation(verbatim: cleanedRaw, candidate: cleaned)
                         ? KaonaSharedConfig.applyLocalKaonaRules(rawText: cleanedRaw)
                         : cleaned
-                    usedSource = "⏪ \(remote.source)"
+                    usedSource = remote.source
                     syncedPC = true
                 }
             }
@@ -909,7 +969,7 @@ public final class FlowAudioDaemon: ObservableObject {
                !customRes.text.isEmpty {
                 rawOut = customRes.text
                 finalOut = KaonaSharedConfig.applyLocalKaonaRules(rawText: customRes.text)
-                usedSource = "⏪ \(customRes.modelLabel)"
+                usedSource = customRes.modelLabel
             }
         }
 
@@ -918,7 +978,7 @@ public final class FlowAudioDaemon: ObservableObject {
             if let groqRaw = await callDirectGroqWhisperTurbo(apiKey: groqKey, wavData: wavData) {
                 rawOut = groqRaw
                 finalOut = KaonaSharedConfig.applyLocalKaonaRules(rawText: groqRaw)
-                usedSource = "⏪ Groq Whisper Turbo"
+                usedSource = "Groq Whisper Turbo"
             }
         }
 
@@ -926,21 +986,19 @@ public final class FlowAudioDaemon: ObservableObject {
             if let localText = await transcribeOnDeviceMultilingualSpeechFile(url: tmURL, liveHint: ""), !localText.isEmpty {
                 rawOut = localText
                 finalOut = KaonaSharedConfig.applyLocalKaonaRules(rawText: localText)
-                usedSource = "⏪ A18 Pro Neural Engine"
+                usedSource = "\(KaonaDeviceChip.current.chipLabel) Neural Engine"
             }
         }
 
         guard !finalOut.isEmpty else {
-            let noSpeech = uiLanguage == .fr
-                ? "⏪ Aucune parole intelligible détectée sur les \(actualSec) dernières secondes."
-                : "⏪ No speech detected in the last \(actualSec) seconds."
+            let noSpeech = KaonaL10n.tr("rewind.no_speech", uiLanguage, with: [actualSec])
             statusMessage = noSpeech
             KaonaSharedConfig.postAgentToastForKeyboard(noSpeech)
             return nil
         }
 
         let elapsedMs = max(20, Int(Date().timeIntervalSince(t0) * 1000.0))
-        let noteTitle = "⏪ Time-Machine (-\(actualSec) s)"
+        let noteTitle = KaonaL10n.tr("rewind.note_title", uiLanguage, with: [actualSec])
         let noteId = saveVoiceNote(content: finalOut, customTitle: noteTitle)
         if !syncedPC && (skipCellular || !isPcConnected) && keyboardSettings.ecoMobileDataAutoFlushEnabled {
             enqueueNoteForHomeRtxUpgrade(noteId: noteId, samples16k: trimmed)
@@ -958,6 +1016,7 @@ public final class FlowAudioDaemon: ObservableObject {
             time: df.string(from: Date()),
             ms: elapsedMs,
             engine: usedSource,
+            // Stored value: only entries marked « iPhone » go to the account history.
             device: "iPhone Time-Machine",
             syncedToPC: syncedPC,
             syncedToCloud: false
@@ -970,9 +1029,7 @@ public final class FlowAudioDaemon: ObservableObject {
         UIPasteboard.general.string = finalOut
         UINotificationFeedbackGenerator().notificationOccurred(.success)
 
-        let okMsg = uiLanguage == .fr
-            ? "⏪ -\(actualSec) s rattrapées & sauvées dans Notes !"
-            : "⏪ Caught last \(actualSec)s & saved to Notes!"
+        let okMsg = KaonaL10n.tr("rewind.saved", uiLanguage, with: [actualSec])
         statusMessage = okMsg
         KaonaSharedConfig.postAgentToastForKeyboard(okMsg)
 
@@ -980,7 +1037,8 @@ public final class FlowAudioDaemon: ObservableObject {
             KaonaSharedConfig.pendingInjection = KaonaPendingInjection(
                 text: finalOut,
                 isReplaceField: false,
-                badgeLabel: "⏪ -\(actualSec)s"
+                badgeLabel: "-\(actualSec) s",
+                dictation: dictation
             )
             KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinTextReady)
         }
@@ -1058,7 +1116,7 @@ public final class FlowAudioDaemon: ObservableObject {
         let localId = KaonaLocalModelManager.shared.activeModelId
         if localId.hasPrefix("whisperkit") { return "Whisper ANE" }
         if localId.hasPrefix("moonshine") { return "Moonshine" }
-        return "A18 Pro"
+        return KaonaDeviceChip.current.chipLabel
     }
 
     public func syncLiveActivityState(force: Bool = false) {
@@ -1094,10 +1152,10 @@ public final class FlowAudioDaemon: ObservableObject {
         switch state {
         case "listening":
             phase = "listening"
-            snippet = livePartialTranscript.isEmpty ? KaonaL10n.speakNowPrompt(uiLanguage) : livePartialTranscript
+            snippet = shownLiveWords.isEmpty ? KaonaL10n.speakNowPrompt(uiLanguage) : shownLiveWords
         case "processing":
             phase = "cleanup"
-            snippet = livePartialTranscript.isEmpty ? KaonaL10n.aiCleanupPrompt(uiLanguage) : livePartialTranscript
+            snippet = shownLiveWords.isEmpty ? KaonaL10n.aiCleanupPrompt(uiLanguage) : shownLiveWords
         case "injected":
             phase = "injected"
             snippet = lastTranscript
@@ -1228,6 +1286,11 @@ public final class FlowAudioDaemon: ObservableObject {
                 self.tapBridge.setMeterInIdle(true)
                 self.refreshEnergyAndPerfMetrics()
                 self.ensureHeartbeatTimerRunning()
+                // On the screen, iOS gives back what it refused.
+                if self.isSilenceMissing && self.isDaemonRunning && self.state == "idle"
+                    && !self.isStandbyMicWarm && self.speakingItemId == nil {
+                    self.enterIdleBackgroundKeepAlive()
+                }
                 _ = self.installedHostReturnApps()
                 if self.pendingAutoStartDictation || self.pendingColdStartAutoHopReturn {
                     self.executePendingColdStartDictationAndAutoReturnIfNeeded()
@@ -1313,7 +1376,7 @@ public final class FlowAudioDaemon: ObservableObject {
                             self.pendingColdStartAutoHopReturn = false
                             if self.state != "listening" && self.state != "processing" {
                                 self.captureNextDictationAsNote = false
-                                if self.startRecording(armSilenceWatchdog: true) && shouldReturn {
+                                if self.startRecording(armSilenceWatchdog: true, forKeyboard: shouldReturn) && shouldReturn {
                                     self.triggerAutoReturnAfterColdStart()
                                 }
                             } else if shouldReturn {
@@ -1368,7 +1431,7 @@ public final class FlowAudioDaemon: ObservableObject {
         startBackgroundFlowSession()
         if state != "listening" && state != "processing" {
             captureNextDictationAsNote = false
-            if startRecording(armSilenceWatchdog: true) {
+            if startRecording(armSilenceWatchdog: true, forKeyboard: shouldReturn) {
                 pendingAutoStartDictation = false
                 pendingColdStartAutoHopReturn = false
                 if shouldReturn {
@@ -1429,22 +1492,13 @@ public final class FlowAudioDaemon: ObservableObject {
            UIApplication.shared.canOpenURL(url) {
             return (url, target.id)
         }
-        // Priority 2: User-selected fixed Cold-Start Return App in Settings (only when user explicitly pinned an app)
+        // Priority 2: Return app picked from the keyboard dictate button menu (only when the user pinned an app)
         let prefId = keyboardSettings.preferredReturnAppId.trimmingCharacters(in: .whitespacesAndNewlines)
         if !prefId.isEmpty,
            let target = KaonaHostAppTarget.target(for: prefId),
            let url = target.launchURL,
            UIApplication.shared.canOpenURL(url) {
             return (url, target.id)
-        }
-        // Priority 3: Optional Apple Shortcut bridge (`Kaona Return`)
-        if keyboardSettings.autoReturnShortcutEnabled {
-            let rawName = keyboardSettings.autoReturnShortcutName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let shortcutName = rawName.isEmpty ? "Kaona Return" : rawName
-            if let encoded = shortcutName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let url = URL(string: "shortcuts://run-shortcut?name=\(encoded)") {
-                return (url, nil)
-            }
         }
         // In Auto mode when iOS sandbox hides the previous app and no Shortcut tracked it,
         // NEVER blindly redirect to Messages or a stale app — let the user tap iOS's top-left `◀` back breadcrumb!
@@ -1515,9 +1569,16 @@ public final class FlowAudioDaemon: ObservableObject {
         }
     }
 
-    private func handleIPCConnection(_ conn: NWConnection) {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, _ in
-            guard let self = self, let data = data, let rawReq = String(data: data, encoding: .utf8) else {
+    /// A request often comes in two parts, its headers then its body: `received` is what is there so far.
+    private func handleIPCConnection(_ conn: NWConnection, received: Data = Data()) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+            let received = received + (data ?? Data())
+            let isWhole = KaonaSharedConfig.isWholeIPCRequest(received)
+            if !isWhole, !isComplete, error == nil, received.count < 1_048_576 {
+                Task { @MainActor in self?.handleIPCConnection(conn, received: received) }
+                return
+            }
+            guard let self = self, isWhole, let rawReq = String(data: received, encoding: .utf8) else {
                 conn.cancel()
                 return
             }
@@ -1622,7 +1683,10 @@ public final class FlowAudioDaemon: ObservableObject {
             return ["question": q, "answerText": "", "sources": [], "engineUsed": "Error", "totalIndexedCount": 0]
         }
 
+        keyboardIsThere()
+        let number = (parsedJson?["dictation"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         var needsForeground = false
+        var nothingToSend = false
         switch path {
         case "/ack_inject":
             if let ackId = parsedJson?["id"] as? String, !ackId.isEmpty {
@@ -1651,7 +1715,7 @@ public final class FlowAudioDaemon: ObservableObject {
                     activeVoiceEditRequest = armed
                     isVoiceEditSession = true
                 }
-                let started = startRecording(armSilenceWatchdog: true)
+                let started = startRecording(armSilenceWatchdog: true, forKeyboard: true, number: number)
                 if !started {
                     needsForeground = true
                 }
@@ -1667,7 +1731,7 @@ public final class FlowAudioDaemon: ObservableObject {
                     activeVoiceEditRequest = nil
                     isVoiceEditSession = false
                 }
-                let started = startRecording(armSilenceWatchdog: true)
+                let started = startRecording(armSilenceWatchdog: true, forKeyboard: true, number: number)
                 if !started {
                     needsForeground = true
                 }
@@ -1686,13 +1750,19 @@ public final class FlowAudioDaemon: ObservableObject {
             toggleRecording()
         case "/cancel":
             cancelRecording()
+        case "/keep":
+            keepDictationUnderWay()
+        case "/send_again":
+            nothingToSend = !sendKeptDictationAgain(number: number)
+        case "/forget_kept":
+            forgetKeptDictation()
         case "/retry":
             retryLastRecording()
         case "/capture_time_machine":
             let sec = (parsedJson?["seconds"] as? Int) ?? keyboardSettings.timeMachineWindowSeconds
             let inject = (parsedJson?["inject"] as? Bool) ?? true
             Task { @MainActor in
-                _ = await self.captureTimeMachineRetroactive(seconds: sec, injectToKeyboard: inject)
+                _ = await self.captureTimeMachineRetroactive(seconds: sec, injectToKeyboard: inject, dictation: number)
             }
         default:
             if path == "/state" && state == "idle" && Date().timeIntervalSince(lastBackgroundCloudSyncCheck) >= 45.0 {
@@ -1710,12 +1780,18 @@ public final class FlowAudioDaemon: ObservableObject {
         let hasKaonaTok = !(KaonaIdClient.shared.token ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let authedEmail = KaonaSharedConfig.authenticatedKaonaEmail ?? ""
         return [
-            "ok": !needsForeground,
+            "ok": !needsForeground && !nothingToSend,
             "needs_foreground": needsForeground,
             "state": state,
             "is_voice_edit": isVoiceEditSession,
             "bars": bars,
-            "live_partial": livePartialTranscript,
+            "live_partial": shownLiveWords,
+            "dictation": (state == "listening" || state == "processing") ? dictationNumber : "",
+            "dictation_from_keyboard": isDictationOfKeyboard,
+            "dictation_ms": Int(min(Date().timeIntervalSince(dictationBegan), 86_400) * 1000),
+            "kept": keptDictation?.number ?? "",
+            "kept_words": keptDictation?.words ?? "",
+            "kept_live": keptDictation?.live ?? "",
             "has_recoverable": hasRecoverableAudio,
             "daemon_active": isDaemonRunning,
             "standby_warm": isStandbyMicWarm,
@@ -1724,6 +1800,9 @@ public final class FlowAudioDaemon: ObservableObject {
             "pending_text": pending?.text ?? "",
             "pending_is_replace": pending?.isReplaceField ?? false,
             "pending_badge": pending?.badgeLabel ?? "",
+            "pending_dictation": pending?.dictation ?? "",
+            "pending_is_private": pending?.isPrivate ?? false,
+            "pending_live": pending?.live ?? "",
             "pogo_auth": KaonaSharedConfig.isPokemonGoAuthorizedUser,
             "kaona_has_token": hasKaonaTok,
             "kaona_email": authedEmail,
@@ -1830,6 +1909,7 @@ public final class FlowAudioDaemon: ObservableObject {
     public func insertRawImmediatelyFromLiveHint() {
         let raw = livePartialTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
+        liveWords = writtenLive(raw)
         skipCleanupRequested = true
         if state == "listening" {
             pauseCaptureKeepEngineWarm()
@@ -1841,6 +1921,7 @@ public final class FlowAudioDaemon: ObservableObject {
         )
         let out = formatted.isEmpty ? raw : formatted
         let rawAudioSamples = recordedSamples16k
+        recordedSamples16k.removeAll()
         let entryId = UUID().uuidString
         let savedAudio = saveRollingDictationAudio(entryId: entryId, samples16k: rawAudioSamples)
         livePartialTranscript = ""
@@ -1906,9 +1987,22 @@ public final class FlowAudioDaemon: ObservableObject {
                 self.refreshKeyboardStatus()
                 self.probePcReachabilityInBackground()
                 self.refreshEnergyAndPerfMetrics()
+                #if !KAONA_APP_STORE
+                KaonaClosingLog.shared.beat()
+                #endif
             }
         }
     }
+
+    #if !KAONA_APP_STORE
+    /// What keeps the app awake, read from the microphone and the player themselves, and what the app believes.
+    var soundNow: (real: KaonaLifeRecord.Sound, believed: KaonaLifeRecord.Sound) {
+        (
+            audioEngine?.isRunning == true ? .microphone : silentKeepAlivePlayer?.isPlaying == true ? .silence : .none,
+            isStandbyMicWarm ? .microphone : isSilentKeepAliveActive ? .silence : .none
+        )
+    }
+    #endif
 
     public func startBackgroundFlowSession() {
         startLocalIPCServer()
@@ -1974,10 +2068,8 @@ public final class FlowAudioDaemon: ObservableObject {
             return true
         }
 
-        silentKeepAlivePlayer?.stop()
-        silentKeepAlivePlayer = nil
-        isSilentKeepAliveActive = false
-
+        // The silent sound goes on until the microphone is there: off the screen, iOS may refuse the microphone,
+        // and the app would be left without any sound.
         if let old = audioEngine {
             old.inputNode.removeTap(onBus: 0)
             old.stop()
@@ -1990,9 +2082,13 @@ public final class FlowAudioDaemon: ObservableObject {
                 useBluetoothMicHFP: keyboardSettings.useBluetoothMicHFP
             )
         } catch {
+            #if !KAONA_APP_STORE
+            KaonaClosingLog.shared.refused("microphone", error)
+            #endif
             print("AVAudioSession setActive(.playAndRecord) failed: \(error)")
             isStandbyMicWarm = false
             KaonaSharedConfig.isStandbyMicWarmShared = false
+            keepSilenceWithoutMicrophone()
             return false
         }
 
@@ -2029,7 +2125,9 @@ public final class FlowAudioDaemon: ObservableObject {
                 tmChunk16k.append(Int16(s * 32767.0))
                 tmIdx += tmStep
             }
-            if let publishedRingSec = bridge.appendTimeMachineSamples(tmChunk16k, nowTs: nowTs) {
+            // Not the sound of a password: a later rewind may go to an AI service, and is kept.
+            if !(snap.isCapturing && snap.isPrivate),
+               let publishedRingSec = bridge.appendTimeMachineSamples(tmChunk16k, nowTs: nowTs) {
                 Task { @MainActor [weak self] in
                     guard let self = self else { return }
                     if self.timeMachineBufferedSeconds != publishedRingSec {
@@ -2056,8 +2154,9 @@ public final class FlowAudioDaemon: ObservableObject {
                 if bridge.shouldEmitIdleMeter(nowTs: nowTs) {
                     Task { @MainActor [weak self] in
                         guard let self = self else { return }
-                        self.liveInputDb = effectiveDb
-                        self.isGateOpen = gateOpen
+                        // Each assignment redraws every screen that watches the daemon: only publish a visible change.
+                        if abs(self.liveInputDb - effectiveDb) >= 2.0 { self.liveInputDb = effectiveDb }
+                        if self.isGateOpen != gateOpen { self.isGateOpen = gateOpen }
                     }
                 }
                 return
@@ -2097,6 +2196,7 @@ public final class FlowAudioDaemon: ObservableObject {
             snap.request?.append(buffer)
 
             let chunkDurationSec = Double(frameLength) / hwRate
+            KaonaVoiceMeter.shared.hear(channelData, count: frameLength, sampleRate: hwRate)
 
             var sumSq: Float = 0.0
             var peak: Float = 0.0
@@ -2138,7 +2238,9 @@ public final class FlowAudioDaemon: ObservableObject {
                 }
 
                 // Continuity Hands-Free VAD Auto-Segmentation (respects Discord Noise Gate!)
-                if self.keyboardSettings.continuityMicEnabled && self.keyboardSettings.continuityHandsFreeVAD && !self.isFlushingContinuitySegment {
+                // A password field is not cut into segments: they are kept in the history.
+                if self.keyboardSettings.continuityMicEnabled && self.keyboardSettings.continuityHandsFreeVAD
+                    && !self.isFlushingContinuitySegment && !self.isForPassword {
                     if gateOpen && rms >= 0.010 {
                         self.vadSpeechActiveFrames += 1
                         self.vadTrailingSilenceSec = 0.0
@@ -2156,6 +2258,7 @@ public final class FlowAudioDaemon: ObservableObject {
             engine.prepare()
             try engine.start()
             self.audioEngine = engine
+            stopSilence()
             if !self.isStandbyMicWarm {
                 self.lastWarmAccountingDate = Date()
             }
@@ -2168,11 +2271,15 @@ public final class FlowAudioDaemon: ObservableObject {
             refreshEnergyAndPerfMetrics()
             return true
         } catch {
+            #if !KAONA_APP_STORE
+            KaonaClosingLog.shared.refused("microphone engine", error)
+            #endif
             print("AVAudioEngine start error: \(error)")
             inputNode.removeTap(onBus: 0)
             self.audioEngine = nil
             self.isStandbyMicWarm = false
             KaonaSharedConfig.isStandbyMicWarmShared = false
+            keepSilenceWithoutMicrophone()
             return false
         }
     }
@@ -2219,11 +2326,13 @@ public final class FlowAudioDaemon: ObservableObject {
         speechRequest = nil
         speechTask?.cancel()
         speechTask = nil
-        if let engine = audioEngine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+        if allowSilentKeepAlive {
+            // Hardware mic is powered OFF (orange Dynamic Island dot OFF, stereo 48kHz Bluetooth A2DP intact!),
+            // while `.playback` `[.mixWithOthers]` keeps localhost:28765 ready all day with 0 app switches!
+            enterIdleBackgroundKeepAlive()
+        } else {
+            stopMicrophone()
         }
-        audioEngine = nil
         isStandbyMicWarm = false
         liveInputDb = -60.0
         isGateOpen = false
@@ -2232,15 +2341,10 @@ public final class FlowAudioDaemon: ObservableObject {
         syncLiveActivityState(force: true)
 
         if allowSilentKeepAlive {
-            // Hardware mic is powered OFF (orange Dynamic Island dot OFF, stereo 48kHz Bluetooth A2DP intact!),
-            // while `.playback` `[.mixWithOthers]` keeps localhost:28765 ready all day with 0 app switches!
-            enterIdleBackgroundKeepAlive()
             KaonaSharedConfig.touchDaemonHeartbeat(micWarm: false, ipcAlive: isSilentKeepAliveActive)
             ensureHeartbeatTimerRunning()
         } else {
-            silentKeepAlivePlayer?.stop()
-            silentKeepAlivePlayer = nil
-            isSilentKeepAliveActive = false
+            stopSilence()
             KaonaSharedConfig.touchDaemonHeartbeat(micWarm: false, ipcAlive: false)
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             if UIApplication.shared.applicationState == .background {
@@ -2251,40 +2355,68 @@ public final class FlowAudioDaemon: ObservableObject {
         refreshEnergyAndPerfMetrics()
     }
 
+    private func stopMicrophone() {
+        if let engine = audioEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        audioEngine = nil
+    }
+
     private func enterIdleBackgroundKeepAlive() {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(
-                .playback,
-                mode: .default,
-                options: [.mixWithOthers]
-            )
-            try session.setActive(true)
-
-            if silentKeepAlivePlayer == nil {
-                // 1 LSB (-90.3 dBFS, inaudible below DAC noise floor) at 0.01 volume prevents
-                // iOS 18+ mediaserverd from suspending zero-amplitude muted players in background!
-                var inaudibleSamples = [Int16](repeating: 0, count: 8000)
-                for i in stride(from: 0, to: inaudibleSamples.count, by: 64) {
-                    inaudibleSamples[i] = (i % 128 == 0) ? 1 : -1
-                }
-                let silentData = Self.makeWavData(from: inaudibleSamples, sampleRate: 8000)
-                let player = try AVAudioPlayer(data: silentData)
-                player.numberOfLoops = -1
-                player.volume = 0.01
-                player.prepareToPlay()
-                player.play()
-                self.silentKeepAlivePlayer = player
-            } else if silentKeepAlivePlayer?.isPlaying == false {
-                silentKeepAlivePlayer?.play()
+        let session = AVAudioSession.sharedInstance()
+        isSilentKeepAliveActive = KaonaSoundHandover(
+            isMicrophoneOn: { self.audioEngine?.isRunning == true },
+            stopMicrophone: stopMicrophone,
+            startSilence: startSilence,
+            isSilencePlaying: { self.silentKeepAlivePlayer?.isPlaying == true },
+            setForPlaying: { try session.setCategory(.playback, mode: .default, options: [.mixWithOthers]) },
+            activate: { try session.setActive(true) },
+            refused: { what, error in
+                #if !KAONA_APP_STORE
+                KaonaClosingLog.shared.refused(what, error)
+                #endif
+                print("Idle background keep-alive, \(what): \(error)")
             }
-            isSilentKeepAliveActive = true
-            isDaemonRunning = true
-        } catch {
-            isSilentKeepAliveActive = false
-            print("Failed to enter idle background keep-alive: \(error)")
+        ).run()
+        isSilenceMissing = !isSilentKeepAliveActive
+        if isSilentKeepAliveActive { isDaemonRunning = true }
+    }
+
+    private func startSilence() throws {
+        if let player = silentKeepAlivePlayer, player.isPlaying || player.play() { return }
+        silentKeepAlivePlayer = nil
+        // 1 LSB (-90.3 dBFS, inaudible below DAC noise floor) at 0.01 volume prevents
+        // iOS 18+ mediaserverd from suspending zero-amplitude muted players in background!
+        var inaudibleSamples = [Int16](repeating: 0, count: 8000)
+        for i in stride(from: 0, to: inaudibleSamples.count, by: 64) {
+            inaudibleSamples[i] = (i % 128 == 0) ? 1 : -1
         }
+        let player = try AVAudioPlayer(data: Self.makeWavData(from: inaudibleSamples, sampleRate: 8000))
+        player.numberOfLoops = -1
+        player.volume = 0.01
+        player.prepareToPlay()
+        guard player.play() else { throw KaonaSoundHandover.NotStarted() }
+        silentKeepAlivePlayer = player
+    }
+
+    private func stopSilence() {
+        silentKeepAlivePlayer?.stop()
+        silentKeepAlivePlayer = nil
+        isSilentKeepAliveActive = false
+        isSilenceMissing = false
+    }
+
+    /// The microphone was refused: the silent sound goes on, if there was one.
+    private func keepSilenceWithoutMicrophone() {
+        guard let player = silentKeepAlivePlayer else {
+            isSilentKeepAliveActive = false
+            return
+        }
+        if !player.isPlaying { player.play() }
+        isSilentKeepAliveActive = player.isPlaying
+        isSilenceMissing = !player.isPlaying
     }
 
     public func toggleRecording(asVoiceNote: Bool = false) {
@@ -2298,11 +2430,11 @@ public final class FlowAudioDaemon: ObservableObject {
     }
 
     @discardableResult
-    public func startRecording(armSilenceWatchdog: Bool = false) -> Bool {
+    public func startRecording(armSilenceWatchdog: Bool = false, forKeyboard: Bool = false, number: String? = nil) -> Bool {
         stopSpeaking()
         if state == "listening" { return true }
 
-        // If cold-woken via `KaonaBackgroundAudioDictationIntent` right after the user tapped `🪄` in the keyboard,
+        // If cold-woken via `KaonaBackgroundAudioDictationIntent` right after the user tapped `` in the keyboard,
         // automatically promote the recording session into Direct Voice Edit mode!
         if activeVoiceEditRequest == nil && !isMemoryVoiceQuerySession,
            let armedVE = KaonaSharedConfig.consumePendingVoiceEdit() {
@@ -2318,7 +2450,8 @@ public final class FlowAudioDaemon: ObservableObject {
             return false
         }
 
-        guard ensureAudioEngineWarm() else {
+        // The audio engine starts even when the microphone is refused, and would then only hear silence.
+        guard AVAudioApplication.shared.recordPermission != .denied, ensureAudioEngineWarm() else {
             statusMessage = KaonaL10n.tr("err.mic_perm", uiLanguage)
             return false
         }
@@ -2326,6 +2459,8 @@ public final class FlowAudioDaemon: ObservableObject {
         // When starting dictation directly inside KaonaSpeechApp (foreground), clear any stale host keyboard style hint.
         if UIApplication.shared.applicationState == .active && !pendingColdStartAutoHopReturn {
             KaonaSharedConfig.activeHostStyleHint = "personal"
+            // Nor is a dictation of the app itself for the password field a keyboard was last in.
+            if !forKeyboard { KaonaSharedConfig.dictationTargetIsSensitiveField = false }
         }
 
         skipCleanupRequested = false
@@ -2347,9 +2482,15 @@ public final class FlowAudioDaemon: ObservableObject {
         recordedSamples16k.removeAll(keepingCapacity: true)
         probePcReachabilityInBackground()
 
+        beganInPasswordField = KaonaSharedConfig.dictationTargetIsSensitiveField
+        tapBridge.setPrivate(beganInPasswordField)
+        KaonaVoiceMeter.shared.reset()
         startLiveSpeechRecognizerTask(localeId: activeSpeechLocaleId, resetAccumulated: true)
         tapBridge.setCapturing(true, request: speechRequest)
+        numberDictation(number, forKeyboard: forKeyboard)
         updateState("listening")
+        // Asked by the keyboard itself: it is there.
+        if number != nil { keyboardIsThere() }
         syncLiveActivityState(force: true)
         return true
     }
@@ -2417,10 +2558,12 @@ public final class FlowAudioDaemon: ObservableObject {
         }
 
         let req = SFSpeechAudioBufferRecognitionRequest()
-        // Strict no-network mode: Apple's recognition stays on the iPhone, or doesn't run.
-        guard KaonaNetworkGate.applyRecognitionPolicy(to: req, recognizer: recognizer) else {
+        // Strict no-network mode, or a password: Apple's recognition stays on the iPhone, or doesn't run.
+        let isPrivate = isForPassword
+        guard KaonaNetworkGate.applyRecognitionPolicy(to: req, recognizer: recognizer, onDeviceOnly: isPrivate) else {
             tapBridge.updateSpeechRequest(nil)
-            statusMessage = KaonaL10n.tr("strict.no_dictation", uiLanguage)
+            // A password may still go to the paired computer: what comes of it is said at the end.
+            if KaonaNetworkGate.isStrictMode { statusMessage = KaonaL10n.tr("strict.no_dictation", uiLanguage) }
             return
         }
         req.shouldReportPartialResults = true
@@ -2484,8 +2627,11 @@ public final class FlowAudioDaemon: ObservableObject {
                     if allowReplace && (isFinal || (candidate != self.livePartialTranscript && now.timeIntervalSince(self.lastPartialUpdateTime) >= 0.055)) {
                         self.lastPartialUpdateTime = now
                         self.livePartialTranscript = candidate
-                        KaonaSharedConfig.livePartialShared = candidate
-                        KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinLivePartialUpdated)
+                        // `livePartialTranscript` still gives the final text; the app does not show a password meanwhile.
+                        if !self.isForPassword {
+                            KaonaSharedConfig.livePartialShared = candidate
+                            KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinLivePartialUpdated)
+                        }
                         self.syncLiveActivityState()
                     }
                 }
@@ -2652,6 +2798,8 @@ public final class FlowAudioDaemon: ObservableObject {
 
     public func cancelRecording() {
         let capturedSamples = recordedSamples16k
+        recordedSamples16k.removeAll()
+        let heardText = !livePartialTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         captureNextDictationAsNote = false
         activeVoiceEditRequest = nil
         isVoiceEditSession = false
@@ -2664,23 +2812,229 @@ public final class FlowAudioDaemon: ObservableObject {
         KaonaSharedConfig.spectrumBars = bars
         KaonaSharedConfig.livePartialShared = ""
         livePartialTranscript = ""
-        if capturedSamples.count > 9600 {
-            let wavData = Self.makeWavData(from: capturedSamples, sampleRate: 16000)
-            try? wavData.write(to: recoveryWavURL, options: .atomic)
-            hasRecoverableAudio = true
-            KaonaSharedConfig.hasRecoverableAudio = true
+        // Nothing is kept from a password field.
+        if capturedSamples.count > 9600 && !isForPassword {
+            keepForRecovery(Self.makeWavData(from: capturedSamples, sampleRate: 16000), heardText: heardText, afterFailure: false)
         }
+        forgetPasswordField()
         updateState("idle")
+    }
+
+    // MARK: - The dictation and its keyboard
+    /// An app can hide the keyboard and show it again at once: the dictation goes on.
+    private static let keyboardReopens: TimeInterval = 0.7
+    /// The keyboard asks for the state several times a second while it dictates. iOS may end it, or put it to sleep
+    /// with its app, before it can say that it closes.
+    private static let keyboardSilence: TimeInterval = 3
+    /// The keyboard opened the app, and the person went back to the field: how long it has to show itself there.
+    private static let keyboardReturns: TimeInterval = 120
+
+    private func numberDictation(_ number: String?, forKeyboard: Bool) {
+        dictationNumber = number ?? UUID().uuidString
+        liveWords = ""
+        mayBeInField = keyboardSettings.liveFieldStreamingDictation
+        dictationBegan = Date()
+        isDictationOfKeyboard = forKeyboard
+        keyboardSeen = nil
+        keyboardWatch?.cancel()
+        keyboardWatch = nil
+        keyboardClosing?.cancel()
+        keyboardClosing = nil
+        if forKeyboard { watchKeyboard() }
+    }
+
+    /// At the end of a dictation, for the next one: nothing changes when another one than `number` is under way.
+    private func forgetPasswordField(of number: String? = nil) {
+        guard number == nil || number == dictationNumber else { return }
+        beganInPasswordField = false
+        KaonaSharedConfig.dictationTargetIsSensitiveField = false
+    }
+
+    /// What the keyboard wrote in the field of `heard`. Never a password.
+    private func writtenLive(_ heard: String) -> String {
+        mayBeInField && !isForPassword ? heard : ""
+    }
+
+    private var isListeningForKeyboard: Bool { state == "listening" && isDictationOfKeyboard }
+
+    /// The keyboard asked for something.
+    private func keyboardIsThere() {
+        if isListeningForKeyboard { keyboardSeen = Date() }
+    }
+
+    /// The microphone never listens without end for a keyboard that is not there.
+    private func watchKeyboard() {
+        let number = dictationNumber
+        var appLeft = Date()
+        keyboardWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard !Task.isCancelled, let self = self, self.isListeningForKeyboard, self.dictationNumber == number else { return }
+                if UIApplication.shared.applicationState == .active {
+                    // Opened by the keyboard, which cannot ask while the app is in front: its silence counts from
+                    // the return.
+                    appLeft = Date()
+                    if self.keyboardSeen != nil { self.keyboardSeen = appLeft }
+                } else if Date().timeIntervalSince(self.keyboardSeen ?? appLeft) > (self.keyboardSeen == nil ? Self.keyboardReturns : Self.keyboardSilence) {
+                    self.keyboardIsGone()
+                }
+            }
+        }
+    }
+
+    fileprivate func keyboardCloses() {
+        guard isListeningForKeyboard else { return }
+        let number = dictationNumber
+        // What was said for a password does not wait.
+        let delay = isForPassword ? 0 : Self.keyboardReopens
+        keyboardClosing?.cancel()
+        keyboardClosing = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self = self, self.dictationNumber == number else { return }
+            self.keyboardIsGone()
+        }
+    }
+
+    fileprivate func keyboardOpens() {
+        keyboardClosing?.cancel()
+        keyboardClosing = nil
+    }
+
+    /// With the app in front, the person sees the dictation there and can stop it.
+    private func keyboardIsGone() {
+        guard isListeningForKeyboard, UIApplication.shared.applicationState != .active else { return }
+        keepDictationUnderWay()
+    }
+
+    /// The keyboard left the field, or closed, before Stop. The microphone stops, and what was said waits for « Send
+    /// again », sent nowhere. What is for its field only, a password or a voice edit, is cancelled.
+    private func keepDictationUnderWay() {
+        guard state == "listening" else { return }
+        let samples = recordedSamples16k
+        let heard = livePartialTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isForPassword, !isVoiceEditSession, !isMemoryVoiceQuerySession,
+              samples.count >= 3600 || !heard.isEmpty,
+              keepForRecovery(Self.makeWavData(from: samples, sampleRate: 16000), heardText: !heard.isEmpty, afterFailure: true) else {
+            cancelRecording()
+            return
+        }
+        let number = dictationNumber
+        keptDictation = (number, heard, writtenLive(heard))
+        captureNextDictationAsNote = false
+        tapBridge.setCapturing(false, request: nil)
+        recordedSamples16k.removeAll()
+        bars = Array(repeating: 0.09, count: 16)
+        KaonaSharedConfig.spectrumBars = bars
+        updateState("processing")
+        Task { @MainActor in
+            let words = await self.finalizeLiveSpeechStreamFast(initialHint: heard)
+            guard self.state == "processing", self.dictationNumber == number else { return }
+            if self.keptDictation?.number == number { self.keptDictation?.words = words }
+            KaonaSharedConfig.livePartialShared = ""
+            self.livePartialTranscript = ""
+            self.updateState("idle")
+        }
+    }
+
+    /// « Send again »: the words go back to the keyboard as those of the dictation `number`. Returns false when none
+    /// waits here.
+    private func sendKeptDictationAgain(number: String?) -> Bool {
+        guard state != "listening", state != "processing", let kept = keptDictation else { return false }
+        numberDictation(number, forKeyboard: true)
+        liveWords = kept.live
+        skipCleanupRequested = false
+        if finalizesFromLiveWords,
+           deliverLiveWords(kept.words, entryId: UUID().uuidString, audioFileName: nil, since: Date(), fromRecovery: true) {
+            return true
+        }
+        return retryRecoverable(liveHint: kept.words)
+    }
+
+    /// The cross: like a cancelled dictation, it can still be recovered in the app.
+    private func forgetKeptDictation() {
+        guard keptDictation != nil else { return }
+        keptDictation = nil
+        KaonaSharedConfig.recoverableAudioIsCancelled = true
+    }
+
+    private enum RecordedSound { case silence, weak, voice }
+
+    /// There is one place for a recording to recover. Silence never takes it, a weak sound only when it
+    /// is free. A cancelled dictation replaces another cancelled one, a failed one replaces any.
+    private static func mayTakeRecoveryPlace(
+        sound: RecordedSound, afterFailure: Bool, placeTaken: Bool, keptAfterFailure: Bool
+    ) -> Bool {
+        if sound == .silence { return false }
+        if !placeTaken { return true }
+        if sound == .weak { return false }
+        return afterFailure || !keptAfterFailure
+    }
+
+    /// An atomic write: the recording kept before stays if this one cannot be written.
+    @discardableResult
+    private func keepForRecovery(_ wavData: Data, heardText: Bool = false, afterFailure: Bool) -> Bool {
+        let wasCancelled = KaonaSharedConfig.recoverableAudioIsCancelled
+        guard Self.mayTakeRecoveryPlace(
+            sound: heardText ? .voice : Self.recordedSound(wavData),
+            afterFailure: afterFailure,
+            placeTaken: FileManager.default.fileExists(atPath: recoveryWavURL.path),
+            keptAfterFailure: !wasCancelled
+        ) else { return false }
+        // Read as a failure, the protected case, until the file is in place.
+        KaonaSharedConfig.recoverableAudioIsCancelled = false
+        guard (try? wavData.write(to: recoveryWavURL, options: .atomic)) != nil else {
+            KaonaSharedConfig.recoverableAudioIsCancelled = wasCancelled
+            return false
+        }
+        if !afterFailure { KaonaSharedConfig.recoverableAudioIsCancelled = true }
+        keptDictation = nil
+        hasRecoverableAudio = true
+        KaonaSharedConfig.hasRecoverableAudio = true
+        return true
+    }
+
+    /// Voice: at least 0.2 s above the level used to trim silence. Weak: at least 0.2 s above a third of
+    /// that level, such as a whisper. `wavData` is a 16-bit WAV made by `makeWavData`.
+    private static func recordedSound(_ wavData: Data) -> RecordedSound {
+        let window = 320 // 20ms @ 16kHz
+        let voiceLevel = 210 * window
+        let weakLevel = 70 * window
+        return wavData.dropFirst(44).withUnsafeBytes { raw in
+            let count = raw.count / 2
+            var voiceWindows = 0
+            var weakWindows = 0
+            var start = 0
+            while start + window <= count {
+                var sum = 0
+                for i in start..<(start + window) {
+                    sum += abs(Int(raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)))
+                }
+                if sum >= weakLevel { weakWindows += 1 }
+                if sum >= voiceLevel {
+                    voiceWindows += 1
+                    if voiceWindows >= 10 { return .voice }
+                }
+                start += window
+            }
+            return weakWindows >= 10 ? .weak : .silence
+        }
+    }
+
+    /// Forgets the samples of a finished dictation, unless a new one is already recording.
+    private func releaseRecordedSamples() {
+        if state != "listening" { recordedSamples16k.removeAll() }
     }
 
     public func dismissRecoverable() {
         try? FileManager.default.removeItem(at: recoveryWavURL)
+        keptDictation = nil
         hasRecoverableAudio = false
         KaonaSharedConfig.hasRecoverableAudio = false
+        KaonaSharedConfig.recoverableAudioIsCancelled = false
         statusMessage = ""
     }
 
-    // MARK: - Dictionary, Snippets, Styles & Voice Notes (Synced via Kaona ID)
+    // MARK: - Dictionary, Snippets, Styles & Voice Notes (Synced via Kaolu Account)
     public func addDictionaryEntry(word: String, replacement: String) {
         let w = word.trimmingCharacters(in: .whitespacesAndNewlines)
         let r = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2851,15 +3205,22 @@ public final class FlowAudioDaemon: ObservableObject {
         return note.id
     }
 
-    /// Pulls any Voice Notes created by `KaonaSpeechShareExtension` (WhatsApp / Telegram / Instagram summaries) and queues them for Kaona ID sync.
+    /// Pulls any Voice Notes created by `KaonaSpeechShareExtension` (WhatsApp / Telegram / Instagram summaries) and queues them for Kaolu Account sync.
     public func ingestExtensionAddedNotes() {
         let updatedNotes = KaonaSharedConfig.savedNotes
         if updatedNotes != notes {
             notes = updatedNotes
         }
-        let addedIds = Set(KaonaSharedConfig.consumeExtensionAddedNoteIds())
-        guard !addedIds.isEmpty else { return }
-        for note in notes where addedIds.contains(note.id) {
+        KaonaSyncRules.sendAdded(
+            in: notes, announced: { KaonaSharedConfig.extensionAddedNoteIds },
+            // Read again just before it is written, with what an extension may have added since.
+            keep: { KaonaSharedConfig.savedNotes = KaonaSharedConfig.savedNotes }, send: sendAddedNotes,
+            write: { KaonaSharedConfig.extensionAddedNoteIds = $0 }
+        )
+    }
+
+    private func sendAddedNotes(_ added: [KaonaNoteEntry]) {
+        for note in added {
             KaonaIdClient.shared.enqueueMutation(
                 kind: "note",
                 naturalKey: note.id,
@@ -2921,32 +3282,32 @@ public final class FlowAudioDaemon: ObservableObject {
         let instruction = uiLanguage == .fr
             ? """
             Transforme cette note vocale ou transcription de réunion en un compte-rendu structuré, clair et synthétique dans la MÊME langue que le texte, avec ces 4 sections exactes :
-            📌 Résumé
+            Résumé
             (2 à 3 phrases claires)
 
-            🔑 Points clés
+            Points clés
             (liste à puces avec « • »)
 
-            ✅ Actions à suivre
+            Actions à suivre
             (prochaines étapes concrètes avec « • », ou « • Aucune action immédiate »)
 
-            📝 Transcription nettoyée
+            Transcription nettoyée
             (texte intégral proprement ponctué)
 
             Retourne UNIQUEMENT le compte-rendu sans balises markdown superflues.
             """
             : """
             Transform this voice note or meeting transcript into a crisp, structured executive digest in the EXACT SAME language as the text, using these 4 sections:
-            📌 Summary
+            Summary
             (2–3 concise sentences)
 
-            🔑 Key Points
+            Key Points
             (bullet list starting with "• ")
 
-            ✅ Action Items
+            Action Items
             (concrete next steps with "• ", or "• None")
 
-            📝 Clean Transcript
+            Clean Transcript
             (cleanly punctuated text)
 
             Output ONLY the structured digest without code fences.
@@ -2974,18 +3335,18 @@ public final class FlowAudioDaemon: ObservableObject {
                 .filter { !$0.isEmpty }
             let summaryLine = sentences.prefix(2).joined(separator: ". ") + (sentences.isEmpty ? "" : ".")
             let bullets = sentences.map { "• \($0)" }.joined(separator: "\n")
-            if uiLanguage == .fr {
-                structured = "📌 Résumé\n\(summaryLine)\n\n🔑 Points clés\n\(bullets)\n\n📝 Transcription nettoyée\n\(cleaned)"
-            } else {
-                structured = "📌 Summary\n\(summaryLine)\n\n🔑 Key Points\n\(bullets)\n\n📝 Clean Transcript\n\(cleaned)"
-            }
+            structured = [
+                KaonaL10n.tr("share.summary", uiLanguage), summaryLine, "",
+                KaonaL10n.tr("meeting.key_points", uiLanguage), bullets, "",
+                KaonaL10n.tr("share.transcript", uiLanguage), cleaned
+            ].joined(separator: "\n")
         }
 
         guard let finalDigest = structured?.trimmingCharacters(in: .whitespacesAndNewlines),
               !finalDigest.isEmpty,
               let currentIdx = notes.firstIndex(where: { $0.id == noteId }) else { return }
 
-        let nowIso = ISO8601DateFormatter().string(from: Date())
+        let nowIso = KaonaSharedConfig.changeDate()
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         notes[currentIdx].content = finalDigest
         notes[currentIdx].updatedAt = nowIso
@@ -3018,7 +3379,9 @@ public final class FlowAudioDaemon: ObservableObject {
         return dir
     }
 
+    /// Never the sound of a password.
     private func saveRollingDictationAudio(entryId: String, samples16k: [Int16]) -> String? {
+        guard !isForPassword else { return nil }
         let trimmed = KaonaSharedConfig.trimLeadingAndTrailingSilence(samples16k, sampleRate: 16000)
         guard trimmed.count >= 2_400 else { return nil }
         let fileName = "dict_\(entryId).wav"
@@ -3177,7 +3540,7 @@ public final class FlowAudioDaemon: ObservableObject {
         Task { await pushPendingCloudIfConnected() }
     }
 
-    // MARK: - Kaona ID Cloud Auth & Bidirectional Sync
+    // MARK: - Kaolu Account Cloud Auth & Bidirectional Sync
     public func sendKaonaIdCode(email: String) async -> String? {
         do {
             try await KaonaIdClient.shared.sendMagicCode(to: email)
@@ -3198,6 +3561,24 @@ public final class FlowAudioDaemon: ObservableObject {
         }
     }
 
+    /// The answer to "sync your meetings and notes?", from the question or from the switch in Settings.
+    public func answerMeetingsNotes(_ agree: Bool) {
+        KaonaIdClient.shared.answerMeetingsNotes(agree)
+        kaonaIdStatus = KaonaIdClient.shared.currentStatus
+        if agree {
+            Task { await syncAll() }
+        }
+    }
+
+    /// The switch for the dictation history in Settings.
+    public func setHistorySync(_ on: Bool) {
+        KaonaIdClient.shared.setHistorySync(on)
+        kaonaIdStatus = KaonaIdClient.shared.currentStatus
+        if on {
+            Task { await syncAll() }
+        }
+    }
+
     public func logoutKaonaId() async {
         await KaonaIdClient.shared.logout()
         self.kaonaIdStatus = KaonaIdClient.shared.currentStatus
@@ -3212,7 +3593,7 @@ public final class FlowAudioDaemon: ObservableObject {
         case failed(String)
     }
 
-    /// Supprime le compte Kaona ID sur kaona-api, puis le déconnecte ici.
+    /// Supprime le Compte Kaolu sur kaona-api, puis le déconnecte ici.
     public func deleteKaonaIdAccount() async -> KaonaIdDeletionResult {
         defer { self.kaonaIdStatus = KaonaIdClient.shared.currentStatus }
         do {
@@ -3302,12 +3683,7 @@ public final class FlowAudioDaemon: ObservableObject {
                     mergedHist.insert(liveH, at: 0)
                 }
             }
-            var mergedNotes = outcome.notes
-            for liveN in notes where !snapshotNotes.contains(where: { $0.id == liveN.id }) {
-                if !mergedNotes.contains(where: { $0.id == liveN.id }) {
-                    mergedNotes.insert(liveN, at: 0)
-                }
-            }
+            let mergedNotes = KaonaIdClient.withLiveChanges(outcome.notes, from: snapshotNotes, live: notes)
 
             if outcome.dictionary != customDictionary {
                 customDictionary = outcome.dictionary
@@ -3329,7 +3705,9 @@ public final class FlowAudioDaemon: ObservableObject {
                 notes = mergedNotes
                 KaonaSharedConfig.savedNotes = mergedNotes
             }
-            kaonaIdStatus = KaonaIdClient.shared.currentStatus
+            var st = KaonaIdClient.shared.currentStatus
+            st.lastError = outcome.sendError?.localizedDescription
+            kaonaIdStatus = st
         } catch {
             var st = KaonaIdClient.shared.currentStatus
             st.lastError = error.localizedDescription
@@ -3338,11 +3716,7 @@ public final class FlowAudioDaemon: ObservableObject {
     }
 
     private func syncOfflineEntriesWithPC() async {
-        // When Kaona ID is connected, history already syncs bidirectionally via `/v1/me/speech`
-        // without hitting `/api/mobile/transcribe` (preventing duplicate PC LLM rewrites).
-        if KaonaIdClient.shared.currentStatus.connected {
-            return
-        }
+        guard KaonaIdClient.shared.currentStatus.handsHistoryToComputer else { return }
         let base = KaonaSharedConfig.engineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !base.isEmpty, let syncURL = URL(string: "\(base)/api/mobile/history-sync") else {
             return
@@ -3351,7 +3725,9 @@ public final class FlowAudioDaemon: ObservableObject {
         var anySuccess = false
         var modified = false
 
-        for idx in localItems.indices where localItems[idx].device.hasPrefix("iPhone") && !localItems[idx].syncedToPC {
+        // An entry already on the account is not sent a second time.
+        for idx in localItems.indices where localItems[idx].device.hasPrefix("iPhone")
+            && !localItems[idx].syncedToPC && !localItems[idx].syncedToCloud {
             var req = URLRequest(url: syncURL)
             req.httpMethod = "POST"
             req.timeoutInterval = 1.8
@@ -3365,7 +3741,7 @@ public final class FlowAudioDaemon: ObservableObject {
                 "polished_override": item.text,
                 "skip_llm_polish": true,
                 "llm_provider": item.engine,
-                "app_name": "Kaona Speech iOS",
+                "app_name": "Kaolu Voice iOS",
                 "language": uiLanguage == .fr ? "fr+en" : uiLanguage.rawValue
             ]
             req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
@@ -3392,18 +3768,70 @@ public final class FlowAudioDaemon: ObservableObject {
     // MARK: - Ultra-Fast Stop & Quad-Engine Transcription Pipeline (~120–280 ms!)
     public func retryLastRecording() {
         guard state != "listening" && state != "processing" else { return }
+        numberDictation(nil, forKeyboard: false)
+        liveWords = keptDictation?.live ?? ""
+        _ = retryRecoverable(liveHint: keptDictation?.words ?? "")
+    }
+
+    private func retryRecoverable(liveHint: String) -> Bool {
         guard FileManager.default.fileExists(atPath: recoveryWavURL.path) else {
             dismissRecoverable()
-            return
+            return false
         }
         skipCleanupRequested = false
-        transcribeSavedFile(at: recoveryWavURL, liveHint: "")
+        // From here on, a cancelled dictation may not replace the recording being recovered.
+        KaonaSharedConfig.recoverableAudioIsCancelled = false
+        // A kept recording never comes from a password field.
+        forgetPasswordField()
+        transcribeSavedFile(at: recoveryWavURL, liveHint: liveHint)
+        return true
+    }
+
+    // ALWAYS finalize standard live-field dictations directly from the live ANE stream in ~0.1s with ZERO automatic LLM reformulation!
+    // Users can still trigger AI rewrites on demand anytime via `Reformuler`, ``, or `` in the keyboard.
+    private var finalizesFromLiveWords: Bool {
+        keyboardSettings.liveFieldStreamingDictation
+            && !isVoiceEditSession
+            && !isMemoryVoiceQuerySession
+            && !captureNextDictationAsNote
+            && !keyboardSettings.continuityMicEnabled
+    }
+
+    /// Finalizes strictly verbatim from the live ANE stream (deterministic punctuation + custom dictionary only — NEVER sent
+    /// to a cloud/PC LLM that replaces the text seconds later!). Returns false when nothing is left to write.
+    private func deliverLiveWords(_ heard: String, entryId: String, audioFileName: String?, since t0: Date, fromRecovery: Bool) -> Bool {
+        guard !heard.isEmpty else { return false }
+        let isRaw = KaonaSharedConfig.resolvedEffectiveStyleProfile() == .raw
+        let words = isRaw
+            ? KaonaSharedConfig.stripSubtitleHallucinations(heard)
+            : KaonaSharedConfig.applyLocalKaonaRules(
+                rawText: heard,
+                beforeText: KaonaSharedConfig.cursorBeforeText,
+                afterText: KaonaSharedConfig.cursorAfterText
+            )
+        guard !words.isEmpty else { return false }
+        KaonaSharedConfig.livePartialShared = ""
+        livePartialTranscript = ""
+        pendingRecordedAudioFileName = nil
+        deliverFinalDictationResult(
+            entryId: entryId,
+            finalOut: words,
+            rawVerbatim: heard,
+            audioFileName: audioFileName,
+            elapsedMs: max(18, Int(Date().timeIntervalSince(t0) * 1000.0)),
+            usedSource: isRaw ? "Direct Live ANE (Brut)" : "Direct Live ANE",
+            syncedWithPC: false,
+            saveAsNote: false,
+            fromRecovery: fromRecovery
+        )
+        return true
     }
 
     public func stopAndTranscribe() {
         guard state == "listening" else { return }
         let rawSamples = recordedSamples16k
         let initialHint = livePartialTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        liveWords = writtenLive(initialHint)
 
         // Stop feeding new mic frames immediately while keeping `speechTask` alive for 160ms final flush!
         tapBridge.setCapturing(false, request: nil)
@@ -3417,61 +3845,28 @@ public final class FlowAudioDaemon: ObservableObject {
             activeVoiceEditRequest = nil
             isVoiceEditSession = false
             isMemoryVoiceQuerySession = false
+            forgetPasswordField()
             updateState("idle")
             return
         }
 
         updateState("processing")
-        let url = tempWavURL
-        let effectiveStyle = KaonaSharedConfig.resolvedEffectiveStyleProfile()
-        // ALWAYS finalize standard live-field dictations directly from the live ANE stream in ~0.1s with ZERO automatic LLM reformulation!
-        // Users can still trigger AI rewrites on demand anytime via `🔄 Reformuler`, `✨`, or `🪄` in the keyboard.
-        let useInstantLiveFieldFastPath = keyboardSettings.liveFieldStreamingDictation
-            && !isVoiceEditSession
-            && !isMemoryVoiceQuerySession
-            && !captureNextDictationAsNote
-            && !keyboardSettings.continuityMicEnabled
+        let useInstantLiveFieldFastPath = finalizesFromLiveWords
+        let number = dictationNumber
 
         Task { @MainActor in
             let t0 = Date()
             let flushedHint = await self.finalizeLiveSpeechStreamFast(initialHint: initialHint)
-            guard !self.skipCleanupRequested else { return }
+            guard !self.skipCleanupRequested, self.dictationNumber == number else { return }
 
             let entryId = UUID().uuidString
             let savedRollingAudio = self.saveRollingDictationAudio(entryId: entryId, samples16k: rawSamples)
             self.pendingRecordedAudioFileName = savedRollingAudio
 
-            // FAST PATH (~110ms): In Real-Time Field Dictation mode, finalize strictly verbatim from the live ANE stream
-            // (deterministic punctuation + custom dictionary only — NEVER sent to a cloud/PC LLM that replaces the text seconds later!).
-            if useInstantLiveFieldFastPath && !flushedHint.isEmpty {
-                let finalDirect: String
-                if effectiveStyle == .raw {
-                    finalDirect = KaonaSharedConfig.stripSubtitleHallucinations(flushedHint)
-                } else {
-                    finalDirect = KaonaSharedConfig.applyLocalKaonaRules(
-                        rawText: flushedHint,
-                        beforeText: KaonaSharedConfig.cursorBeforeText,
-                        afterText: KaonaSharedConfig.cursorAfterText
-                    )
-                }
-                if !finalDirect.isEmpty {
-                    let elapsedMs = max(18, Int(Date().timeIntervalSince(t0) * 1000.0))
-                    KaonaSharedConfig.livePartialShared = ""
-                    self.livePartialTranscript = ""
-                    self.pendingRecordedAudioFileName = nil
-                    self.deliverFinalDictationResult(
-                        entryId: entryId,
-                        finalOut: finalDirect,
-                        rawVerbatim: flushedHint,
-                        audioFileName: savedRollingAudio,
-                        elapsedMs: elapsedMs,
-                        usedSource: effectiveStyle == .raw ? "⚡ Direct Live ANE (Brut)" : "⚡ Direct Live ANE",
-                        syncedWithPC: false,
-                        saveAsNote: false,
-                        deviceLabel: "iPhone"
-                    )
-                    return
-                }
+            // FAST PATH (~110ms): Real-Time Field Dictation mode.
+            if useInstantLiveFieldFastPath,
+               self.deliverLiveWords(flushedHint, entryId: entryId, audioFileName: savedRollingAudio, since: t0, fromRecovery: false) {
+                return
             }
 
             let trimmedSamples = KaonaSharedConfig.trimLeadingAndTrailingSilence(rawSamples, sampleRate: 16000)
@@ -3481,6 +3876,7 @@ public final class FlowAudioDaemon: ObservableObject {
                 self.pendingStreetNoteRawSamples = nil
             }
             let wavData = Self.makeWavData(from: trimmedSamples, sampleRate: 16000)
+            let url = self.captureWavURL(of: entryId)
             try? wavData.write(to: url, options: .atomic)
             self.transcribeSavedFile(at: url, liveHint: flushedHint, prebuiltWavData: wavData, entryId: entryId, audioFileName: savedRollingAudio)
         }
@@ -3499,6 +3895,11 @@ public final class FlowAudioDaemon: ObservableObject {
         let beforeCtx = KaonaSharedConfig.cursorBeforeText
         let afterCtx = KaonaSharedConfig.cursorAfterText
         let saveAsNote = captureNextDictationAsNote
+        // Only a successful retry clears the recovery file: another dictation leaves it alone.
+        let fromRecovery = wavURL == recoveryWavURL
+        // Read now: a cancellation or another dictation may change it before the text arrives.
+        let sensitiveTarget = isForPassword
+        let number = dictationNumber
         let isContinuity = keyboardSettings.continuityMicEnabled
         let skipHeavyCellular = isOnCellularOnly && keyboardSettings.ecoMobileDataAutoFlushEnabled
         let resolvedAudioFile = audioFileName ?? pendingRecordedAudioFileName
@@ -3506,6 +3907,8 @@ public final class FlowAudioDaemon: ObservableObject {
         captureNextDictationAsNote = false
 
         Task {
+            // At every way out, a cancelled dictation included. The recovery file has its own rules.
+            defer { if !fromRecovery { try? FileManager.default.removeItem(at: wavURL) } }
             let t0 = Date()
             var rawCandidate = liveHint
             var bestVerbatim = liveHint
@@ -3519,7 +3922,15 @@ public final class FlowAudioDaemon: ObservableObject {
             let effectiveEngineLang = forcedStyleLang ?? (uiLanguage == .fr ? "fr+en" : uiLanguage.rawValue)
 
             // 1. Priority 1: Continuity Wireless Mic OR Home PC RTX Engine (STRICTLY verbatim `skip_llm_polish: true` for iPhone dictations!)
-            let shouldUsePC = !skipHeavyCellular && (isContinuity || (KaonaSharedConfig.useHomePcWhenAvailable && self.isPcConnected))
+            var shouldUsePC = !skipHeavyCellular && (isContinuity || (KaonaSharedConfig.useHomePcWhenAvailable && self.isPcConnected))
+            // A password only goes through a computer that keeps nothing of it.
+            if shouldUsePC && sensitiveTarget {
+                let base = KaonaSharedConfig.engineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                shouldUsePC = await KaonaGatewaySigner.keepsNothingOfPrivateDictations(base: base)
+            }
+            /// The computer, a model of this iPhone or its own recognition: something can listen to a password.
+            let passwordHasEngine = sensitiveTarget && (shouldUsePC || KaonaLocalModelManager.shared.hasModelToListenWith
+                || KaonaNetworkGate.recognizesOnDevice(speechFileLocales))
             if shouldUsePC, let wavData = wavData, wavData.count > 2048 {
                 if let remote = await callRemoteKaonaEngineFast(
                     entryId: entryId,
@@ -3528,8 +3939,9 @@ public final class FlowAudioDaemon: ObservableObject {
                     beforeText: beforeCtx,
                     afterText: afterCtx,
                     language: effectiveEngineLang,
-                    appName: isContinuity ? "iPhone Continuity Mic" : "Kaona Speech iOS",
-                    skipLlmPolish: !isContinuity
+                    appName: isContinuity ? "iPhone Continuity Mic" : "Kaolu Voice iOS",
+                    skipLlmPolish: !isContinuity,
+                    isPrivate: sensitiveTarget
                 ) {
                     let cleanedRemoteRaw = KaonaSharedConfig.stripSubtitleHallucinations(remote.rawText)
                     if Self.wordCount(cleanedRemoteRaw) >= Self.wordCount(bestVerbatim) && !cleanedRemoteRaw.isEmpty {
@@ -3569,7 +3981,7 @@ public final class FlowAudioDaemon: ObservableObject {
 
             guard !self.skipCleanupRequested else { return }
 
-            // 2. Priority 2: Custom Downloaded A18 Pro Local Model (WhisperKit CoreML / Moonshine) if selected
+            // 2. Priority 2: Custom Downloaded On-Device Local Model (WhisperKit CoreML / Moonshine) if selected
             if finalOut.isEmpty, KaonaLocalModelManager.shared.activeModelId != KaonaLocalModelManager.builtInModelId {
                 if let customRes = await KaonaLocalModelManager.shared.transcribeIfCustomModelReady(wavURL: wavURL, language: uiLanguage),
                    !customRes.text.isEmpty {
@@ -3589,7 +4001,8 @@ public final class FlowAudioDaemon: ObservableObject {
             }
 
             // 3. Priority 3: Ultra-Fast Groq Whisper Large v3 Turbo (~190–260ms pure verbatim ASR; skipped on 4G/5G Éco-Data!)
-            let groqKey = KaonaSharedConfig.groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A password never goes to an AI service, whatever was agreed to: as without a key, here and in step 5.
+            let groqKey = sensitiveTarget ? "" : KaonaSharedConfig.groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if finalOut.isEmpty, !skipHeavyCellular, !groqKey.isEmpty, let wavData = wavData, wavData.count > 2048 {
                 if let groqRaw = await callDirectGroqWhisperTurbo(apiKey: groqKey, wavData: wavData) {
                     let safeRaw = Self.isDestructiveTruncation(verbatim: bestVerbatim, candidate: groqRaw) ? bestVerbatim : groqRaw
@@ -3612,7 +4025,9 @@ public final class FlowAudioDaemon: ObservableObject {
             // 4. Priority 4: Instant On-Device Apple Neural Engine (Pure verbatim ASR — prioritized BEFORE any multimodal LLM!)
             if finalOut.isEmpty {
                 if rawCandidate.isEmpty {
-                    if let localFileText = await transcribeOnDeviceMultilingualSpeechFile(url: wavURL, liveHint: ""),
+                    if let localFileText = await transcribeOnDeviceMultilingualSpeechFile(
+                        url: wavURL, liveHint: "", onDeviceOnly: sensitiveTarget
+                    ),
                        !localFileText.isEmpty {
                         rawCandidate = localFileText
                         if Self.wordCount(localFileText) >= Self.wordCount(bestVerbatim) {
@@ -3626,14 +4041,14 @@ public final class FlowAudioDaemon: ObservableObject {
                         beforeText: beforeCtx,
                         afterText: afterCtx
                     )
-                    usedSource = "A18 Pro Neural Engine"
+                    usedSource = "\(KaonaDeviceChip.current.chipLabel) Neural Engine"
                 }
             }
 
             guard !self.skipCleanupRequested else { return }
 
             // 5. Priority 5: Last-resort Gemini Flash Multimodal ONLY if all pure ASR engines returned completely empty
-            let geminiKey = KaonaSharedConfig.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let geminiKey = sensitiveTarget ? "" : KaonaSharedConfig.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if finalOut.isEmpty, !skipHeavyCellular, !geminiKey.isEmpty, let wavData = wavData {
                 if let geminiPolished = await callDirectGeminiCloud(
                     apiKey: geminiKey,
@@ -3657,14 +4072,20 @@ public final class FlowAudioDaemon: ObservableObject {
 
             guard !self.skipCleanupRequested else { return }
 
-            let pendingVoiceEdit = self.activeVoiceEditRequest
-            let wasMemoryQuery = self.isMemoryVoiceQuerySession
+            // A voice edit and a question to the memory go to an AI service: a password is neither.
+            let pendingVoiceEdit = sensitiveTarget ? nil : self.activeVoiceEditRequest
+            let wasMemoryQuery = !sensitiveTarget && self.isMemoryVoiceQuerySession
             self.activeVoiceEditRequest = nil
             self.isVoiceEditSession = false
             self.isMemoryVoiceQuerySession = false
+            if pendingVoiceEdit != nil || wasMemoryQuery {
+                // These two end without `deliverFinalDictationResult`.
+                self.releaseRecordedSamples()
+                self.forgetPasswordField(of: number)
+            }
 
             // Normal dictations NEVER run automatic post-hoc LLM reformulations!
-            // Respect `.raw` (Brut) verbatim mode only; all AI rewrites are triggered strictly on-demand by the user (`🔄 Reformuler`, `✨`, `🪄`).
+            // Respect `.raw` (Brut) verbatim mode only; all AI rewrites are triggered strictly on-demand by the user (`Reformuler`, ``, ``).
             let effectiveStyle = KaonaSharedConfig.resolvedEffectiveStyleProfile()
             if pendingVoiceEdit == nil && !wasMemoryQuery && !saveAsNote && effectiveStyle == .raw && !bestVerbatim.isEmpty {
                 let leadSpaces = String(finalOut.prefix(while: { $0 == " " }))
@@ -3685,7 +4106,7 @@ public final class FlowAudioDaemon: ObservableObject {
             if !finalOut.isEmpty {
                 if wasMemoryQuery {
                     let cleanQ = finalOut.trimmingCharacters(in: .whitespacesAndNewlines)
-                    self.dismissRecoverable()
+                    if fromRecovery { self.dismissRecoverable() }
                     self.statusMessage = ""
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     self.updateState("idle")
@@ -3697,17 +4118,18 @@ public final class FlowAudioDaemon: ObservableObject {
                     let spokenInstruction = finalOut.trimmingCharacters(in: .whitespacesAndNewlines)
                     if let edited = await self.performSpokenVoiceEdit(instruction: spokenInstruction, request: editReq) {
                         let totalMs = max(elapsedMs, Int(Date().timeIntervalSince(t0) * 1000.0))
-                        self.dismissRecoverable()
+                        if fromRecovery { self.dismissRecoverable() }
                         self.lastTranscript = edited
                         self.lastLatencyMs = totalMs
-                        self.lastEngineUsed = "🪄 Édition vocale"
+                        self.lastEngineUsed = KaonaL10n.tr("voice_edit.btn", self.uiLanguage)
                         self.statusMessage = ""
                         UIPasteboard.general.string = edited
-                        let badge = self.uiLanguage == .fr ? "🪄 Édité à la voix" : "🪄 Voice Edited"
+                        let badge = KaonaL10n.tr("voice_edit.done", self.uiLanguage)
                         KaonaSharedConfig.pendingInjection = KaonaPendingInjection(
                             text: edited,
                             isReplaceField: true,
-                            badgeLabel: badge
+                            badgeLabel: badge,
+                            dictation: number
                         )
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
                         self.updateState("injected")
@@ -3719,9 +4141,7 @@ public final class FlowAudioDaemon: ObservableObject {
                             }
                         }
                     } else {
-                        let failMsg = self.uiLanguage == .fr
-                            ? "Édition vocale indisponible (brouillon conservé intact)"
-                            : "Voice edit unavailable (draft kept intact)"
+                        let failMsg = KaonaL10n.tr("voice_edit.failed", self.uiLanguage)
                         KaonaSharedConfig.postAgentToastForKeyboard(failMsg)
                         self.statusMessage = failMsg
                         self.updateState("idle")
@@ -3738,7 +4158,10 @@ public final class FlowAudioDaemon: ObservableObject {
                     usedSource: usedSource,
                     syncedWithPC: syncedWithPC,
                     saveAsNote: saveAsNote,
-                    deviceLabel: (isContinuity && syncedWithPC) ? "iPhone → PC" : "iPhone"
+                    deviceLabel: (isContinuity && syncedWithPC) ? "iPhone → PC" : "iPhone",
+                    fromRecovery: fromRecovery,
+                    sensitiveTarget: sensitiveTarget,
+                    dictation: number
                 )
             } else if !bestVerbatim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let fallbackText = KaonaSharedConfig.applyLocalKaonaRules(
@@ -3753,20 +4176,25 @@ public final class FlowAudioDaemon: ObservableObject {
                     rawVerbatim: bestVerbatim,
                     audioFileName: resolvedAudioFile,
                     elapsedMs: elapsedMs,
-                    usedSource: "⚡ Direct Live ANE",
+                    usedSource: "Direct Live ANE",
                     syncedWithPC: false,
                     saveAsNote: saveAsNote,
-                    deviceLabel: "iPhone"
+                    deviceLabel: "iPhone",
+                    fromRecovery: fromRecovery,
+                    sensitiveTarget: sensitiveTarget,
+                    dictation: number
                 )
             } else {
-                if let attr = try? FileManager.default.attributesOfItem(atPath: wavURL.path),
-                   let size = attr[.size] as? Int, size > 24000 {
-                    try? FileManager.default.removeItem(at: recoveryWavURL)
-                    try? FileManager.default.copyItem(at: wavURL, to: recoveryWavURL)
-                    hasRecoverableAudio = true
-                    KaonaSharedConfig.hasRecoverableAudio = true
+                // A failed retry reads the recovery file itself: it stays where it is.
+                if !fromRecovery && !sensitiveTarget,
+                   let data = try? Data(contentsOf: wavURL), data.count > 24000 {
+                    keepForRecovery(data, afterFailure: true)
                 }
-                statusMessage = KaonaL10n.tr("err.no_voice", uiLanguage)
+                releaseRecordedSamples()
+                forgetPasswordField(of: number)
+                let nothingCouldListen = sensitiveTarget && !passwordHasEngine
+                statusMessage = KaonaL10n.tr(nothingCouldListen ? "err.password_engine" : "err.no_voice", uiLanguage)
+                if nothingCouldListen { KaonaSharedConfig.postAgentToastForKeyboard(statusMessage) }
                 updateState("idle")
             }
         }
@@ -3785,7 +4213,7 @@ public final class FlowAudioDaemon: ObservableObject {
             : "\n\nCONVERSATION CONTEXT (for reference only, do NOT output this):\n\(request.conversationContext)"
 
         let sys = """
-        You are Kaona Voice Editor. The user spoke a voice instruction describing how to edit, rewrite, translate, shorten, expand, or modify their EXISTING_TEXT.
+        You are Kaolu Voice Editor. The user spoke a voice instruction describing how to edit, rewrite, translate, shorten, expand, or modify their EXISTING_TEXT.
         Apply the user's SPOKEN_INSTRUCTION directly to EXISTING_TEXT.
         CRITICAL RULES:
         - Output ONLY the final edited text ready to replace the text field (no quotes, no markdown fences, no commentary, no preamble).
@@ -3833,27 +4261,31 @@ public final class FlowAudioDaemon: ObservableObject {
         usedSource: String,
         syncedWithPC: Bool,
         saveAsNote: Bool,
-        deviceLabel: String = "iPhone"
+        deviceLabel: String = "iPhone",
+        fromRecovery: Bool = false,
+        sensitiveTarget: Bool? = nil,
+        dictation: String? = nil
     ) {
-        // Dictated into a password / one-time-code field (flag set by the keyboard). The
+        let number = dictation ?? dictationNumber
+        releaseRecordedSamples()
+        // Dictated into a password / one-time-code field (said by the keyboard). The
         // text only goes back to that field: no agent command, history, memory, note, audio file,
-        // clipboard or Kaona ID sync. The flag is read once, then lowered for the next dictation.
-        let sensitiveTarget = KaonaSharedConfig.dictationTargetIsSensitiveField
-        if sensitiveTarget {
-            KaonaSharedConfig.dictationTargetIsSensitiveField = false
-            deliverSensitiveFieldDictation(finalOut: finalOut, audioFileName: audioFileName)
+        // clipboard or Kaolu Account sync. It is forgotten here for the next dictation.
+        if sensitiveTarget ?? isForPassword {
+            forgetPasswordField(of: number)
+            deliverSensitiveFieldDictation(finalOut: finalOut, audioFileName: audioFileName, fromRecovery: fromRecovery, dictation: number)
             return
         }
         if !saveAsNote && keyboardSettings.heyKaonaEnabled,
            let agentCommand = KaonaAssistantAgent.extractWakeCommand(from: finalOut) {
-            dismissRecoverable()
-            self.lastTranscript = "🤖 « \(agentCommand) »"
+            if fromRecovery { dismissRecoverable() }
+            self.lastTranscript = "« \(agentCommand) »"
             self.lastLatencyMs = elapsedMs
-            self.lastEngineUsed = "Agent Kaona (\(usedSource))"
+            self.lastEngineUsed = "Agent Kaolu (\(usedSource))"
             self.statusMessage = ""
             self.bumpCancelSequence()
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            KaonaSharedConfig.postAgentToastForKeyboard("🤖 Exécution : « \(agentCommand) »…")
+            KaonaSharedConfig.postAgentToastForKeyboard(KaonaL10n.tr("assistant.running", self.uiLanguage, with: [agentCommand]))
             updateState("idle")
             Task { @MainActor in
                 await KaonaAssistantAgent.shared.executeCommand(agentCommand, speakResponse: true)
@@ -3864,7 +4296,7 @@ public final class FlowAudioDaemon: ObservableObject {
             return
         }
 
-        dismissRecoverable()
+        if fromRecovery { dismissRecoverable() }
         self.lastTranscript = finalOut
         self.lastLatencyMs = elapsedMs
         self.lastEngineUsed = usedSource
@@ -3895,7 +4327,7 @@ public final class FlowAudioDaemon: ObservableObject {
                 title: "",
                 content: finalOut,
                 device: deviceLabel,
-                appName: "Kaona Speech iOS",
+                appName: "Kaolu Voice iOS",
                 windowTitle: "",
                 createdAtISO: newEntry.createdAtISO,
                 timestampMs: newEntry.timestampMs
@@ -3915,7 +4347,7 @@ public final class FlowAudioDaemon: ObservableObject {
         }
 
         UIPasteboard.general.string = finalOut
-        KaonaSharedConfig.pendingInjection = KaonaPendingInjection(text: finalOut)
+        KaonaSharedConfig.pendingInjection = KaonaPendingInjection(text: finalOut, dictation: number, live: number == dictationNumber ? liveWords : nil)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         updateState("injected")
         KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinTextReady)
@@ -3931,8 +4363,8 @@ public final class FlowAudioDaemon: ObservableObject {
 
     /// The part of deliverFinalDictationResult kept for a password field. The keyboard
     /// inserts `pendingInjection` and clears it; nothing else keeps the text.
-    private func deliverSensitiveFieldDictation(finalOut: String, audioFileName: String?) {
-        dismissRecoverable()
+    private func deliverSensitiveFieldDictation(finalOut: String, audioFileName: String?, fromRecovery: Bool, dictation: String) {
+        if fromRecovery { dismissRecoverable() }
         pendingStreetNoteRawSamples = nil
         if let fn = audioFileName, !fn.isEmpty {
             try? FileManager.default.removeItem(at: recentDictationsAudioDirURL.appendingPathComponent(fn))
@@ -3941,7 +4373,7 @@ public final class FlowAudioDaemon: ObservableObject {
         statusMessage = ""
         KaonaSharedConfig.cursorBeforeText = ""
         KaonaSharedConfig.cursorAfterText = ""
-        KaonaSharedConfig.pendingInjection = KaonaPendingInjection(text: finalOut)
+        KaonaSharedConfig.pendingInjection = KaonaPendingInjection(text: finalOut, dictation: dictation, isPrivate: true)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         updateState("injected")
         KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinTextReady)
@@ -4207,7 +4639,7 @@ public final class FlowAudioDaemon: ObservableObject {
         let fallbackModels = Self.orderedActiveGeminiModels()
         let vocabHint = KaonaSharedConfig.speechContextualVocabulary.prefix(28).joined(separator: ", ")
         let sysPrompt = """
-        You are Kaona Flow's high-accuracy verbatim voice dictation engine (custom terms: \(vocabHint)).
+        You are Kaolu Voice's high-accuracy verbatim voice dictation engine (custom terms: \(vocabHint)).
         Preserve the exact wording, meaning, and language(s) spoken in the audio (including bilingual code-switching without translating).
         NEVER paraphrase, summarize, shorten, or answer the speaker. Remove ONLY spoken fillers ('um', 'uh', 'euh', 'hum'), stutters, and explicit retractions ('euh non pardon').
         NEVER treat comparative or nuance expressions like 'plutôt que', 'ou plutôt', 'au lieu de', or 'rather than' as false starts—always keep both sides of the comparison intact.
@@ -4288,8 +4720,9 @@ public final class FlowAudioDaemon: ObservableObject {
         beforeText: String?,
         afterText: String?,
         language: String,
-        appName: String = "Kaona Speech iOS",
-        skipLlmPolish: Bool = false
+        appName: String = "Kaolu Voice iOS",
+        skipLlmPolish: Bool = false,
+        isPrivate: Bool = false
     ) async -> (text: String, rawText: String, source: String)? {
         let base = KaonaSharedConfig.engineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !base.isEmpty, let url = URL(string: "\(base)/api/mobile/transcribe") else { return nil }
@@ -4307,7 +4740,8 @@ public final class FlowAudioDaemon: ObservableObject {
             "after_text": afterText,
             "app_name": appName,
             "language": language,
-            "skip_llm_polish": skipLlmPolish ? true : nil
+            "skip_llm_polish": skipLlmPolish ? true : nil,
+            "private": isPrivate ? true : nil
         ]
         guard let body = try? JSONSerialization.data(withJSONObject: payload.compactMapValues { $0 }) else {
             return nil
@@ -4346,15 +4780,21 @@ public final class FlowAudioDaemon: ObservableObject {
         let segments: [SFTranscriptionSegment]
     }
 
+    /// The languages a recording is read in.
+    private var speechFileLocales: [String] {
+        let primary = uiLanguage.primarySpeechLocale
+        return [primary, primary == "en-US" ? "fr-FR" : "en-US"]
+    }
+
     private func transcribeOnDeviceMultilingualSpeechFile(
         url: URL,
-        liveHint: String
+        liveHint: String,
+        onDeviceOnly: Bool = false
     ) async -> String? {
-        let primaryLocale = uiLanguage.primarySpeechLocale
-        let secondaryLocale = (primaryLocale == "en-US") ? "fr-FR" : "en-US"
+        let locales = speechFileLocales
 
-        async let primaryTask = recognizeSingleLocaleFile(url: url, localeId: primaryLocale)
-        async let secondaryTask = recognizeSingleLocaleFile(url: url, localeId: secondaryLocale)
+        async let primaryTask = recognizeSingleLocaleFile(url: url, localeId: locales[0], onDeviceOnly: onDeviceOnly)
+        async let secondaryTask = recognizeSingleLocaleFile(url: url, localeId: locales[1], onDeviceOnly: onDeviceOnly)
         let (primaryRes, secondaryRes) = await (primaryTask, secondaryTask)
 
         switch (primaryRes, secondaryRes) {
@@ -4418,7 +4858,7 @@ public final class FlowAudioDaemon: ObservableObject {
         return stitched.isEmpty ? (secondary.avgConfidence > primary.avgConfidence ? secondary.text : primary.text) : stitched
     }
 
-    private func recognizeSingleLocaleFile(url: URL, localeId: String) async -> RecognizedFileResult? {
+    private func recognizeSingleLocaleFile(url: URL, localeId: String, onDeviceOnly: Bool) async -> RecognizedFileResult? {
         await withCheckedContinuation { continuation in
             guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)), recognizer.isAvailable else {
                 continuation.resume(returning: nil)
@@ -4428,8 +4868,8 @@ public final class FlowAudioDaemon: ObservableObject {
             if recognizer.supportsOnDeviceRecognition {
                 req.requiresOnDeviceRecognition = true
             }
-            // Strict no-network mode: no server recognition when the device can't do it.
-            guard KaonaNetworkGate.applyRecognitionPolicy(to: req, recognizer: recognizer) else {
+            // Strict no-network mode, or a password: no server recognition when the device can't do it.
+            guard KaonaNetworkGate.applyRecognitionPolicy(to: req, recognizer: recognizer, onDeviceOnly: onDeviceOnly) else {
                 continuation.resume(returning: nil)
                 return
             }
@@ -4658,6 +5098,32 @@ public final class FlowAudioDaemon: ObservableObject {
                 }
             },
             KaonaSharedConfig.darwinTimeMachineCapture as CFString,
+            nil,
+            .deliverImmediately
+        )
+
+        CFNotificationCenterAddObserver(
+            center,
+            observer,
+            { _, _, _, _, _ in
+                Task { @MainActor in
+                    FlowAudioDaemon.shared.keyboardCloses()
+                }
+            },
+            KaonaSharedConfig.darwinKeyboardCloses as CFString,
+            nil,
+            .deliverImmediately
+        )
+
+        CFNotificationCenterAddObserver(
+            center,
+            observer,
+            { _, _, _, _, _ in
+                Task { @MainActor in
+                    FlowAudioDaemon.shared.keyboardOpens()
+                }
+            },
+            KaonaSharedConfig.darwinKeyboardOpens as CFString,
             nil,
             .deliverImmediately
         )

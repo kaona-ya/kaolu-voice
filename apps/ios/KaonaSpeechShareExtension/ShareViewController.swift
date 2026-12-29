@@ -4,7 +4,6 @@ import Foundation
 import Speech
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 // MARK: - Thread-Safe Continuation Gate & Task Box (Zero Swift 6 Sendable Warnings)
 private final class ContinuationGate<T>: @unchecked Sendable {
@@ -73,8 +72,6 @@ final class KaonaShareViewModel: ObservableObject {
         case analyzing
         case ready
         case failed(String)
-        /// A Kaona Clipboard pairing link was shared: ask before pairing.
-        case pairing
     }
 
     @Published var phase: Phase = .analyzing
@@ -92,12 +89,6 @@ final class KaonaShareViewModel: ObservableObject {
     @Published var copiedTranscript: Bool = false
 
     private var tempCleanupURLs: [URL] = []
-
-    // Kaona Clipboard v1 (relay)
-    @Published var clipboardStatus: String = ""
-    @Published var clipboardBusy: Bool = false
-    var pendingPairingKey: String?
-    var lastExtensionItems: [NSExtensionItem] = []
 
     nonisolated private static let priorityTypeIdentifiers: [String] = [
         "org.xiph.ogg-audio",
@@ -130,18 +121,9 @@ final class KaonaShareViewModel: ObservableObject {
         copiedReply = false
         copiedTranscript = false
         uiLanguage = KaonaL10n.current
-        lastExtensionItems = extensionItems
-        clipboardStatus = ""
 
         Task {
             let t0 = Date()
-            // A shared Kaona Clipboard pairing link pairs (after a confirmation) instead of
-            // being analyzed or sent anywhere.
-            if let key = await Self.findClipboardPairingKey(in: extensionItems) {
-                pendingPairingKey = key
-                phase = .pairing
-                return
-            }
             guard let payload = await extractSharedPayload(from: extensionItems) else {
                 phase = .failed(Self.localizedUnsupportedHint(uiLanguage))
                 return
@@ -564,7 +546,7 @@ final class KaonaShareViewModel: ObservableObject {
             return
         }
 
-        // Immediately prime the Kaona Keyboard AI Assistant with the shared message / screenshot OCR!
+        // Immediately prime the Kaolu Keyboard AI Assistant with the shared message / screenshot OCR!
         KaonaSharedConfig.saveScreenConversationContext(cleaned)
 
         let groqKey = KaonaSharedConfig.groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -811,7 +793,7 @@ final class KaonaShareViewModel: ObservableObject {
     ) async -> String? {
         let vocabHint = KaonaSharedConfig.speechContextualVocabulary.prefix(28).joined(separator: ", ")
         let sysInstruction = """
-        You are Kaona Flow's high-accuracy multilingual voice transcription engine (custom vocabulary: \(vocabHint)).
+        You are Kaolu Voice's high-accuracy multilingual voice transcription engine (custom vocabulary: \(vocabHint)).
         Transcribe the entire voice message faithfully in its exact spoken language(s) without translating or summarizing.
         Remove spoken fillers ('um', 'uh', 'euh', 'hum') and stutters. Return ONLY the clean verbatim transcript text.
         """
@@ -938,7 +920,7 @@ final class KaonaShareViewModel: ObservableObject {
         fallbackLabel: String
     ) async -> VoiceSummaryDigest {
         let systemPrompt = """
-        You are Kaona Flow's executive voice & message assistant.
+        You are Kaolu Voice's executive voice & message assistant.
         Analyze the user's message and respond in the EXACT SAME LANGUAGE as the message itself (if unclear or just a URL, use language code '\(lang.rawValue)').
         Return ONLY a valid JSON object with these 3 keys:
         {
@@ -1086,7 +1068,7 @@ final class KaonaShareViewModel: ObservableObject {
 
         guard !formattedBullets.isEmpty, !reply.isEmpty else { return nil }
         return VoiceSummaryDigest(
-            title: title.isEmpty ? "Kaona Voice Summary" : title,
+            title: title.isEmpty ? "Kaolu Voice Summary" : title,
             summary: formattedBullets.prefix(4).joined(separator: "\n"),
             suggestedReply: reply
         )
@@ -1213,177 +1195,62 @@ final class KaonaShareViewModel: ObservableObject {
     nonisolated private static func localizedOpusApiKeyHint(_ lang: KaonaUILanguage) -> String {
         switch lang {
         case .fr:
-            return "Les messages vocaux WhatsApp / Telegram (.opus) utilisent Groq Whisper ou Gemini. Ajoute une clé API gratuite Groq ou Gemini dans Kaona Flow → Paramètres."
+            return "Les messages vocaux WhatsApp / Telegram (.opus) utilisent Groq Whisper ou Gemini. Ajoute une clé API gratuite Groq ou Gemini dans Kaolu Voice → Paramètres."
         case .es:
-            return "Los audios de WhatsApp / Telegram (.opus) usan Groq o Gemini. Añade una clave API gratuita de Groq o Gemini en Kaona Flow → Ajustes."
+            return "Los audios de WhatsApp / Telegram (.opus) usan Groq o Gemini. Añade una clave API gratuita de Groq o Gemini en Kaolu Voice → Ajustes."
         case .de:
-            return "WhatsApp- / Telegram-Sprachnachrichten (.opus) nutzen Groq oder Gemini. Füge in Kaona Flow → Optionen einen kostenlosen Groq- oder Gemini-API-Schlüssel hinzu."
+            return "WhatsApp- / Telegram-Sprachnachrichten (.opus) nutzen Groq oder Gemini. Füge in Kaolu Voice → Optionen einen kostenlosen Groq- oder Gemini-API-Schlüssel hinzu."
         case .it:
-            return "I messaggi vocali WhatsApp / Telegram (.opus) usano Groq o Gemini. Aggiungi una chiave API gratuita in Kaona Flow → Impostazioni."
+            return "I messaggi vocali WhatsApp / Telegram (.opus) usano Groq o Gemini. Aggiungi una chiave API gratuita in Kaolu Voice → Impostazioni."
         case .pt:
-            return "Áudios do WhatsApp / Telegram (.opus) usam Groq ou Gemini. Adicione uma chave de API gratuita em Kaona Flow → Ajustes."
+            return "Áudios do WhatsApp / Telegram (.opus) usam Groq ou Gemini. Adicione uma chave de API gratuita em Kaolu Voice → Ajustes."
         case .nl:
-            return "WhatsApp- / Telegram-spraakberichten (.opus) gebruiken Groq of Gemini. Voeg een gratis API-sleutel toe in Kaona Flow → Instellingen."
+            return "WhatsApp- / Telegram-spraakberichten (.opus) gebruiken Groq of Gemini. Voeg een gratis API-sleutel toe in Kaolu Voice → Instellingen."
         case .pl:
-            return "Wiadomości głosowe WhatsApp / Telegram (.opus) wymagają darmowego klucza API Groq lub Gemini w Kaona Flow → Ustawienia."
+            return "Wiadomości głosowe WhatsApp / Telegram (.opus) wymagają darmowego klucza API Groq lub Gemini w Kaolu Voice → Ustawienia."
         case .tr:
-            return "WhatsApp / Telegram sesli mesajları (.opus) için Kaona Flow → Ayarlar bölümünden ücretsiz bir Groq veya Gemini API anahtarı ekleyin."
+            return "WhatsApp / Telegram sesli mesajları (.opus) için Kaolu Voice → Ayarlar bölümünden ücretsiz bir Groq veya Gemini API anahtarı ekleyin."
         case .ru:
-            return "Голосовые сообщения WhatsApp / Telegram (.opus) используют Groq или Gemini. Добавьте бесплатный API-ключ в Kaona Flow → Настройки."
+            return "Голосовые сообщения WhatsApp / Telegram (.opus) используют Groq или Gemini. Добавьте бесплатный API-ключ в Kaolu Voice → Настройки."
         case .ar:
-            return "تستخدم الرسائل الصوتية (.opus) في واتساب وتيليجرام مفتاح Groq أو Gemini المجاني. أضفه في إعدادات Kaona Flow."
+            return "تستخدم الرسائل الصوتية (.opus) في واتساب وتيليجرام مفتاح Groq أو Gemini المجاني. أضفه في إعدادات Kaolu Voice."
         case .sv:
-            return "Röstmeddelanden från WhatsApp / Telegram (.opus) använder Groq eller Gemini. Lägg till en gratis API-nyckel i Kaona Flow → Inställningar."
+            return "Röstmeddelanden från WhatsApp / Telegram (.opus) använder Groq eller Gemini. Lägg till en gratis API-nyckel i Kaolu Voice → Inställningar."
         case .ja:
-            return "WhatsApp / Telegram の音声メッセージ (.opus) を文字起こしするには、Kaona Flow の設定で無料の Groq または Gemini APIキーを追加してください。"
+            return "WhatsApp / Telegram の音声メッセージ (.opus) を文字起こしするには、Kaolu Voice の設定で無料の Groq または Gemini APIキーを追加してください。"
         case .ko:
-            return "WhatsApp / Telegram 음성 메시지(.opus) 변환을 위해 Kaona Flow 설정에서 무료 Groq 또는 Gemini API 키를 추가해 주세요."
+            return "WhatsApp / Telegram 음성 메시지(.opus) 변환을 위해 Kaolu Voice 설정에서 무료 Groq 또는 Gemini API 키를 추가해 주세요."
         case .zh:
-            return "WhatsApp / Telegram 语音消息 (.opus) 使用 Groq 或 Gemini 进行转写，请在 Kaona Flow → 设置中添加免费的 Groq 或 Gemini API 密钥。"
+            return "WhatsApp / Telegram 语音消息 (.opus) 使用 Groq 或 Gemini 进行转写，请在 Kaolu Voice → 设置中添加免费的 Groq 或 Gemini API 密钥。"
         case .en:
-            return "WhatsApp & Telegram (.opus) voice messages use Groq Whisper or Gemini. Add a free Groq or Gemini API key in Kaona Flow → Settings."
+            return "WhatsApp & Telegram (.opus) voice messages use Groq Whisper or Gemini. Add a free Groq or Gemini API key in Kaolu Voice → Settings."
         }
     }
 
     nonisolated private static func localizedCloudUnreachableHint(_ lang: KaonaUILanguage) -> String {
         switch lang {
         case .fr:
-            return "Impossible de joindre Groq ou Gemini. Vérifie ta connexion Internet ou ta clé API dans Kaona Flow → Paramètres."
+            return "Impossible de joindre Groq ou Gemini. Vérifie ta connexion Internet ou ta clé API dans Kaolu Voice → Paramètres."
         case .es:
-            return "No se pudo conectar con Groq o Gemini. Comprueba tu conexión o clave API en Kaona Flow."
+            return "No se pudo conectar con Groq o Gemini. Comprueba tu conexión o clave API en Kaolu Voice."
         case .de:
             return "Verbindung zu Groq oder Gemini fehlgeschlagen. Prüfe deine Internetverbindung oder deinen API-Schlüssel."
         default:
-            return "Could not reach Groq or Gemini to decode this .opus voice message. Check your network connection or API key in Kaona Flow Settings."
+            return "Could not reach Groq or Gemini to decode this .opus voice message. Check your network connection or API key in Kaolu Voice Settings."
         }
     }
 
     nonisolated private static func localizedUnsupportedHint(_ lang: KaonaUILanguage) -> String {
         switch lang {
         case .fr:
-            return "Partage un message vocal (.opus, .m4a, .mp3, .wav) ou un texte vers Kaona Flow."
+            return "Partage un message vocal (.opus, .m4a, .mp3, .wav) ou un texte vers Kaolu Voice."
         default:
-            return "Share a voice message (.opus, .m4a, .mp3, .wav) or text to summarize and transcribe it with Kaona Flow."
+            return "Share a voice message (.opus, .m4a, .mp3, .wav) or text to summarize and transcribe it with Kaolu Voice."
         }
     }
 }
 
-// MARK: - Kaona Clipboard v1: pair from a shared link, send the original attachments to the relay
-extension KaonaShareViewModel {
-    func confirmClipboardPairing() {
-        guard let key = pendingPairingKey else { return }
-        let ok = KaonaClipboardRelay.pair(withKey: key)
-        pendingPairingKey = nil
-        clipboardStatus = KaonaClipboardRelay.t(ok ? "pair_ok" : "pair_invalid", uiLanguage)
-        UINotificationFeedbackGenerator().notificationOccurred(ok ? .success : .error)
-    }
-
-    func sendToKaonaClipboard() {
-        guard !clipboardBusy else { return }
-        let lang = uiLanguage
-        guard !KaonaNetworkGate.isStrictMode else {
-            clipboardStatus = KaonaL10n.tr("strict.blocked", lang)
-            return
-        }
-        guard let syncKey = KaonaClipboardRelay.syncKey else {
-            clipboardStatus = KaonaClipboardRelay.t("need_pair", lang)
-            return
-        }
-        clipboardBusy = true
-        clipboardStatus = KaonaClipboardRelay.t("sending", lang)
-        let items = lastExtensionItems
-        Task {
-            let collected = await Self.collectClipboardItems(from: items)
-            var sent = 0
-            var errors: [String] = []
-            for item in collected.items {
-                if let err = await KaonaClipboardRelay.upload(item, syncKey: syncKey) {
-                    errors.append(err)
-                } else {
-                    sent += 1
-                }
-            }
-            if collected.tooBig > 0 { errors.append(KaonaClipboardRelay.t("too_big", lang)) }
-            if collected.items.isEmpty && errors.isEmpty {
-                clipboardStatus = KaonaClipboardRelay.t("nothing", lang)
-            } else if errors.isEmpty {
-                clipboardStatus = String(format: KaonaClipboardRelay.t("sent", lang), sent)
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-            } else {
-                let joined = Array(Set(errors)).joined(separator: ", ")
-                clipboardStatus = String(format: KaonaClipboardRelay.t("failed", lang), String(joined.prefix(160)))
-            }
-            clipboardBusy = false
-        }
-    }
-
-    static func findClipboardPairingKey(in extensionItems: [NSExtensionItem]) async -> String? {
-        for item in extensionItems {
-            if let key = KaonaClipboardRelay.parsePairingKey(item.attributedContentText?.string) { return key }
-            for provider in item.attachments ?? [] {
-                for typeId in ["public.url", "public.plain-text"] where provider.hasItemConformingToTypeIdentifier(typeId) {
-                    if let key = KaonaClipboardRelay.parsePairingKey(await loadSharedText(from: provider, typeIdentifier: typeId)) {
-                        return key
-                    }
-                }
-            }
-        }
-        return nil
-    }
-
-    /// The original attachments, as shared (a photo stays a photo, not its OCR text).
-    static func collectClipboardItems(
-        from extensionItems: [NSExtensionItem]
-    ) async -> (items: [KaonaClipboardRelay.Item], tooBig: Int) {
-        var items: [KaonaClipboardRelay.Item] = []
-        var tooBig = 0
-        for item in extensionItems {
-            let attachments = item.attachments ?? []
-            for provider in attachments {
-                guard items.count + tooBig < KaonaClipboardRelay.maxItems else { break }
-                let types = provider.registeredTypeIdentifiers
-                let fileType: String? = types.contains("public.file-url") ? "public.file-url" : types.first { id in
-                    guard let t = UTType(id) else { return false }
-                    return t.conforms(to: .data) && !t.conforms(to: .text) && !t.conforms(to: .url)
-                }
-                if let fileType = fileType,
-                   let copied = await loadCopiedTempFile(from: provider, typeIdentifier: fileType) {
-                    defer { try? FileManager.default.removeItem(at: copied.localURL) }
-                    let size = (try? copied.localURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                    if size > KaonaClipboardRelay.maxItemBytes {
-                        tooBig += 1
-                        continue
-                    }
-                    guard let data = try? Data(contentsOf: copied.localURL), !data.isEmpty else { continue }
-                    let ext = copied.localURL.pathExtension
-                    let mime = UTType(filenameExtension: ext)?.preferredMIMEType
-                        ?? UTType(fileType)?.preferredMIMEType
-                        ?? "application/octet-stream"
-                    var name = copied.originalName.isEmpty ? (provider.suggestedName ?? "") : copied.originalName
-                    if !name.isEmpty, (name as NSString).pathExtension.isEmpty, !ext.isEmpty {
-                        name += ".\(ext)"
-                    }
-                    items.append(.file(data: data, fileName: name, mimeType: mime))
-                    continue
-                }
-                for typeId in ["public.url", "public.plain-text"] where provider.hasItemConformingToTypeIdentifier(typeId) {
-                    if let text = await loadSharedText(from: provider, typeIdentifier: typeId), !text.isEmpty {
-                        items.append(.text(text))
-                        break
-                    }
-                }
-            }
-            if attachments.isEmpty,
-               let text = item.attributedContentText?.string.trimmingCharacters(in: .whitespacesAndNewlines),
-               !text.isEmpty {
-                items.append(.text(text))
-            }
-        }
-        return (items, tooBig)
-    }
-}
-
-// MARK: - SwiftUI Sleek Kaona OS Dark Share Sheet
+// MARK: - SwiftUI Sleek Kaolu Suite Dark Share Sheet
 private struct KaonaShareSheetView: View {
     @ObservedObject var viewModel: KaonaShareViewModel
     let onClose: () -> Void
@@ -1404,12 +1271,6 @@ private struct KaonaShareSheetView: View {
                     .padding(.top, 16)
                     .padding(.bottom, 12)
 
-                if viewModel.phase != .pairing {
-                    kaonaClipboardBar
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 10)
-                }
-
                 Divider()
                     .background(Color.white.opacity(0.09))
 
@@ -1420,8 +1281,6 @@ private struct KaonaShareSheetView: View {
                     errorStateView(message: message)
                 case .ready:
                     readyContentView
-                case .pairing:
-                    clipboardPairingView
                 }
             }
         }
@@ -1461,7 +1320,7 @@ private struct KaonaShareSheetView: View {
                     .lineLimit(1)
 
                 if !viewModel.engineBadge.isEmpty {
-                    Text("\(viewModel.engineBadge) • \(viewModel.elapsedMs) ms")
+                    Text(viewModel.engineBadge)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(kaonaMint.opacity(0.9))
                         .lineLimit(1)
@@ -1479,75 +1338,6 @@ private struct KaonaShareSheetView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(KaonaL10n.cancelButton(lang))
-        }
-    }
-
-    // Kaona Clipboard v1: sends the original attachments to the paired computers.
-    private var kaonaClipboardBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button(action: { viewModel.sendToKaonaClipboard() }) {
-                HStack(spacing: 8) {
-                    if viewModel.clipboardBusy {
-                        ProgressView().scaleEffect(0.75).tint(.black)
-                    } else {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 13, weight: .semibold))
-                    }
-                    Text(KaonaClipboardRelay.t("send_btn", lang))
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                }
-                .foregroundColor(.black)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
-                .background(Capsule().fill(kaonaMint))
-            }
-            .buttonStyle(.plain)
-            .disabled(viewModel.clipboardBusy)
-
-            if !viewModel.clipboardStatus.isEmpty {
-                Text(viewModel.clipboardStatus)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(Color(white: 0.8))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var clipboardPairingView: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Image(systemName: "laptopcomputer.and.iphone")
-                .font(.system(size: 34, weight: .medium))
-                .foregroundColor(kaonaMint)
-            // La confirmation nomme la nouvelle clé (et l'ancienne qu'elle remplace).
-            Text(viewModel.clipboardStatus.isEmpty
-                 ? (viewModel.pendingPairingKey.map { KaonaClipboardRelay.pairingConfirmText(forNewKey: $0, lang) }
-                    ?? KaonaClipboardRelay.t("pair_confirm", lang))
-                 : viewModel.clipboardStatus)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundColor(.white)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 28)
-            if viewModel.clipboardStatus.isEmpty {
-                HStack(spacing: 12) {
-                    Button(KaonaClipboardRelay.t("cancel", lang), action: onClose)
-                        .buttonStyle(.bordered)
-                    Button(KaonaClipboardRelay.t("pair_btn", lang)) { viewModel.confirmClipboardPairing() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(kaonaMint)
-                        .foregroundColor(.black)
-                }
-            } else {
-                Button(action: onClose) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 15, weight: .bold))
-                        .padding(.horizontal, 22)
-                }
-                .buttonStyle(.bordered)
-            }
-            Spacer()
         }
     }
 
@@ -1605,7 +1395,7 @@ private struct KaonaShareSheetView: View {
                     Button(action: onRetry) {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.clockwise")
-                            Text("Retry")
+                            Text(KaonaL10n.tr("common.retry"))
                         }
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(.black)
@@ -1717,7 +1507,7 @@ private struct KaonaShareSheetView: View {
                     HStack(spacing: 4) {
                         Image(systemName: viewModel.copiedSummary ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 11, weight: .semibold))
-                        Text(viewModel.copiedSummary ? "✓" : KaonaL10n.tr("share.copy_all", lang))
+                        Text(viewModel.copiedSummary ? (KaonaL10n.tr("history.copied", lang)) : KaonaL10n.tr("share.copy_all", lang))
                             .font(.system(size: 11.5, weight: .semibold))
                     }
                     .foregroundColor(viewModel.copiedSummary ? .black : .white)
@@ -1766,7 +1556,7 @@ private struct KaonaShareSheetView: View {
                     HStack(spacing: 4) {
                         Image(systemName: viewModel.copiedReply ? "checkmark" : "doc.on.doc.fill")
                             .font(.system(size: 11, weight: .semibold))
-                        Text(viewModel.copiedReply ? "✓" : KaonaL10n.tr("share.copy_reply", lang))
+                        Text(viewModel.copiedReply ? (KaonaL10n.tr("history.copied", lang)) : KaonaL10n.tr("share.copy_reply", lang))
                             .font(.system(size: 11.5, weight: .semibold))
                     }
                     .foregroundColor(.black)
@@ -1819,7 +1609,7 @@ private struct KaonaShareSheetView: View {
                     HStack(spacing: 4) {
                         Image(systemName: viewModel.copiedTranscript ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 11, weight: .semibold))
-                        Text(viewModel.copiedTranscript ? "✓" : KaonaL10n.tr("sandbox.copy", lang))
+                        Text(viewModel.copiedTranscript ? (KaonaL10n.tr("history.copied", lang)) : KaonaL10n.tr("sandbox.copy", lang))
                             .font(.system(size: 11.5, weight: .semibold))
                     }
                     .foregroundColor(viewModel.copiedTranscript ? .black : Color(white: 0.88))

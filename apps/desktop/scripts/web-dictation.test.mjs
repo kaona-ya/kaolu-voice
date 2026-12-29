@@ -101,7 +101,7 @@ test("interim text shows live, then the final text is written: not the demo sent
   assert.equal(live(events)[4], "bonjour tout le monde ça");
   assert.equal(res.demo, false);
   assert.equal(res.text, "Bonjour tout le monde ça marche.");
-  assert.ok(!res.text.includes("Kaona Studio"));
+  assert.ok(!res.text.includes("Kaolu Suite"));
   assert.equal(rec.stopped, 1);
   assert.deepEqual(clipboard, [res.text]);
   assert.ok(events.some((e) => e.type === "history_updated" && e.entry.polished_text === res.text));

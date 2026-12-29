@@ -1,5 +1,5 @@
 """
-Kaona Speech — Neural « Studio Voice » Enhancer (GTCRN 16 kHz ONNX + NVIDIA Broadcast Detection)
+Kaolu Voice — Neural « Studio Voice » Enhancer (GTCRN 16 kHz ONNX + NVIDIA Broadcast Detection)
 
 Architecture & Quality Design:
   - Uses GTCRN (Grouped Temporal Convolutional Recurrent Network, ICASSP 2024) in ONNX Runtime CPU:
@@ -326,7 +326,8 @@ class StudioVoiceLiveStream:
     def __init__(self, parent: StudioVoiceEnhancer, strength: float = 0.85) -> None:
         self.parent = parent
         self.strength = float(np.clip(strength, 0.0, 1.0))
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._closed = False
         self._hp_zi = signal.sosfilt_zi(parent._hp_sos).astype(np.float32) * 0.0
         self._conv_cache = np.zeros((2, 1, 16, 16, 33), dtype=np.float32)
         self._tra_cache = np.zeros((2, 3, 1, 1, 16), dtype=np.float32)
@@ -348,6 +349,8 @@ class StudioVoiceLiveStream:
         if x.size == 0:
             return
         with self._lock:
+            if self._closed:
+                return
             if not _is_flush:
                 self._total_fed += int(x.size)
             hp_x, self._hp_zi = signal.sosfilt(self.parent._hp_sos, x, zi=self._hp_zi)
@@ -431,6 +434,19 @@ class StudioVoiceLiveStream:
             if not self._completed_chunks:
                 return np.zeros(0, dtype=np.float32)
             return np.concatenate(self._completed_chunks, axis=0)[: self._total_fed]
+
+    def finalize_tail(self, tail_16k: np.ndarray, start: int) -> Optional[np.ndarray]:
+        """
+        Enhanced version of `tail_16k`, which begins at sample `start` of the recording. Only the part
+        not fed while recording is processed. None when the fed audio stops before `start`.
+        """
+        with self._lock:
+            if self._closed or not 0 <= start <= self._total_fed <= start + tail_16k.size:
+                return None
+            out = self.finalize(tail_16k[self._total_fed - start :])[start:]
+            # A late block from the live worker is already in the tail.
+            self._closed = True
+        return out if out.size == tail_16k.size else None
 
     def finalize(self, remaining_16k: Optional[np.ndarray] = None) -> np.ndarray:
         t0 = time.perf_counter()

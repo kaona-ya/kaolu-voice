@@ -1,16 +1,27 @@
 // Addresses of the online services, for every target (project-level configuration).
 //
 // Hosts only, without "https://": in this file "//" starts a comment. The app adds the scheme.
-//   KAONA_API_HOST    Kaona ID account server
-//   KAONA_RELAY_HOST  share relay and bug-report relay
+//   KAONA_API_HOST    Kaolu Account server
+//   KAONA_RELAY_HOST  bug-report relay
+//   KAONA_SITE_HOST   public site that serves the privacy policy
 //
 // The repository holds none. Put the real hosts in Kaona.local.xcconfig next to this file
 // (ignored by git), for example:
 //   KAONA_API_HOST = api.example.com
 //   KAONA_RELAY_HOST = relay.example.com
+//   KAONA_SITE_HOST = www.example.com
 // A missing or invalid host turns the feature off: nothing is sent and nothing pairs.
+//
+// Signing and build flavour (also from Kaona.local.xcconfig):
+//   DEVELOPMENT_TEAM   Apple developer team identifier used for signing, for example
+//                      DEVELOPMENT_TEAM = ABCDE12345
+//   KAONA_STORE_FLAG   Release builds compile for the App Store (administrator tools left out).
+//                      A private build that keeps them sets: KAONA_STORE_FLAG =
 
 KAONA_API_HOST =
 KAONA_RELAY_HOST =
+KAONA_SITE_HOST =
+DEVELOPMENT_TEAM =
+KAONA_STORE_FLAG = KAONA_APP_STORE
 
 #include? "Kaona.local.xcconfig"

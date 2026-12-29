@@ -1,9 +1,9 @@
 """
-Kaona Suite Local Bridge & Gouverneur Dynamique de VRAM GPU.
+Kaolu Suite Local Bridge & Gouverneur Dynamique de VRAM GPU.
 
-Permet à tous les logiciels de la suite Kaona installés sur le poste (`Kaona Capture`, `Kaona Wheel`,
-`Kaona Video`, `Kaona PDF`, `Kaona Darkroom`, `Kaona Create`, `Kaona Sample`, `Kaona OS`) de partager
-l'unique moteur GPU local de Kaona Speech (Faster-Whisper) sur `127.0.0.1:18765/api/suite/*`
+Permet à tous les logiciels de la suite Kaona installés sur le poste (`Kaolu Capture`, `Kaolu Ring`,
+`Kaolu Player`, `Kaolu Files`, `Kaolu Lab`, `Kaolu Suite`) de partager
+l'unique moteur GPU local de Kaolu Voice (Faster-Whisper) sur `127.0.0.1:18765/api/suite/*`
 sans jamais charger un second modèle vocal en VRAM, et libère automatiquement la VRAM au repos ou sous
 forte pression mémoire de la carte graphique.
 """
@@ -32,9 +32,11 @@ def default_suite_manifest_path() -> Path:
 
 
 class KaonaSuiteBridgeManager:
-    def __init__(self, host: str = "127.0.0.1", port: int = 18765, version: str = "1.5.0") -> None:
+    def __init__(self, host: str = "127.0.0.1", port: Optional[int] = None, version: str = "1.5.0") -> None:
+        from ..security import engine_port
+
         self.host = host
-        self.port = port
+        self.port = engine_port() if port is None else port
         self.version = version
         self._lock = threading.Lock()
         self._gpu_cache: Optional[Dict[str, Any]] = None
@@ -44,6 +46,16 @@ class KaonaSuiteBridgeManager:
         self._auto_hibernations_count: int = 0
         self._last_hibernation_reason: Optional[str] = None
         self.manifest_path = default_suite_manifest_path()
+
+    def advertises_to_suite(self) -> bool:
+        """Only an engine on the default port announces itself in the shared manifest.
+
+        An instance started on another KAONA_PORT (a test build) must never replace the
+        installed engine's entry, which other Kaona apps read to find it and its token.
+        """
+        from ..security import DEFAULT_ENGINE_PORT
+
+        return self.port == DEFAULT_ENGINE_PORT
 
     def write_discovery_manifest(self, token: str) -> Path:
         """
@@ -187,7 +199,7 @@ class KaonaSuiteBridgeManager:
         settings: Dict[str, Any],
     ) -> Optional[Dict[str, Any]]:
         """
-        Called periodically when Kaona Speech is idle:
+        Called periodically when Kaolu Voice is idle:
         1. Unloads Whisper after `vram_idle_unload_minutes` (if > 0).
         2. Immediately yields VRAM if `vram_auto_yield_pressure` is True and GPU free VRAM < 1400 MB.
         """

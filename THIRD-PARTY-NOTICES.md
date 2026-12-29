@@ -1,6 +1,6 @@
 # Code d'autres auteurs
 
-La licence de ce dépôt ([FSL-1.1-ALv2](LICENSE.md)) couvre le code de Kaona Flow. Les éléments ci-dessous
+La licence de ce dépôt ([FSL-1.1-ALv2](LICENSE.md)) couvre le code de Kaolu Voice. Les éléments ci-dessous
 viennent d'autres auteurs et gardent leur propre licence.
 
 | Élément | Où | Licence |
@@ -18,7 +18,7 @@ dépôt ; chacune garde sa licence.
 
 # Third-party code
 
-The repository license covers Kaona Flow's own code. The items above come from other authors and keep
+The repository license covers Kaolu Voice's own code. The items above come from other authors and keep
 their own licenses: an iOS keyboard microphone capture adapted from Hex (MIT), the Inter font (SIL OFL 1.1)
 the Gradle Wrapper (Apache 2.0), `uv` bundled with the installers (MIT or Apache 2.0) and the GTCRN
 noise-reduction model downloaded on first use (MIT; ONNX conversion by sherpa-onnx, Apache 2.0). Dependencies installed by package managers are not copied here.

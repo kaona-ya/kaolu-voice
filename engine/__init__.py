@@ -1,2 +1,2 @@
-"""Kaona Speech — Local Hybrid Dictation & Voice Command Engine."""
-__version__ = "2.6.1"
+"""Kaolu Voice — Local Hybrid Dictation & Voice Command Engine."""
+__version__ = "2.12.0"

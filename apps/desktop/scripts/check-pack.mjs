@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createPackageWithOptions, getRawHeader } from "@electron/asar";
 import { FuseV1Options } from "@electron/fuses";
 import crypto from "node:crypto";
-import { FUSES, fusesFor, asarHeaderHash } from "./pack-app.mjs";
+import { FUSES, fusesFor, asarHeaderHash, asarEntries, readAsarFile } from "./pack-app.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repo = path.resolve(root, "../..");
@@ -23,7 +23,7 @@ async function test(name, fn) {
 console.log("=== app.asar and fuses ===\n");
 
 await test("Windows and Linux: fuses unchanged, asar integrity off", () => {
-  for (const exe of ["C:/Program Files/Kaona Flow/Kaona Flow.exe", "/opt/Kaona Speech/kaona-speech"]) {
+  for (const exe of ["C:/Program Files/Kaolu Voice/Kaolu Voice.exe", "/opt/Kaolu Voice/kaolu-voice"]) {
     assert.equal(fusesFor(exe), FUSES, exe);
   }
   assert.equal(FUSES[FuseV1Options.EnableEmbeddedAsarIntegrityValidation], false);
@@ -32,14 +32,14 @@ await test("Windows and Linux: fuses unchanged, asar integrity off", () => {
 });
 
 await test("macOS (.app): asar integrity on, bundle re-signed ad hoc, the rest as elsewhere", () => {
-  const mac = fusesFor("/Users/x/kaona-flow/apps/macos/build/Kaona Speech.app");
+  const mac = fusesFor("/Users/x/kaona-flow/apps/macos/build/Kaolu Voice.app");
   assert.equal(mac[FuseV1Options.EnableEmbeddedAsarIntegrityValidation], true);
   assert.equal(mac.resetAdHocDarwinSignature, true);
   for (const k of Object.keys(FUSES)) {
     if (Number(k) === FuseV1Options.EnableEmbeddedAsarIntegrityValidation) continue;
     assert.equal(mac[k], FUSES[k], `fuse ${k}`);
   }
-  assert.equal(fusesFor("/x/Kaona Speech.app/")[FuseV1Options.EnableEmbeddedAsarIntegrityValidation], true, "trailing slash");
+  assert.equal(fusesFor("/x/Kaolu Voice.app/")[FuseV1Options.EnableEmbeddedAsarIntegrityValidation], true, "trailing slash");
 });
 
 await test("integrity hash: SHA-256 of the archive header (Electron's ElectronAsarIntegrity)", async () => {
@@ -52,6 +52,27 @@ await test("integrity hash: SHA-256 of the archive header (Electron's ElectronAs
     const want = crypto.createHash("sha256").update(getRawHeader(asar).headerString).digest("hex");
     assert.equal(asarHeaderHash(asar), want);
     assert.match(want, /^[0-9a-f]{64}$/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test("verify reads files in sub-folders of app.asar (forward-slash names on every OS)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaona-pack-"));
+  try {
+    fs.mkdirSync(path.join(dir, "app", "electron", "lan"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "app", "package.json"), "{}");
+    fs.writeFileSync(path.join(dir, "app", "electron", "main.cjs"), "top");
+    fs.writeFileSync(path.join(dir, "app", "electron", "lan", "channel.cjs"), "nested");
+    const asar = path.join(dir, "app.asar");
+    await createPackageWithOptions(path.join(dir, "app"), asar, {});
+    const entries = asarEntries(asar);
+    assert.ok(entries.includes("/electron/lan/channel.cjs"), "entries use forward slashes");
+    assert.equal(readAsarFile(asar, "electron/main.cjs").toString(), "top");
+    assert.equal(readAsarFile(asar, "electron/lan/channel.cjs").toString(), "nested");
+    for (const f of entries.filter((x) => x.startsWith("/electron/") && x.endsWith(".cjs"))) {
+      assert.ok(readAsarFile(asar, f.slice(1)).length > 0, f);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -95,7 +116,7 @@ await test("uv installs the engine with an allow-listed environment", async () =
   assert.equal(env.UV_NO_CONFIG, "1");
   const main = fs.readFileSync(path.join(root, "electron/main.cjs"), "utf8");
   assert.equal((main.match(/uvSafeEnv\(/g) || []).length, 2, "Mac/Linux and Windows engine installs");
-  assert.ok(!/\.\.\.process\.env,\s*UV_PYTHON/.test(main), "no ...process.env for uv");
+  assert.ok(!/\.\.\.process\.env,\s*UV_PYTHON/.test(main), "uv never gets the whole environment");
 });
 
 console.log(`\n${passed}/${passed} passed.`);

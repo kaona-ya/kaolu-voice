@@ -202,7 +202,7 @@ class TestTlsIdentity(unittest.TestCase):
             from cryptography.hazmat.primitives.asymmetric import ec
         except ImportError:
             self.skipTest("cryptography absent (normal sous Windows et macOS)")
-        cert_pem, _ = gateway_tls.generate_self_signed("Kaona Flow test")
+        cert_pem, _ = gateway_tls.generate_self_signed("Kaolu Voice test")
         cert = x509.load_pem_x509_certificate(cert_pem)
         cert.public_key().verify(cert.signature, cert.tbs_certificate_bytes, ec.ECDSA(cert.signature_hash_algorithm))
 

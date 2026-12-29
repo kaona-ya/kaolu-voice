@@ -10,6 +10,14 @@ public struct KaonaIdAccountStatus: Equatable {
     public var lastError: String?
     public var pulledCount: Int
     public var pushedCount: Int
+    /// The person agreed to copy their meetings and notes to this account.
+    public var syncsMeetingsNotes: Bool
+    /// Signed in, and the question about meetings and notes has no answer yet for this account.
+    public var asksMeetingsNotes: Bool
+    /// The person turned on the sync of their dictation history.
+    public var syncsHistory: Bool
+    /// The account closed this session: the person has to sign in again.
+    public var sessionEnded: Bool
 
     public init(
         connected: Bool = false,
@@ -18,7 +26,11 @@ public struct KaonaIdAccountStatus: Equatable {
         lastSyncAt: Date? = nil,
         lastError: String? = nil,
         pulledCount: Int = 0,
-        pushedCount: Int = 0
+        pushedCount: Int = 0,
+        syncsMeetingsNotes: Bool = false,
+        asksMeetingsNotes: Bool = false,
+        syncsHistory: Bool = false,
+        sessionEnded: Bool = false
     ) {
         self.connected = connected
         self.email = email
@@ -27,6 +39,64 @@ public struct KaonaIdAccountStatus: Equatable {
         self.lastError = lastError
         self.pulledCount = pulledCount
         self.pushedCount = pushedCount
+        self.syncsMeetingsNotes = syncsMeetingsNotes
+        self.asksMeetingsNotes = asksMeetingsNotes
+        self.syncsHistory = syncsHistory
+        self.sessionEnded = sessionEnded
+    }
+
+    /// Dictations made away from the paired computer are handed to its history later on, for someone without an
+    /// account. Signed in, the answer about the history decides alone: on, it goes through the account; off, it
+    /// stays here, since that computer may copy its own history to the account.
+    public var handsHistoryToComputer: Bool { !connected }
+}
+
+/// What the person agreed to copy to their Kaolu Account. The answer belongs to one account: signing in to
+/// another one asks again. A kind listed in no group (voice measurements) is never sent nor received.
+public struct KaonaAccountChoice: Codable, Equatable {
+    /// Exchanged as soon as the person signs in: the sign-in card names them.
+    public static let withTheAccount: Set<String> = ["dictionary", "snippet", "style", "setting"]
+    public static let meetingsNotesKinds: Set<String> = ["note", "conference"]
+
+    public var account: String
+    /// nil: not answered yet, and nothing of these kinds is exchanged.
+    public var meetingsNotes: Bool?
+    /// Dictation history: off until the person turns it on, nothing asks.
+    public var history: Bool
+    public var answeredAtMs: Int64
+    /// Kinds already read from the start of the account since they were turned on.
+    public var readFromStart: Set<String>
+
+    public init(
+        account: String, meetingsNotes: Bool? = nil, history: Bool = false,
+        answeredAtMs: Int64 = 0, readFromStart: Set<String> = []
+    ) {
+        self.account = account
+        self.meetingsNotes = meetingsNotes
+        self.history = history
+        self.answeredAtMs = answeredAtMs
+        self.readFromStart = readFromStart
+    }
+
+    public func allows(_ kind: String) -> Bool {
+        Self.withTheAccount.contains(kind)
+            || (meetingsNotes == true && Self.meetingsNotesKinds.contains(kind))
+            || (history && kind == "history")
+    }
+
+    /// Turned on and not read from the start yet: the rounds before went past what the account holds.
+    public var newlyOpened: Set<String> {
+        Self.meetingsNotesKinds.union(["history"]).filter { allows($0) && !readFromStart.contains($0) }
+    }
+
+    /// The stored choice, or an open question when there is none for this account.
+    public static func read(_ raw: Data?, account: String) -> KaonaAccountChoice {
+        guard let raw = raw,
+              let stored = try? JSONDecoder().decode(KaonaAccountChoice.self, from: raw),
+              stored.account == account else {
+            return KaonaAccountChoice(account: account)
+        }
+        return stored
     }
 }
 
@@ -70,8 +140,30 @@ public final class KaonaIdClient {
         get { KaonaSharedConfig.getSharedKeychainString(forKey: "kaona_id_token") }
         set {
             KaonaSharedConfig.setSharedKeychainString(newValue, forKey: "kaona_id_token")
+            if !(newValue ?? "").isEmpty {
+                KaonaSharedConfig.setSharedKeychainString(nil, forKey: Self.sessionEndSeenKey)
+            }
             KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinSettingsChanged)
         }
+    }
+
+    private static let sessionEndSeenKey = "kaona_id_session_end_seen"
+
+    /// The account closed this session, and nobody has signed in since.
+    public var isSessionEnded: Bool {
+        KaonaSessionEnd.isEnded(
+            token: KaonaSharedConfig.readSharedKeychain(forKey: "kaona_id_token"),
+            email: KaonaSharedConfig.readSharedKeychain(forKey: "kaona_id_email")
+        )
+    }
+
+    /// The keyboard says it until the person closes the message; the app says it until they sign in.
+    public var showsSessionEndInKeyboard: Bool {
+        isSessionEnded && KaonaSharedConfig.readSharedKeychain(forKey: Self.sessionEndSeenKey) == .nothing
+    }
+
+    public func closeSessionEndMessage() {
+        KaonaSharedConfig.setSharedKeychainString("1", forKey: Self.sessionEndSeenKey)
     }
 
     public var email: String? {
@@ -165,41 +257,248 @@ public final class KaonaIdClient {
             if newValue.isEmpty {
                 KaonaSharedConfig.sharedDefaults.removeObject(forKey: "kaona_id_pending_mutations")
                 KaonaSharedConfig.setSharedKeychainData(nil, forKey: "kaona_id_pending_mutations")
-            } else if let data = try? JSONEncoder().encode(Array(newValue.suffix(400))) {
+            } else if let data = try? JSONEncoder().encode(newValue) {
                 KaonaSharedConfig.sharedDefaults.set(data, forKey: "kaona_id_pending_mutations")
                 KaonaSharedConfig.setSharedKeychainData(data, forKey: "kaona_id_pending_mutations")
             }
         }
     }
 
+    private let queueLock = NSLock()
+
+    /// Reads and writes the queue in one step: the person can change something while a round runs.
+    private func changeQueue(_ change: (inout [KaonaPendingCloudMutation]) -> Void) {
+        queueLock.lock()
+        defer { queueLock.unlock() }
+        let before = pendingMutations
+        var queue = before
+        change(&queue)
+        if queue != before { pendingMutations = queue }
+    }
+
     public var isAuthenticated: Bool {
         !(token ?? "").isEmpty
+    }
+
+    // MARK: - What goes to the account
+
+    /// Shared Keychain: the keyboard syncs too, and follows the same answer.
+    public private(set) var accountChoice: KaonaAccountChoice {
+        get {
+            KaonaAccountChoice.read(
+                KaonaSharedConfig.getSharedKeychainData(forKey: "kaona_id_choice"),
+                account: userId ?? email ?? ""
+            )
+        }
+        set { KaonaSharedConfig.setSharedKeychainData(try? JSONEncoder().encode(newValue), forKey: "kaona_id_choice") }
+    }
+
+    /// The answer to "sync your meetings and notes?" for this account. Nothing is deleted, here or on the
+    /// account: a no only stops the exchange.
+    public func answerMeetingsNotes(_ agree: Bool) {
+        var choice = accountChoice
+        guard choice.meetingsNotes != agree else { return }
+        choice.meetingsNotes = agree
+        choice.answeredAtMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        choice.readFromStart.subtract(KaonaAccountChoice.meetingsNotesKinds)
+        accountChoice = choice
+        dropWhatIsNotAgreed()
+    }
+
+    /// Dictation history on this account, on or off. Turning it off deletes nothing.
+    public func setHistorySync(_ on: Bool) {
+        var choice = accountChoice
+        guard choice.history != on else { return }
+        choice.history = on
+        choice.answeredAtMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        choice.readFromStart.remove("history")
+        accountChoice = choice
+        dropWhatIsNotAgreed()
+    }
+
+    /// Meetings and notes changed here while they were not exchanged: "kind:id" and the time of the change. After
+    /// a yes, it tells which copy is the newer one.
+    private var changesKeptHere: [String: Int64] {
+        get {
+            guard let data = KaonaSharedConfig.sharedDefaults.data(forKey: "kaona_id_changes_kept_here"),
+                  let map = try? JSONDecoder().decode([String: Int64].self, from: data) else { return [:] }
+            return map
+        }
+        set {
+            KaonaSharedConfig.sharedDefaults.set(
+                newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue), forKey: "kaona_id_changes_kept_here"
+            )
+        }
+    }
+
+    private func keepHere(_ mutations: [KaonaPendingCloudMutation]) {
+        let kept = mutations.filter { KaonaAccountChoice.meetingsNotesKinds.contains($0.kind) }
+        guard !kept.isEmpty else { return }
+        var map = changesKeptHere
+        for m in kept { map["\(m.kind):\(m.itemId)"] = m.deleted ? nil : Self.changeTime(m) }
+        changesKeptHere = map
+    }
+
+    /// An ISO date in milliseconds, whatever the number of digits after the second. nil: none, or not readable.
+    static func isoMs(_ value: Any?) -> Int64? {
+        guard let text = value as? String,
+              let cut = text.range(of: #"\.\d+"#, options: .regularExpression) ?? text.range(of: "$", options: .regularExpression)
+        else { return nil }
+        let zone = String(text[cut.upperBound...])
+        let whole = String(text[..<cut.lowerBound]) + (cut.isEmpty || !zone.isEmpty ? zone : "Z")
+        guard let date = ISO8601DateFormatter().date(from: whole) else { return nil }
+        return Int64(date.timeIntervalSince1970 * 1000.0) + Int64(((Double("0" + text[cut]) ?? 0) * 1000.0).rounded())
+    }
+
+    /// When what it carries was changed: its own date, never after it was sent (`at`).
+    static func changeTime(_ data: [String: Any]?, at: Int64) -> Int64 {
+        min(isoMs(data?["updated_at"]) ?? at, at)
+    }
+
+    private static func changeTime(_ m: KaonaPendingCloudMutation) -> Int64 {
+        let data = m.jsonPayload.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        return changeTime(data, at: m.atMs)
+    }
+
+    /// The last change made here that the account does not have yet. nil: none this phone knows of.
+    public func lastChangeHere(kind: String, naturalKey: String) -> Int64? {
+        let id = Self.keyId(naturalKey)
+        return pendingMutations.last { $0.kind == kind && $0.itemId == id && !$0.deleted }.map(Self.changeTime)
+            ?? changesKeptHere["\(kind):\(id)"]
+    }
+
+    /// Takes out of the queue what the current answer does not allow. A deletion is forgotten: it stays here.
+    private func dropWhatIsNotAgreed() {
+        let choice = accountChoice
+        changeQueue { queue in
+            keepHere(queue.filter { !choice.allows($0.kind) })
+            queue.removeAll { !choice.allows($0.kind) }
+        }
+    }
+
+    /// The list a round ends with (`result`), and on top of it what the person did while it ran: `before` is the
+    /// list it began with, `live` the one held now.
+    public static func withLiveChanges<Item: Identifiable & Equatable>(
+        _ result: [Item], from before: [Item], live: [Item]
+    ) -> [Item] {
+        let old = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let now = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var merged = result.compactMap { item -> Item? in
+            guard let was = old[item.id] else { return now[item.id] ?? item }
+            guard let here = now[item.id] else { return nil }
+            return here == was ? item : here
+        }
+        let kept = Set(merged.map(\.id))
+        for here in live where !kept.contains(here.id) && old[here.id] != here {
+            merged.insert(here, at: 0)
+        }
+        return merged
     }
 
     public var currentStatus: KaonaIdAccountStatus {
         let tok = token
         let lastTs = KaonaSharedConfig.sharedDefaults.double(forKey: "kaona_id_last_sync_ts")
+        let connected = !(tok ?? "").isEmpty
+        let choice = accountChoice
+        let answer = connected ? choice.meetingsNotes : nil
         return KaonaIdAccountStatus(
-            connected: !(tok ?? "").isEmpty,
+            connected: connected,
             email: email,
             name: userName,
             lastSyncAt: lastTs > 0 ? Date(timeIntervalSince1970: lastTs) : nil,
             lastError: nil,
             pulledCount: KaonaSharedConfig.sharedDefaults.integer(forKey: "kaona_id_last_pulled"),
-            pushedCount: KaonaSharedConfig.sharedDefaults.integer(forKey: "kaona_id_last_pushed")
+            pushedCount: KaonaSharedConfig.sharedDefaults.integer(forKey: "kaona_id_last_pushed"),
+            syncsMeetingsNotes: answer == true,
+            asksMeetingsNotes: connected && answer == nil && !KaonaNetworkGate.isStrictMode,
+            syncsHistory: connected && choice.history,
+            sessionEnded: isSessionEnded
         )
     }
 
     // MARK: - Queue Outgoing Mutations From iPhone
     public func enqueueMutation(kind: String, naturalKey: String, dataDict: [String: Any]?, deleted: Bool) {
-        let id = Self.keyId(naturalKey)
-        var jsonStr: String? = nil
-        if let d = dataDict, let encoded = try? JSONSerialization.data(withJSONObject: d) {
-            jsonStr = String(data: encoded, encoding: .utf8)
+        let mutation = Self.mutation(kind: kind, naturalKey: naturalKey, dataDict: dataDict, deleted: deleted)
+        guard accountChoice.allows(kind) else {
+            keepHere([mutation])
+            return
         }
-        var queue = pendingMutations.filter { !($0.kind == kind && $0.itemId == id) }
-        queue.append(KaonaPendingCloudMutation(kind: kind, itemId: id, jsonPayload: jsonStr, deleted: deleted))
-        pendingMutations = queue
+        enqueue([mutation])
+    }
+
+    private static func mutation(kind: String, naturalKey: String, dataDict: [String: Any]?, deleted: Bool) -> KaonaPendingCloudMutation {
+        let payload = dataDict
+            .flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) }
+            .flatMap { String(data: $0, encoding: .utf8) }
+        return KaonaPendingCloudMutation(
+            kind: kind, itemId: keyId(naturalKey), jsonPayload: payload, deleted: deleted, atMs: KaonaSharedConfig.nextAccountDate()
+        )
+    }
+
+    /// One change per item: the last one. The same change queued twice keeps its first date.
+    private func enqueue(_ mutations: [KaonaPendingCloudMutation]) {
+        guard !mutations.isEmpty else { return }
+        changeQueue { queue in
+            let already = Dictionary(queue.map { ("\($0.kind):\($0.itemId)", $0) }, uniquingKeysWith: { _, b in b })
+            let new = mutations.filter { m in
+                guard let q = already["\(m.kind):\(m.itemId)"] else { return true }
+                return q.jsonPayload != m.jsonPayload || q.deleted != m.deleted
+            }
+            let replaced = Set(new.map { "\($0.kind):\($0.itemId)" })
+            queue.removeAll { replaced.contains("\($0.kind):\($0.itemId)") }
+            queue.append(contentsOf: new)
+        }
+    }
+
+    // The account takes at most 500 items and 4 MB per request, and 256 KB per item.
+    private static let maxItemsPerRequest = 500
+    private static let maxBytesPerRequest = 3 * 1024 * 1024
+    private static let maxBytesPerItem = 250 * 1024
+
+    /// The next request: the deletions first, which make room on a full account. An item longer than the account
+    /// takes stays in the queue without holding back the others.
+    private static func nextRequest(_ queue: [KaonaPendingCloudMutation]) -> [KaonaPendingCloudMutation] {
+        let deletions = queue.filter(\.deleted)
+        guard deletions.isEmpty else { return Array(deletions.prefix(maxItemsPerRequest)) }
+        var request: [KaonaPendingCloudMutation] = []
+        var bytes = 0
+        for m in queue {
+            let size = m.jsonPayload?.utf8.count ?? 0
+            guard size <= maxBytesPerItem else { continue }
+            if !request.isEmpty && (request.count == maxItemsPerRequest || bytes + size > maxBytesPerRequest) { break }
+            request.append(m)
+            bytes += size
+        }
+        return request
+    }
+
+    /// Sends the queue, request after request, and takes out of it only what has left: a change made meanwhile
+    /// leaves with the next one. `replacedHere`: the dates of the copies of the account a change made here replaces.
+    private func sendQueue(bearer tok: String, replacedHere: [String: Int64]) async throws -> Int {
+        var pushed = 0
+        while true {
+            // This session is still the one of the account that agreed, and the answer is still a yes.
+            guard token == tok else {
+                throw NSError(domain: "KaonaID", code: 401, userInfo: [NSLocalizedDescriptionKey: "Non connecté à ton Compte Kaolu."])
+            }
+            dropWhatIsNotAgreed()
+            let request = Self.nextRequest(pendingMutations)
+            if request.isEmpty { return pushed }
+            let items = request.compactMap { m -> [String: Any]? in
+                if m.deleted { return ["kind": m.kind, "id": m.itemId, "deleted": true, "at": m.atMs] }
+                guard let data = m.jsonPayload.flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] })
+                else { return nil }
+                // The account keeps the item sent last: after the copy it replaces.
+                return ["kind": m.kind, "id": m.itemId, "data": data, "at": max(m.atMs, (replacedHere["\(m.kind):\(m.itemId)"] ?? 0) + 1)]
+            }
+            if !items.isEmpty {
+                // Before it leaves: a change made while it travels, or right after, is dated after it.
+                KaonaSharedConfig.noteAccountDate(items.compactMap { $0["at"] as? Int64 }.max() ?? 0)
+                _ = try await requestJSON(method: "PUT", path: "/v1/me/speech", body: ["items": items], bearer: tok)
+                pushed += items.count
+            }
+            changeQueue { $0.removeAll { request.contains($0) } }
+        }
     }
 
     // MARK: - Auth Flow (Magic Code by Email)
@@ -214,7 +513,7 @@ public final class KaonaIdClient {
     public func verifyMagicCode(email rawEmail: String, code rawCode: String) async throws -> KaonaIdAccountStatus {
         let cleanEmail = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let cleanCode = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        let deviceLabel = await MainActor.run { "Kaona Speech · \(UIDevice.current.name) (iOS)" }
+        let deviceLabel = await MainActor.run { "Kaolu Voice · \(UIDevice.current.name) (iOS)" }
 
         let resp = try await requestJSON(
             method: "POST",
@@ -233,6 +532,7 @@ public final class KaonaIdClient {
         let userObj = resp["user"] as? [String: Any]
         let newUid = userObj?["id"].map { "\($0)" } ?? cleanEmail
         if userId != newUid {
+            KaonaSharedConfig.isKaonaAdminSession = false
             cursor = 0
             keyboardCursor = 0
             pendingMutations = []
@@ -250,14 +550,23 @@ public final class KaonaIdClient {
     }
 
     /// Mirrors `isAdmin` of GET /v1/auth/me into the shared flag read by the app and the keyboard.
-    /// Network error: the last known value stays. Refused session (401): the flag falls.
+    /// Network error, or a keychain that can't be read: the last known value stays. Signed out, or refused
+    /// session (401): the flag falls.
     public func refreshAdminFlag() async {
-        guard let tok = token, !tok.isEmpty else {
+        let tok: String
+        switch KaonaSharedConfig.readSharedKeychain(forKey: "kaona_id_token") {
+        case .value(let text) where !text.isEmpty:
+            tok = text
+        case .unreadable:
+            return
+        case .value, .nothing:
             KaonaSharedConfig.isKaonaAdminSession = false
             return
         }
         do {
             let me = try await requestJSON(method: "GET", path: "/v1/auth/me", body: nil, bearer: tok)
+            // An answer that isn't the account says nothing about it.
+            guard !me.isEmpty else { return }
             KaonaSharedConfig.isKaonaAdminSession = (me["isAdmin"] as? Bool) == true
         } catch let error as NSError where error.domain == "KaonaID" && error.code == 401 {
             KaonaSharedConfig.isKaonaAdminSession = false
@@ -270,8 +579,9 @@ public final class KaonaIdClient {
         if let tok = token, !tok.isEmpty {
             _ = try? await requestJSON(method: "POST", path: "/v1/auth/logout", body: [:], bearer: tok)
         }
-        token = nil
+        // The address first: a token gone while the address stays is a session the account closed.
         email = nil
+        token = nil
         KaonaSharedConfig.isKaonaAdminSession = false
         KaonaSharedConfig.sharedDefaults.removeObject(forKey: "kaona_id_last_sync_ts")
         KaonaSharedConfig.sharedDefaults.removeObject(forKey: "kaona_ipc_has_token")
@@ -279,9 +589,9 @@ public final class KaonaIdClient {
         KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinSettingsChanged)
     }
 
-    /// « Delete my account » (App Store 5.1.1(v)) : kaona-api efface le compte Kaona ID
+    /// « Delete my account » (App Store 5.1.1(v)) : kaona-api efface le Compte Kaolu
     /// et tout ce qu'il garde, pour toutes les applis Kaona (DELETE /v1/me, la route
-    /// qu'utilise Kaona Player). Puis cet iPhone oublie le compte : session, file
+    /// qu'utilise Kaolu Player). Puis cet iPhone oublie le compte : session, file
     /// d'envoi et curseurs de synchro. Les dictées gardées sur l'iPhone restent.
     /// En cas d'échec (réseau, 5xx…), rien n'est effacé ici et l'erreur remonte.
     ///
@@ -319,16 +629,16 @@ public final class KaonaIdClient {
     }()
 
     /// Le compte n'existe plus : rien de lui ne doit repartir vers un autre compte.
-    /// Les clés Groq et Gemini restent : celles tirées du compte (syncNow, « Pull API keys ») et
-    /// celles saisies dans Réglages partagent le même emplacement du Trousseau, sans trace de leur
-    /// origine. Les effacer pourrait supprimer la clé de l'utilisateur ; l'alerte de suppression
-    /// (account.delete_message) dit donc qu'elles restent sur l'iPhone.
+    /// Les clés Groq et Gemini de cet iPhone restent : elles ne viennent pas du compte, et l'alerte de
+    /// suppression (account.delete_message) le dit.
     private func forgetAccountLocally() {
         pendingMutations = []
+        KaonaSharedConfig.setSharedKeychainData(nil, forKey: "kaona_id_choice")
+        KaonaSharedConfig.latestAccountDate = 0
         cursor = 0
         keyboardCursor = 0
-        token = nil
         email = nil
+        token = nil
         userName = nil
         userId = nil
         KaonaSharedConfig.isKaonaAdminSession = false
@@ -339,7 +649,7 @@ public final class KaonaIdClient {
         KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinSettingsChanged)
     }
 
-    /// One-time local container bootstrap (used when pairing/provisioning an already-authenticated Kaona ID session).
+    /// One-time local container bootstrap (used when pairing/provisioning an already-authenticated Kaolu Account session).
     /// Immediately deletes the bootstrap file from disk after importing into the shared Keychain group.
     @discardableResult
     public func ingestDeviceBootstrapIfPresent() -> Bool {
@@ -378,7 +688,7 @@ public final class KaonaIdClient {
         return true
     }
 
-    // MARK: - Bidirectional Incremental Sync (Pull + Push + API Keys)
+    // MARK: - Bidirectional Incremental Sync (Pull + Push)
     public struct SyncOutcome {
         public let dictionary: [KaonaDictEntry]
         public let snippets: [KaonaSnippetEntry]
@@ -387,7 +697,8 @@ public final class KaonaIdClient {
         public let notes: [KaonaNoteEntry]
         public let pulled: Int
         public let pushed: Int
-        public let syncedKeysCount: Int
+        /// Why the changes of this phone have not all left: they wait in the queue. What was read is in the lists.
+        public let sendError: Error?
     }
 
     private static func isActiveFlag(_ raw: Any?) -> Bool {
@@ -422,7 +733,7 @@ public final class KaonaIdClient {
         useKeyboardCursor: Bool = false
     ) async throws -> SyncOutcome {
         guard let tok = token, !tok.isEmpty else {
-            throw NSError(domain: "KaonaID", code: 401, userInfo: [NSLocalizedDescriptionKey: "Non connecté à Kaona ID."])
+            throw NSError(domain: "KaonaID", code: 401, userInfo: [NSLocalizedDescriptionKey: "Non connecté à ton Compte Kaolu."])
         }
         // Strict no-network mode: no sync at all, before anything is queued or marked as sent.
         try KaonaNetworkGate.ensureAllowed()
@@ -446,6 +757,48 @@ public final class KaonaIdClient {
         var histList = currentHistory
         var noteList = currentNotes
 
+        // What this round may take from the account. The answer is read again before anything is sent.
+        let choice = accountChoice
+        // The dictations of this phone wait in the queue before anything else, when the person turned it on: the list
+        // is cut at the latest ones, even without a connection.
+        var dictations: [KaonaPendingCloudMutation] = []
+        for idx in histList.indices where choice.allows("history") && histList[idx].device == "iPhone" && !histList[idx].syncedToCloud {
+            let h = histList[idx]
+            let rawVerbatim = (h.rawText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? h.rawText!.trimmingCharacters(in: .whitespacesAndNewlines)
+                : h.text
+            let wordCount = h.text.split(whereSeparator: { $0.isWhitespace }).count
+            let histData: [String: Any] = [
+                "id": h.id,
+                "created_at": h.createdAtISO,
+                "timestamp_ms": h.timestampMs,
+                "raw_text": rawVerbatim,
+                "polished_text": h.text,
+                "mode": "hands_free",
+                "llm_provider": h.engine,
+                "llm_model": "ios",
+                "app_name": "Kaolu Voice iOS",
+                "window_title": "iPhone",
+                "style_id": "default",
+                "duration_sec": 0.0,
+                "word_count": wordCount,
+                "wpm": 0,
+                "status": "ok"
+            ]
+            dictations.append(Self.mutation(kind: "history", naturalKey: h.id, dataDict: histData, deleted: false))
+            histList[idx].syncedToCloud = true
+        }
+        enqueue(dictations)
+
+        // Only the app holds the meetings, so only the app completes what was just turned on.
+        let opened = useKeyboardCursor ? [] : choice.newlyOpened
+        var changedHere = changesKeptHere
+        let queuedBefore = pendingMutations
+        for m in queuedBefore where !m.deleted { changedHere["\(m.kind):\(m.itemId)"] = Self.changeTime(m) }
+        var upToDateOnAccount = Set<String>()
+        // Copies of the account that a later change made here replaces, and when they were sent.
+        var replacedHere: [String: Int64] = [:]
+
         var pulled = 0
         var cur = useKeyboardCursor ? keyboardCursor : cursor
         let didMigrateMemoryCorpus = KaonaSharedConfig.sharedDefaults.bool(forKey: "kaona_migrated_memory_v340")
@@ -454,27 +807,42 @@ public final class KaonaIdClient {
         if !useKeyboardCursor && (!didMigrateMemoryCorpus || !didMigrateStylesAndConfs || !didMigrateRawHist) {
             cur = 0
         }
+        if !opened.isEmpty {
+            cur = 0
+        }
 
         var memoryBatch: [KaonaMemoryEntry] = []
         var memoryDeletedIds = Set<String>()
         #if KAONA_MAIN_APP
         var pulledConferences: [KaonaConferenceRecord] = []
         var deletedConferenceKeyIds = Set<String>()
-        var pulledVoiceprints: [(name: String, pitchHz: Double, samples: Int)] = []
         #endif
 
-        // 1. Pull changes from Kaona ID since cursor
+        // 1. Pull changes from Kaolu Account since cursor
         var safetyPages = 0
         var reachedEndOfStream = true
         while safetyPages < 200 {
             safetyPages += 1
             let page = try await requestJSON(method: "GET", path: "/v1/me/speech?since=\(cur)", body: nil, bearer: tok)
             if let items = page["items"] as? [[String: Any]] {
+                KaonaSharedConfig.noteAccountDate(items.compactMap { ($0["at"] as? NSNumber)?.int64Value }.max() ?? 0)
                 for item in items {
-                    guard let kind = item["kind"] as? String else { continue }
+                    guard let kind = item["kind"] as? String, choice.allows(kind) else { continue }
                     let deleted = (item["deleted"] as? Bool) ?? false
                     let data = item["data"] as? [String: Any]
                     let itemId = (item["id"] as? String) ?? ""
+
+                    if KaonaAccountChoice.meetingsNotesKinds.contains(kind) {
+                        let key = "\(kind):\(itemId)"
+                        let sentAt = (item["at"] as? NSNumber)?.int64Value ?? 0
+                        // Not changed before the account's copy: this one stays, and is sent below. On the same date,
+                        // what waits here was written after the copy already sent.
+                        if let here = changedHere[key], here >= (deleted ? sentAt : Self.changeTime(data, at: sentAt)) {
+                            replacedHere[key] = sentAt
+                            continue
+                        }
+                        upToDateOnAccount.insert(key)
+                    }
 
                     switch kind {
                     case "dictionary":
@@ -567,7 +935,7 @@ public final class KaonaIdClient {
                             let isIOS = appName.lowercased().contains("ios") || appName.lowercased().contains("iphone")
                             let isMac = appName.lowercased().contains("mac")
                             let devLabel = isIOS ? "iPhone" : (isMac ? "Mac • \(appName)" : "PC • \(appName)")
-                            let prov = (d["llm_provider"] as? String) ?? "Kaona Flow"
+                            let prov = (d["llm_provider"] as? String) ?? "Kaolu Voice"
                             let existingIdx = histList.firstIndex(where: { $0.id == entryId })
                                 ?? histList.firstIndex(where: { $0.text == polished && abs($0.timestampMs - tsMs) < 5000 })
                             let preservedLocalRaw = existingIdx.flatMap { histList[$0].rawText }
@@ -650,7 +1018,7 @@ public final class KaonaIdClient {
                                     kind: "note",
                                     title: cleanTitle,
                                     content: content,
-                                    device: "Kaona ID",
+                                    device: KaonaBrand.account,
                                     appName: "Notes",
                                     windowTitle: cleanTitle,
                                     createdAtISO: createdIso,
@@ -708,7 +1076,7 @@ public final class KaonaIdClient {
                                         kind: "conference",
                                         title: title.isEmpty ? "Réunion" : title,
                                         content: combined,
-                                        device: "Kaona ID",
+                                        device: KaonaBrand.account,
                                         appName: "Réunion",
                                         windowTitle: title,
                                         createdAtISO: createdIso,
@@ -717,54 +1085,6 @@ public final class KaonaIdClient {
                                 )
                             }
                             pulled += 1
-                        }
-
-                    case "voiceprint":
-                        #if KAONA_MAIN_APP
-                        if !deleted,
-                           let d = data,
-                           let spkName = (d["speaker_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !spkName.isEmpty {
-                            let f0 = (d["f0_hz"] as? Double) ?? Double((d["f0_hz"] as? Int) ?? 0)
-                            let cnt = (d["sample_count"] as? Int) ?? 1
-                            if f0 >= 75.0 && f0 <= 320.0 {
-                                pulledVoiceprints.append((name: spkName, pitchHz: f0, samples: max(1, cnt)))
-                            }
-                        }
-                        #else
-                        break
-                        #endif
-
-                    case "setting":
-                        // Appairage v3 : tant qu'il existe, cet ancien format v2 (psk,
-                        // adresses HTTP) n'écrase ni le secret ni les adresses.
-                        if !deleted,
-                           !KaonaSharedConfig.hasV3Pairing,
-                           let d = data,
-                           (d["key"] as? String) == "pc_mobile_gateway_pairing",
-                           let val = d["value"] as? [String: Any] {
-                            // Format v2 : champ `psk`.
-                            let tokVal = ((val["psk"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                            let lanUrl = ((val["lan_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                            let tsUrl = ((val["tailscale_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                            let hostName = ((val["hostname"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !tokVal.isEmpty {
-                                KaonaSharedConfig.mobileEngineToken = tokVal
-                            }
-                            if !tsUrl.isEmpty {
-                                KaonaSharedConfig.tailscaleEngineBaseURL = tsUrl
-                            }
-                            if !lanUrl.isEmpty {
-                                KaonaSharedConfig.engineBaseURL = lanUrl
-                            } else if !tsUrl.isEmpty && KaonaSharedConfig.engineBaseURL.isEmpty {
-                                KaonaSharedConfig.engineBaseURL = tsUrl
-                            }
-                            if !hostName.isEmpty {
-                                KaonaSharedConfig.pairedPcName = hostName
-                            }
-                            if !lanUrl.isEmpty || !tsUrl.isEmpty {
-                                KaonaSharedConfig.useHomePcWhenAvailable = true
-                            }
                         }
 
                     default:
@@ -809,101 +1129,81 @@ public final class KaonaIdClient {
             }
         }
         #if KAONA_MAIN_APP
-        if !pulledConferences.isEmpty || !deletedConferenceKeyIds.isEmpty || !pulledVoiceprints.isEmpty {
-            let confBatch = pulledConferences
-            let confDel = deletedConferenceKeyIds
-            let vpBatch = pulledVoiceprints
+        if !pulledConferences.isEmpty || !deletedConferenceKeyIds.isEmpty {
+            // A meeting changed while the account was being read stays as it is here, and is sent below.
+            let changedMeanwhile = Set(pendingMutations.filter { $0.kind == "conference" && !queuedBefore.contains($0) }.map(\.itemId))
+            let confBatch = pulledConferences.filter { !changedMeanwhile.contains(Self.keyId($0.id)) }
+            let confDel = deletedConferenceKeyIds.filter {
+                !changedMeanwhile.contains($0) && !changedMeanwhile.contains(Self.keyId($0))
+            }
             await MainActor.run {
                 KaonaConferenceManager.shared.ingestSyncedConferencesFromCloud(
                     confBatch,
-                    deletedIdsOrKeyIds: confDel,
-                    voiceprintsBatch: vpBatch
+                    deletedIdsOrKeyIds: confDel
                 )
             }
         }
         #endif
 
+        // An older change waiting in the queue gives way to the account's copy taken above.
+        let givenWay = queuedBefore.filter { !$0.deleted && upToDateOnAccount.contains("\($0.kind):\($0.itemId)") }
+        changeQueue { $0.removeAll { givenWay.contains($0) } }
+
+        // First complete round after a yes: what this phone holds and the account does not have goes there too
+        // (dictations carry their own mark, below).
+        if !opened.isDisjoint(with: KaonaAccountChoice.meetingsNotesKinds) && reachedEndOfStream {
+            let known = upToDateOnAccount
+            enqueue(noteList.filter { !known.contains("note:" + Self.keyId($0.id)) }.map { n in
+                Self.mutation(
+                    kind: "note",
+                    naturalKey: n.id,
+                    dataDict: [
+                        "id": n.id,
+                        "title": n.title,
+                        "content": n.content,
+                        "created_at": n.createdAt,
+                        "updated_at": n.updatedAt,
+                        "timestamp_ms": n.timestampMs
+                    ],
+                    deleted: false
+                )
+            })
+            #if KAONA_MAIN_APP
+            await MainActor.run {
+                KaonaConferenceManager.shared.queueForCloud { !known.contains("conference:" + $0) }
+            }
+            #endif
+        }
+        // Same answers as when the round began: another one starts over.
+        if !opened.isEmpty && reachedEndOfStream && accountChoice == choice {
+            accountChoice.readFromStart.formUnion(opened)
+            if !opened.isDisjoint(with: KaonaAccountChoice.meetingsNotesKinds) { changesKeptHere = [:] }
+        }
+
         // Sort history & notes newest-first
         histList.sort { $0.timestampMs > $1.timestampMs }
         histList = Array(histList.prefix(100))
         noteList.sort { $0.timestampMs > $1.timestampMs }
-        noteList = Array(noteList.prefix(150))
 
-        // 2. Also enqueue any unsynced iPhone history entries
-        for idx in histList.indices where histList[idx].device == "iPhone" && !histList[idx].syncedToCloud {
-            let h = histList[idx]
-            let rawVerbatim = (h.rawText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-                ? h.rawText!.trimmingCharacters(in: .whitespacesAndNewlines)
-                : h.text
-            let wordCount = h.text.split(whereSeparator: { $0.isWhitespace }).count
-            let histData: [String: Any] = [
-                "id": h.id,
-                "created_at": h.createdAtISO,
-                "timestamp_ms": h.timestampMs,
-                "raw_text": rawVerbatim,
-                "polished_text": h.text,
-                "mode": "hands_free",
-                "llm_provider": h.engine,
-                "llm_model": "ios",
-                "app_name": "Kaona Speech iOS",
-                "window_title": "iPhone",
-                "style_id": "default",
-                "duration_sec": 0.0,
-                "word_count": wordCount,
-                "wpm": 0,
-                "status": "ok"
-            ]
-            enqueueMutation(kind: "history", naturalKey: h.id, dataDict: histData, deleted: false)
-            histList[idx].syncedToCloud = true
-        }
-
-        // 3. Push queued iPhone mutations
+        // 2. Send what waits here. What was read stays read when this fails, and the rest waits for the next round.
         var pushed = 0
-        let mutationsToSend = pendingMutations
-        if !mutationsToSend.isEmpty {
-            var outgoingItems: [[String: Any]] = []
-            for m in mutationsToSend {
-                if m.deleted {
-                    outgoingItems.append([
-                        "kind": m.kind,
-                        "id": m.itemId,
-                        "deleted": true,
-                        "at": m.atMs
-                    ])
-                } else if let payloadStr = m.jsonPayload,
-                          let payloadData = payloadStr.data(using: .utf8),
-                          let jsonObj = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any] {
-                    outgoingItems.append([
-                        "kind": m.kind,
-                        "id": m.itemId,
-                        "data": jsonObj,
-                        "at": m.atMs
-                    ])
-                }
-            }
-            if !outgoingItems.isEmpty {
-                _ = try await requestJSON(method: "PUT", path: "/v1/me/speech", body: ["items": outgoingItems], bearer: tok)
-                pushed = outgoingItems.count
-            }
-            pendingMutations = []
+        var sendError: Error?
+        do {
+            pushed = try await sendQueue(bearer: tok, replacedHere: replacedHere)
+        } catch {
+            guard token == tok else { throw error }
+            sendError = error
         }
-
-        // 4. Pull API keys (Gemini / Groq) from Kaona ID so 5G ultra-fast cloud transcription works automatically!
-        var keysCount = 0
-        if let keysResp = try? await requestJSON(method: "GET", path: "/v1/me/speech/keys", body: nil, bearer: tok),
-           let keysDict = keysResp["keys"] as? [String: Any] {
-            if let gemini = keysDict["gemini"] as? String, !gemini.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                KaonaSharedConfig.geminiApiKey = gemini
-                keysCount += 1
-            }
-            if let groq = keysDict["groq"] as? String, !groq.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                KaonaSharedConfig.groqApiKey = groq
-                keysCount += 1
-            }
+        // Then the older notes can leave the phone: the account has them, or they still wait here. Not before the
+        // round that puts all of them in the queue: a yes given while this one ran starts with the next one.
+        let waiting = Set(pendingMutations.filter { $0.kind == "note" && !$0.deleted }.map(\.itemId))
+        let copied = accountChoice.allows("note") && !accountChoice.newlyOpened.contains("note")
+        noteList = KaonaSyncRules.latest(noteList, room: 150, here: Set(currentNotes.map(\.id))) {
+            !copied || waiting.contains(Self.keyId($0))
         }
 
         let nowTs = Date().timeIntervalSince1970
-        KaonaSharedConfig.sharedDefaults.set(nowTs, forKey: "kaona_id_last_sync_ts")
+        if sendError == nil { KaonaSharedConfig.sharedDefaults.set(nowTs, forKey: "kaona_id_last_sync_ts") }
         KaonaSharedConfig.sharedDefaults.set(pulled, forKey: "kaona_id_last_pulled")
         KaonaSharedConfig.sharedDefaults.set(pushed, forKey: "kaona_id_last_pushed")
 
@@ -919,12 +1219,12 @@ public final class KaonaIdClient {
             notes: noteList,
             pulled: pulled,
             pushed: pushed,
-            syncedKeysCount: keysCount
+            sendError: sendError
         )
     }
 
-    /// Lightweight direct Kaona ID sync callable from `KaonaSpeechKeyboard` so dictionary words,
-    /// text replacements, custom styles, API keys, and `+ Dico` learned entries stay 100% synced
+    /// Lightweight direct Kaolu Account sync callable from `KaonaSpeechKeyboard` so dictionary words,
+    /// text replacements, custom styles, and `+ Dico` learned entries stay 100% synced
     /// with PC/Mac even when `KaonaSpeechApp` has not been opened in the foreground yet.
     @discardableResult
     public func syncFromKeyboardExtensionIfStale(minIntervalSeconds: TimeInterval = 35.0) async -> Bool {
@@ -978,8 +1278,11 @@ public final class KaonaIdClient {
             if outcome.history != curHist {
                 KaonaSharedConfig.savedHistory = outcome.history
             }
-            if outcome.notes != curNotes {
-                KaonaSharedConfig.savedNotes = outcome.notes
+            // A share or the app may have written notes meanwhile: the list is read again just before it is written.
+            let liveNotes = KaonaSharedConfig.savedNotes
+            let notes = Self.withLiveChanges(outcome.notes, from: curNotes, live: liveNotes)
+            if notes != liveNotes {
+                KaonaSharedConfig.savedNotes = notes
             }
             return changed
         } catch {
@@ -990,7 +1293,7 @@ public final class KaonaIdClient {
     private func requestJSON(method: String, path: String, body: [String: Any]?, bearer: String?, session: URLSession? = nil) async throws -> [String: Any] {
         let session = session ?? self.session
         guard !baseURL.isEmpty else {
-            throw NSError(domain: "KaonaID", code: 503, userInfo: [NSLocalizedDescriptionKey: "Kaona ID n'est pas configuré dans cette version."])
+            throw NSError(domain: "KaonaID", code: 503, userInfo: [NSLocalizedDescriptionKey: "Le Compte Kaolu n'est pas configuré dans cette version."])
         }
         guard let url = URL(string: baseURL + path) else {
             throw NSError(domain: "KaonaID", code: 400, userInfo: [NSLocalizedDescriptionKey: "URL invalide."])
@@ -1008,11 +1311,11 @@ public final class KaonaIdClient {
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 && bearer != nil {
             self.token = nil
-            throw NSError(domain: "KaonaID", code: 401, userInfo: [NSLocalizedDescriptionKey: "Session Kaona ID expirée. Reconnecte-toi."])
+            throw NSError(domain: "KaonaID", code: 401, userInfo: [NSLocalizedDescriptionKey: "Session Compte Kaolu expirée. Reconnecte-toi."])
         }
         let parsed = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         if status >= 400 {
-            let errMsg = (parsed["error"] as? String) ?? (parsed["detail"] as? String) ?? "Erreur Kaona ID (\(status))"
+            let errMsg = (parsed["error"] as? String) ?? (parsed["detail"] as? String) ?? "Erreur Compte Kaolu (\(status))"
             throw NSError(domain: "KaonaID", code: status, userInfo: [NSLocalizedDescriptionKey: errMsg])
         }
         return parsed

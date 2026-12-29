@@ -1,25 +1,25 @@
 #!/usr/bin/python3 -I
-"""Installs a Kaona Flow update .deb as root, only after checking it again.
+"""Installs a Kaolu Voice update .deb as root, only after checking it again.
 
-Installed by the .deb as /usr/lib/kaona-speech/install-update (root:root 0755), next to a copy of
+Installed by the .deb as /usr/lib/kaolu-voice/install-update (root:root 0755), next to a copy of
 engine/update_signature.py, and started by the engine through polkit:
 
-    pkexec /usr/lib/kaona-speech/install-update <file.deb> <signature hex> <version> [v2|v3]
+    pkexec /usr/lib/kaolu-voice/install-update <file.deb> <signature hex> <version> [v2|v3]
 
 The last argument says which signature the engine checked (v2 by default; v3 binds the
 platform, which the helper reads from dpkg, never from its caller). The helper applies the same
 transition rule as the engine (update_signature.verify_update_signatures, MIN_SIGNATURE_VERSION).
 
-Why: the engine downloads and verifies the update in ~/.local/share/kaona-speech/updates, a folder
+Why: the engine downloads and verifies the update in ~/.local/share/kaolu-voice/updates, a folder
 of the user's account. Any program of that account can swap the file between that check and the
 install, and dpkg would then run the swapped package's maintainer scripts as root. So this helper
 never lets dpkg read a file the user can write:
 
   1. it opens the .deb once (no symlink, regular file only, size capped) and copies it from that
-     file descriptor into a fresh 0700 folder of its own under /var/lib/kaona-speech;
+     file descriptor into a fresh 0700 folder of its own under /var/lib/kaolu-voice;
   2. it computes the SHA-256 of the copy and checks the publisher's Ed25519 signature of
      (version, SHA-256) with the key compiled into update_signature.py;
-  3. it checks the copy's control fields: package "kaona-speech", version equal to the signed one
+  3. it checks the copy's control fields: package "kaona-speech" or "kaolu-voice", version equal to the signed one
      and strictly newer than the installed one, architecture of this machine;
   4. only then it runs dpkg -i on the copy, and deletes the copy whatever happens.
 
@@ -42,10 +42,13 @@ import sys
 import tempfile
 from typing import Callable, List, Optional, Sequence
 
-HELPER_DIR = "/usr/lib/kaona-speech"
+HELPER_DIR = "/usr/lib/kaolu-voice"
 SIGNATURE_MODULE = HELPER_DIR + "/update_signature.py"
-WORK_PARENT = "/var/lib/kaona-speech"
-PACKAGE_NAME = "kaona-speech"
+WORK_PARENT = "/var/lib/kaolu-voice"
+PACKAGE_NAME = "kaolu-voice"
+# Current and former names of this package. The new package replaces the old one
+# (Conflicts + Replaces), and must be newer than whichever of them is installed.
+PACKAGE_NAMES = (PACKAGE_NAME, "kaona-speech", "kao-speak")
 MAX_DEB_BYTES = 1024 * 1024 * 1024  # 1 GiB; a release is about 125 MB
 
 DPKG = "/usr/bin/dpkg"
@@ -169,20 +172,25 @@ def check_package(copy: str, version: str, run: Runner) -> None:
         if ":" in line:
             key, _, value = line.partition(":")
             fields[key.strip()] = value.strip()
-    if fields.get("Package") != PACKAGE_NAME:
+    if fields.get("Package") not in PACKAGE_NAMES:
         raise Refused(f"Paquet inattendu ({fields.get('Package')!r}).")
     if fields.get("Version") != version:
         raise Refused(f"Version du paquet ({fields.get('Version')!r}) différente de la version signée ({version}).")
     code, arch = run([DPKG, "--print-architecture"])
     if code != 0 or fields.get("Architecture") != arch.strip():
         raise Refused(f"Architecture du paquet ({fields.get('Architecture')!r}) différente de celle de la machine.")
-    code, installed = run([DPKG_QUERY, "-W", "-f=${Version}", PACKAGE_NAME])
-    installed = installed.strip()
-    if code != 0 or not installed:
-        raise Refused("Version installée de Kaona Flow introuvable.")
-    code, _ = run([DPKG, "--compare-versions", version, "gt", installed])
-    if code != 0:
-        raise Refused(f"La version {version} n'est pas plus récente que la version installée ({installed}).")
+    found = False
+    for name in PACKAGE_NAMES:
+        code, installed = run([DPKG_QUERY, "-W", "-f=${Version}", name])
+        installed = installed.strip()
+        if code != 0 or not installed:
+            continue
+        found = True
+        code, _ = run([DPKG, "--compare-versions", version, "gt", installed])
+        if code != 0:
+            raise Refused(f"La version {version} n'est pas plus récente que la version installée ({installed}).")
+    if not found:
+        raise Refused("Version installée de Kaolu Voice introuvable.")
 
 
 # dpkg architecture -> platform named in a v3 signature (update_signature.UPDATE_PLATFORMS).
@@ -256,12 +264,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         install(args[0], args[1], args[2], args[3] if len(args) == 4 else "v2")
     except Refused as err:
-        print(f"Kaona Flow : mise à jour refusée. {err}", file=sys.stderr)
+        print(f"Kaolu Voice : mise à jour refusée. {err}", file=sys.stderr)
         return 1
     except Exception as err:  # fail closed, never a traceback with paths to the dialog
-        print(f"Kaona Flow : mise à jour refusée ({type(err).__name__}).", file=sys.stderr)
+        print(f"Kaolu Voice : mise à jour refusée ({type(err).__name__}).", file=sys.stderr)
         return 1
-    print("Kaona Flow : mise à jour installée.")
+    print("Kaolu Voice : mise à jour installée.")
     return 0
 
 

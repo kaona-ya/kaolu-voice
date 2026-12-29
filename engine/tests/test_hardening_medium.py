@@ -121,7 +121,7 @@ class AndroidManifestAndStringsTests(unittest.TestCase):
     def test_accessibility_description_accurate_mob11(self):
         strings = (ROOT / "apps/android/app/src/main/res/values/strings.xml").read_text(encoding="utf-8")
         self.assertNotIn("No keystrokes or unrelated text are ever stored or sent", strings)
-        self.assertIn("Password fields are always excluded", strings)
+        self.assertIn("Fields that Android marks as password fields are never read or filled in", strings)
 
 
 if __name__ == "__main__":

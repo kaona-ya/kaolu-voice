@@ -171,11 +171,23 @@ for (const full of walk(iosRoot)) {
   });
 }
 
+// The relay address of the build serves the bug report the person sends, and nothing else.
+for (const dir of ["KaonaSpeechApp", "KaonaSpeechKeyboard", "KaonaSpeechShareExtension", "KaonaSpeechWidgets", "Shared"]) {
+  for (const f of fs.readdirSync(path.join(iosRoot, dir)).filter((x) => x.endsWith(".swift"))) {
+    const uses = fs.readFileSync(path.join(iosRoot, dir, f), "utf8").split("\n").filter((l) => /relayBase\b|KaonaRelayHost/.test(l) && !/^\s*\/\//.test(l));
+    for (const l of uses) {
+      if (!(f === "KaonaSharedConfig.swift" && (/static let relayBase = /.test(l) || l.includes("/api/kaona-os/bug-report")))) {
+        violations.push(`${dir}/${f}: uses the bug-report relay for something else: ${l.trim()}`);
+      }
+    }
+  }
+}
+
 // 4. Target membership and generator/pbxproj agreement.
 const pbxPath = path.join(iosRoot, "KaonaSpeech.xcodeproj/project.pbxproj");
 const pbx = fs.readFileSync(pbxPath, "utf8");
 const generator = fs.readFileSync(path.join(iosRoot, "generate_xcodeproj.py"), "utf8");
-const template = /pbxproj = """([\s\S]*?)"""/.exec(generator)?.[1];
+const template = /pbxproj = r"""([\s\S]*?)"""/.exec(generator)?.[1];
 if (template === undefined) {
   violations.push("generate_xcodeproj.py: pbxproj template not found");
 } else if (template.replace(/\r\n/g, "\n") !== pbx.replace(/\r\n/g, "\n")) {

@@ -201,7 +201,7 @@ public enum KaonaSmartReplyEngine {
     }
 
     /// Generates up to 4 distinct, natural 1-tap rephrase variants (`Fluide`, `Concis`, `Pro`, `Chaleureux`)
-    /// for the compact top-bar `🔄 Reformuler` pill, preserving leading/trailing inline spaces (`" "`)
+    /// for the compact top-bar `Reformuler` pill, preserving leading/trailing inline spaces (`" "`)
     /// so zero-flicker LCP replacement in the host field never eats surrounding word spacing.
     public static func generateQuickRephraseVariants(
         _ text: String,

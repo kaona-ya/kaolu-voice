@@ -1,4 +1,4 @@
-"""Tests for secure key storage and Kaona ID data sovereignty & opt-ins.
+"""Tests for secure key storage and Kaolu Account data sovereignty & opt-ins.
 
 Run: engine\\.venv\\Scripts\\python.exe -m unittest discover -s engine/tests -t .
 """
@@ -89,8 +89,6 @@ class MockDB:
             "strict_local_only": False,
             "kaona_id_sync_keys": False,
             "kaona_id_sync_history": False,
-            "kaona_id_sync_conferences": False,
-            "kaona_id_sync_voiceprints": False,
         }
         self.api_keys = {"OPENAI_API_KEY": "sk-mock-key"}
         self._init_sqlite()
@@ -179,14 +177,14 @@ class KaonaIdSecurityTests(unittest.TestCase):
 
         # Enable opt-ins
         self.mock_db._settings["kaona_id_sync_history"] = True
-        self.mock_db._settings["kaona_id_sync_conferences"] = True
-        self.mock_db._settings["kaona_id_sync_voiceprints"] = True
+        sync._set(meetings_notes="yes")
 
         items_opted = sync._local_items()
         kinds_opted = {k[0] for k in items_opted.keys()}
         self.assertIn("history", kinds_opted)
         self.assertIn("conference", kinds_opted)
-        self.assertIn("voiceprint", kinds_opted)
+        # No switch opens this one.
+        self.assertNotIn("voiceprint", kinds_opted)
 
     def test_session_token_stored_encrypted_not_in_sqlite(self):
         sync = kaona_id.KaonaIdSync(self.mock_db)

@@ -1,12 +1,12 @@
-/* Kaona Flow: stand-ins for the local engine (http://127.0.0.1:18765) and the Electron bridge
+/* Kaolu Voice: stand-ins for the local engine (http://127.0.0.1:18765) and the Electron bridge
    (window.kaonaElectron), so verify-motion-flow.mjs can drive the built dashboard (dist/) in a
    headless Chrome. Test data only: nothing leaves the page. Loaded before the app's bundle. */
 (() => {
   const now = Date.now();
   const mock = (window.__kfMock = { calls: [], deleted: [], received: [] });
   const history = [
-    { id: "h1", polished_text: "Kaona Flow types this dictation at the cursor.", raw_text: "", timestamp_ms: now - 60000 },
-    { id: "h2", polished_text: "Meeting notes for the Kaona suite review.", raw_text: "", timestamp_ms: now - 120000 },
+    { id: "h1", polished_text: "Kaolu Voice types this dictation at the cursor.", raw_text: "", timestamp_ms: now - 60000 },
+    { id: "h2", polished_text: "Meeting notes for the Kaolu Suite review.", raw_text: "", timestamp_ms: now - 120000 },
     { id: "h3", polished_text: "Reminder to call the studio tomorrow morning.", raw_text: "", timestamp_ms: now - 180000 },
   ].map((h) => Object.assign({ created_at: "", mode: "dictation", pipeline_mode: "", llm_provider: "", llm_model: "", app_name: "Code", app_exe: "", window_title: "", style_id: "" }, h));
   const lists = {
@@ -16,7 +16,7 @@
       { id: "d3", word: "Uppwind", replacement: "", category: "uppwind", frequency_used: 0 },
     ],
     "/api/snippets": [
-      { id: "s1", trigger_phrase: "my signature", expansion: "Kaona Flow test" },
+      { id: "s1", trigger_phrase: "my signature", expansion: "Kaolu Voice test" },
       { id: "s2", trigger_phrase: "my address", expansion: "1 test street" },
     ],
     "/api/notes": [
@@ -35,7 +35,7 @@
       return settings;
     }
     if (path === "/api/status") return { state: "idle", mode: "dictation", engine_pid: 1, audio: {} };
-    if (path === "/api/version") return { version: "2.6.1", up_to_date: true };
+    if (path === "/api/version") return { version: "2.12.0", up_to_date: true };
     if (method !== "GET") return { ok: true };
     const last = path.split("/").pop() || "";
     return /s$/.test(last) && !/status|settings|stats/.test(last) ? [] : {};
@@ -68,22 +68,26 @@
 
   const clip = {
     items: [
-      { id: "c1", kind: "text", title: "Kaona link from the phone", cloudSynced: true, deviceName: "iPhone", sizeBytes: 120, pinned: false, expired: false },
-      { id: "c2", kind: "text", title: "Shopping list", cloudSynced: true, deviceName: "PC", sizeBytes: 80, pinned: false, expired: false },
-      { id: "c3", kind: "file", title: "studio-plan.pdf", fileName: "studio-plan.pdf", cloudSynced: true, deviceName: "PC", sizeBytes: 4096, pinned: true, expired: false },
+      { id: "c1", kind: "text", title: "Kaona link from the phone", hasLink: true, deviceName: "iPhone", sizeBytes: 120, pinned: false, expired: false },
+      { id: "c2", kind: "text", title: "Shopping list", hasLink: true, deviceName: "PC", sizeBytes: 80, pinned: false, expired: false },
+      { id: "c3", kind: "file", title: "studio-plan.pdf", fileName: "studio-plan.pdf", hasLink: true, deviceName: "PC", sizeBytes: 4096, pinned: true, expired: false },
     ],
     upd: [],
     rec: [],
   };
-  const st = () => ({ ok: true, lanHubEnabled: true, hubRunning: true, broadcastDeviceName: false, defaultExpiry: "7d", strictLocal: false, syncKeyLocked: false,
-    hub: { lanIp: "192.0.2.10", lanPort: 18770, peers: [{ id: "p1", deviceName: "iPhone", platform: "ios", sameKaonaId: true }], qrSvg: "", iphoneQrSvg: "" },
+  const st = () => ({ ok: true, lanHubEnabled: true, hubRunning: true, broadcastDeviceName: false, defaultExpiry: "7d",
+    hub: { lanIp: "192.0.2.10", lanPort: 18770, peers: [{ id: "p1", deviceName: "iPhone", platform: "ios", sameKaonaId: true }], qrSvg: "" },
     items: clip.items.map((x) => Object.assign({}, x)) });
   const later = (v, ms = 300) => new Promise((r) => setTimeout(() => r(v), ms));
-  const noop = () => () => {};
+  // anything not listed below: a function whose answer is an unsubscribe function that can also be awaited;
+  // read as a group (updates.onReady, shortcuts.onFire...), each of its members is that same function
+  const noop = () => Object.assign(() => {}, { then: (ok) => Promise.resolve(null).then(ok), catch: () => {} });
+  const unknown = new Proxy(noop, { get: (o, k) => (k in o ? o[k] : noop) });
   mock.receive = (deviceName = "iPhone") => clip.rec.forEach((cb) => cb({ count: 1, deviceName }));
   const bridge = {
     windowsStore: false,
     getEngineToken: () => "test",
+    windowPrefs: { get: async () => null, set: async () => null },
     engineSetup: { getState: async () => "ready", start: async () => "ready" },
     clipboard: {
       getState: async () => st(),
@@ -97,11 +101,10 @@
       togglePin: async (id) => { const it = clip.items.find((x) => x.id === id); if (it) it.pinned = !it.pinned; return { ok: true }; },
       copyLink: () => later({ ok: true }),
       sendToPeer: () => later({ ok: true }, 500),
-      syncCloud: async () => ({ ok: true, importedCount: 0 }),
       onUpdated: (cb) => { clip.upd.push(cb); return () => {}; },
       onReceived: (cb) => { clip.rec.push(cb); return () => {}; },
     },
   };
-  window.kaonaElectron = new Proxy(bridge, { get: (o, k) => (k in o ? o[k] : noop) });
+  window.kaonaElectron = new Proxy(bridge, { get: (o, k) => (k in o ? o[k] : unknown) });
   try { localStorage.setItem("kaona:locale", "en"); localStorage.setItem("kaona_ui_language", "en"); } catch (e) { /* private */ }
 })();

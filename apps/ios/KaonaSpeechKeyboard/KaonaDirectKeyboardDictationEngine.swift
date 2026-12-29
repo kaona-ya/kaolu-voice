@@ -10,7 +10,7 @@ import WebKit
 ///
 /// iOS refuses `AVAudioSession` recording inside a keyboard extension (the extension has no entitlement
 /// to record audio), so the microphone is opened through `getUserMedia` in a hidden `WKWebView`: WebKit's
-/// media process does the capture under Kaona Flow's own microphone permission (iOS 26+, Full Access).
+/// media process does the capture under Kaolu Voice's own microphone permission (iOS 26+, Full Access).
 /// The page streams 16-bit PCM back to native code, which keeps a bounded 16 kHz copy for Whisper and
 /// feeds Apple Speech for live partials when it is already authorized.
 /// The capture web view and its page script are adapted from Hex's iPhone keyboard
@@ -33,6 +33,9 @@ import WebKit
 ///   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 ///   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ///
+/// WebKit's audio session never mixes with others and has no setting for it: music stops while it records. The
+/// keyboard doesn't open the app for that, which would take the person away from what they are doing.
+///
 /// Starting is asynchronous: `start` only says whether a capture could be requested. Audio is flowing
 /// once `onCaptureStarted` fires; `onStartFailed` fires instead when it never does, with the reason, so
 /// the coordinator can fall back to opening the app.
@@ -43,6 +46,17 @@ public final class KaonaDirectKeyboardDictationEngine {
         case starting
         /// Nothing was started; the reason says why (old iOS, no Full Access, microphone denied, memory).
         case unavailable(String)
+    }
+
+    /// What was heard, once the microphone is closed.
+    struct Recording {
+        let samples: [Int16]
+        let peak: Double
+        let partial: String
+
+        /// Long and loud enough for an engine to hear something.
+        var hasSound: Bool { samples.count >= 4_800 && peak >= 0.004 }
+        var isEmpty: Bool { partial.isEmpty && !hasSound }
     }
 
     private enum Phase {
@@ -89,9 +103,17 @@ public final class KaonaDirectKeyboardDictationEngine {
     private var recognitionTask: SFSpeechRecognitionTask?
     private var latestPartialText: String = ""
     private var pendingLanguage: KaonaUILanguage = .fr
+    /// Started in a password field: Apple's recognition stays on this iPhone, or doesn't run.
+    private var pendingIsPrivate = false
+    /// Apple's recognition listened to the last recording.
+    private var phoneListened = false
     private var didReportUnexpectedEnd = false
     /// What the last `stopAndFinalize` did, step by step: the reason behind an empty result.
     public private(set) var lastFinalizeReport: String = ""
+    /// The last `transcribe` had sound to send, and no engine answered.
+    private(set) var lastWasUnheard = false
+    /// The last `transcribe` had sound to send, and neither this iPhone nor the computer could listen to it.
+    private(set) var lastHadNoEngine = false
     /// The microphone the page opened and its sample rate, for diagnostics.
     public private(set) var lastCaptureDescription: String = ""
 
@@ -112,7 +134,8 @@ public final class KaonaDirectKeyboardDictationEngine {
         in hostView: UIView?,
         hasFullAccess: Bool,
         language: KaonaUILanguage,
-        useBluetoothHFP: Bool
+        useBluetoothHFP: Bool,
+        isPrivate: Bool
     ) -> StartResult {
         guard Self.isSupportedOnThisOS else { return .unavailable("ios_below_26") }
         // Strict no-network mode: no in-keyboard capture web view at all; the app dictates on the
@@ -135,6 +158,8 @@ public final class KaonaDirectKeyboardDictationEngine {
         let gen = generation
         resetBuffers()
         pendingLanguage = language
+        pendingIsPrivate = isPrivate
+        phoneListened = false
         phase = .starting
 
         let web = capture ?? KaonaKeyboardWebCapture(host: hostView)
@@ -273,9 +298,10 @@ public final class KaonaDirectKeyboardDictationEngine {
               rec.isAvailable else { return }
 
         let req = SFSpeechAudioBufferRecognitionRequest()
-        // Strict no-network mode: on-device only, or no live partials (start() already refuses in
-        // strict mode; this covers a switch made while the keyboard is open).
-        guard KaonaNetworkGate.applyRecognitionPolicy(to: req, recognizer: rec) else { return }
+        // A password, or strict no-network mode: on-device only, or no live partials (start() already
+        // refuses in strict mode; this covers a switch made while the keyboard is open).
+        guard KaonaNetworkGate.applyRecognitionPolicy(to: req, recognizer: rec, onDeviceOnly: pendingIsPrivate) else { return }
+        phoneListened = true
         req.shouldReportPartialResults = true
         req.addsPunctuation = true
         var vocab = KaonaSharedConfig.builtInContextualVocabulary
@@ -298,7 +324,8 @@ public final class KaonaDirectKeyboardDictationEngine {
                 guard let self = self, self.generation == gen else { return }
                 guard case .recording = self.phase else { return }
                 self.latestPartialText = text
-                self.onLivePartial?(text)
+                // The words of a password come only at the end, from `transcribe`.
+                if !self.pendingIsPrivate { self.onLivePartial?(text) }
             }
         }
     }
@@ -365,22 +392,35 @@ public final class KaonaDirectKeyboardDictationEngine {
         pcmSamples16k.append(contentsOf: UnsafeBufferPointer(start: int16Ptr, count: min(nOut, remaining)))
     }
 
-    public func stopAndFinalize(
+    /// Closes the microphone and gives what was heard, or nil when it never opened.
+    func stop() -> Recording? {
+        defer { stopInternal() }
+        guard case .recording = phase else { return nil }
+        return Recording(
+            samples: pcmSamples16k,
+            peak: peakObservedLevel,
+            partial: latestPartialText.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+
+    func transcribe(
+        _ recording: Recording?,
         beforeText: String,
         afterText: String?,
         insertRawOnly: Bool,
-        language: KaonaUILanguage
+        language: KaonaUILanguage,
+        isPrivate: Bool
     ) async -> String {
-        guard case .recording = phase else {
-            // Stopped before the microphone opened: nothing was heard.
-            stopInternal()
+        lastWasUnheard = false
+        lastHadNoEngine = false
+        guard let recording = recording else {
             lastFinalizeReport = "stopped before the microphone opened"
             return ""
         }
-        let partialSnapshot = latestPartialText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pcmSnapshot = pcmSamples16k
-        let peak = peakObservedLevel
-        stopInternal()
+        let partialSnapshot = recording.partial
+        let pcmSnapshot = recording.samples
+        let peak = recording.peak
+        var answered = false
 
         let speechStatus: String
         switch SFSpeechRecognizer.authorizationStatus() {
@@ -394,7 +434,8 @@ public final class KaonaDirectKeyboardDictationEngine {
             String(format: "audio=%.1fs", Double(pcmSnapshot.count) / 16_000.0),
             String(format: "peak=%.3f", peak),
             "speech=\(speechStatus)",
-            "partial=\(partialSnapshot.count)c"
+            // The report is kept: it does not say how long a password is.
+            isPrivate ? "partial=private" : "partial=\(partialSnapshot.count)c"
         ]
         defer { lastFinalizeReport = report.joined(separator: " ") }
 
@@ -410,18 +451,20 @@ public final class KaonaDirectKeyboardDictationEngine {
 
         // Same order as the app's own pipeline for the engines a keyboard can reach: verbatim Whisper
         // first (Groq, then the PC engine), Apple Speech's text last.
-        if pcmSnapshot.count >= 4_800, peak >= 0.004 {
+        if recording.hasSound {
             let trimmed = KaonaSharedConfig.trimLeadingAndTrailingSilence(pcmSnapshot, sampleRate: 16_000)
             let samples = trimmed.count >= 2_400 ? trimmed : pcmSnapshot
             let wavData = Self.encodeWAV16kMono(samples: samples)
 
-            let groqKey = KaonaSharedConfig.groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A password never goes to an AI service, whatever was agreed to in the app.
+            let groqKey = isPrivate ? "" : KaonaSharedConfig.groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if groqKey.isEmpty {
-                report.append("groq=no_key")
+                report.append(isPrivate ? "groq=skipped_private" : "groq=no_key")
             } else {
                 let (transcript, status) = await Self.transcribeWithGroqWhisper(wavData: wavData, apiKey: groqKey, lang: language)
                 report.append("groq=\(status)")
                 if let transcript = transcript {
+                    answered = true
                     let cleaned = KaonaSharedConfig.stripSubtitleHallucinations(transcript)
                     if !cleaned.isEmpty {
                         report.append("used=groq")
@@ -433,9 +476,15 @@ public final class KaonaDirectKeyboardDictationEngine {
             let engineBase = KaonaSharedConfig.engineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             if engineBase.isEmpty {
                 report.append("pc=not_paired")
+            } else if isPrivate, await !KaonaGatewaySigner.keepsNothingOfPrivateDictations(base: engineBase) {
+                // A password only goes through a computer that keeps nothing of it.
+                report.append("pc=skipped_private")
             } else if let url = URL(string: "\(engineBase)/api/mobile/transcribe") {
-                let (transcript, status) = await Self.transcribeWithPCEngine(wavData: wavData, url: url, lang: language)
+                let (transcript, status) = await Self.transcribeWithPCEngine(
+                    wavData: wavData, url: url, lang: language, isPrivate: isPrivate
+                )
                 report.append("pc=\(status)")
+                answered = answered || status == "ok_empty"
                 if let transcript = transcript {
                     let cleaned = KaonaSharedConfig.stripSubtitleHallucinations(transcript)
                     if !cleaned.isEmpty {
@@ -453,6 +502,8 @@ public final class KaonaDirectKeyboardDictationEngine {
             return formatted(partialSnapshot)
         }
         report.append("used=none")
+        lastWasUnheard = recording.hasSound && !answered
+        lastHadNoEngine = lastWasUnheard && !phoneListened
         return ""
     }
 
@@ -580,7 +631,8 @@ public final class KaonaDirectKeyboardDictationEngine {
     private static func transcribeWithPCEngine(
         wavData: Data,
         url: URL,
-        lang: KaonaUILanguage
+        lang: KaonaUILanguage,
+        isPrivate: Bool
     ) async -> (String?, String) {
         let b64 = wavData.base64EncodedString()
         var req = URLRequest(url: url)
@@ -591,8 +643,9 @@ public final class KaonaDirectKeyboardDictationEngine {
         let payload: [String: Any] = [
             "audio_wav_base64": b64,
             "raw_text": "",
-            "app_name": "Kaona Keyboard (iPhone)",
-            "language": lang == .fr ? "fr" : "auto"
+            "app_name": "Kaolu Keyboard (iPhone)",
+            "language": lang == .fr ? "fr" : "auto",
+            "private": isPrivate
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         let nonce = KaonaGatewaySigner.sign(&req, path: "/api/mobile/transcribe")

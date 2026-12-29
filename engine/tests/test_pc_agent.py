@@ -79,7 +79,7 @@ class TestPcAgent(unittest.TestCase):
         self.assertIsInstance(targets["available_repos"], list)
 
         formatted = agent.format_prompt_architect(
-            raw_text="Pour Antigravity sur Kaona Speech, il faut corriger la recherche d'emoji walk et ajouter Google Calendar.",
+            raw_text="Pour Antigravity sur Kaolu Voice, il faut corriger la recherche d'emoji walk et ajouter Google Calendar.",
             style="bug_fix",
             agent="antigravity",
             slash_prefix="/plan",

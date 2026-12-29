@@ -3,7 +3,7 @@ import AVFoundation
 import ApplicationServices
 
 // ============================================================================
-// Kaona Speech for macOS — Native Menu Bar + Non-Activating Floating Pill
+// Kaolu Voice for macOS — Native Menu Bar + Non-Activating Floating Pill
 // Transcription on the Mac itself (LocalTranscriber.swift); optional polish by the PC engine.
 // ============================================================================
 
@@ -158,7 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 400),
                            styleMask: [.titled, .closable, .miniaturizable],
                            backing: .buffered, defer: false)
-        win.title = "Kaona Speech"
+        win.title = "Kaolu Voice"
         win.isReleasedWhenClosed = false
         win.delegate = self
 
@@ -177,13 +177,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             iv.heightAnchor.constraint(equalToConstant: 48).isActive = true
             header.addArrangedSubview(iv)
         }
-        let title = NSTextField(labelWithString: "Kaona Speech")
+        let title = NSTextField(labelWithString: "Kaolu Voice")
         title.font = .systemFont(ofSize: 22, weight: .semibold)
         header.addArrangedSubview(title)
         stack.addArrangedSubview(header)
 
         let how = NSTextField(wrappingLabelWithString:
-            "Maintiens la touche Option de droite (ou Option + Espace) pour dicter. Le texte est transcrit sur ce Mac puis collé dans l'app au premier plan. Kaona Speech reste dans la barre des menus.")
+            "Maintiens la touche Option de droite (ou Option + Espace) pour dicter. Le texte est transcrit sur ce Mac puis collé dans l'app au premier plan. Kaolu Voice reste dans la barre des menus.")
         how.preferredMaxLayoutWidth = 390
         stack.addArrangedSubview(how)
 
@@ -214,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let buttons = NSStackView()
         buttons.spacing = 10
         buttons.addArrangedSubview(NSButton(title: "Essayer la dictée", target: self, action: #selector(toggleDictationFromMenu)))
-        buttons.addArrangedSubview(NSButton(title: "Quitter Kaona Speech", target: self, action: #selector(quitApp)))
+        buttons.addArrangedSubview(NSButton(title: "Quitter Kaolu Voice", target: self, action: #selector(quitApp)))
         stack.addArrangedSubview(buttons)
 
         let content = NSView()
@@ -298,14 +298,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 button.title = "◉ Kaona"
             }
-            button.toolTip = "Kaona Speech — Maintenir Option Droite (ou Option+Espace) pour dicter"
+            button.toolTip = "Kaolu Voice — Maintenir Option Droite (ou Option+Espace) pour dicter"
         }
 
         let menu = NSMenu()
-        let titleItem = NSMenuItem(title: "Kaona Speech (macOS)", action: nil, keyEquivalent: "")
+        let titleItem = NSMenuItem(title: "Kaolu Voice (macOS)", action: nil, keyEquivalent: "")
         titleItem.isEnabled = false
         menu.addItem(titleItem)
-        menu.addItem(NSMenuItem(title: "Ouvrir la fenêtre Kaona Speech…", action: #selector(showHomeWindow), keyEquivalent: "o"))
+        menu.addItem(NSMenuItem(title: "Ouvrir la fenêtre Kaolu Voice…", action: #selector(showHomeWindow), keyEquivalent: "o"))
         menu.addItem(NSMenuItem.separator())
 
         let toggleItem = NSMenuItem(title: "Démarrer / Arrêter la dictée (Option Droite)", action: #selector(toggleDictationFromMenu), keyEquivalent: " ")
@@ -330,7 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(configItem)
 
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "Quitter Kaona Speech", action: #selector(quitApp), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quitter Kaolu Voice", action: #selector(quitApp), keyEquivalent: "q"))
         statusItem.menu = menu
     }
 
@@ -564,8 +564,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettingsWindow() {
         let alert = NSAlert()
-        alert.messageText = "Kaona Speech — Serveur Moteur IA"
-        alert.informativeText = "URL du serveur Kaona Speech (PC sur LAN ou Tailscale) :"
+        alert.messageText = "Kaolu Voice — Serveur Moteur IA"
+        alert.informativeText = "URL du serveur Kaolu Voice (PC sur LAN ou Tailscale) :"
         alert.addButton(withTitle: "Enregistrer")
         alert.addButton(withTitle: "Annuler")
 

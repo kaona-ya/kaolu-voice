@@ -1,4 +1,4 @@
-// Microsoft Store (MSIX) build of Kaona Flow: package identity, Store assets and the guards
+// Microsoft Store (MSIX) build of Kaolu Voice: package identity, Store assets and the guards
 // that keep the Store build off kaona-api, the UIPI bridge and the Startup folder.
 // `npm test` runs it; engine/tests/test_windows_store.py
 // covers the engine side.
@@ -22,14 +22,14 @@ test("appx: Kaonaya.KaonaFlow by Kaonaya, runFullTrust only, no auto-launch", ()
   const a = pkg.build.appx;
   assert.equal(a.identityName, "Kaonaya.KaonaFlow");
   assert.equal(a.applicationId, "KaonaFlow");
-  assert.equal(a.displayName, "Kaona Flow");
+  assert.equal(a.displayName, "Kaolu Voice");
   assert.equal(a.publisher, "CN=Kaonaya");
   assert.equal(a.publisherDisplayName, "Kaonaya");
   assert.deepEqual(a.capabilities, ["runFullTrust"]);
   assert.equal(a.addAutoLaunchExtension, false);
   assert.match(a.artifactName, /_x64\.msix$/);
   // The prepackaged app's exe keeps its historic name.
-  assert.equal(pkg.build.win.executableName, "Kaona Speech");
+  assert.equal(pkg.build.win.executableName, "Kaolu Voice");
   assert.match(pkg.scripts["dist:msix"], /build_win_release\.ps1 -SkipInstaller -SkipZip && node scripts\/build-msix\.mjs$/);
 });
 

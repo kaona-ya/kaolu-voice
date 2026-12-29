@@ -1,4 +1,4 @@
-// Kaona Flow's glue for kaona-lan/1 (electron/lan/, shared with Kaona Files): the clipboard items
+// Kaolu Voice's glue for kaona-lan/1 (electron/lan/, shared with Kaolu Files): the clipboard items
 // sent from one computer to another.
 //
 // - Nothing listens until the person turns local network sharing on in the Clipboard tab; then the
@@ -15,6 +15,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
+const BRAND = require("./brand.json");
 const { LanNode } = require("./lan/node.cjs");
 const { loadIdentity, PeerStore } = require("./lan/store.cjs");
 const { deviceIdShort } = require("./lan/x509.cjs");
@@ -64,7 +65,7 @@ function buildPairDialogOptions(req, lang) {
   const s = pairStrings(lang);
   return {
     type: "question",
-    title: "Kaona Flow",
+    title: BRAND.app,
     message: fill(s.title, { id: req.peerShortId }),
     detail: `${s.code} : ${groupCode(req.code)}\n\n${s.checkCode}\n\n${s.after}`,
     buttons: [s.refuse, s.pair],
@@ -79,7 +80,7 @@ function buildRevokeDialogOptions(peer, lang) {
   const s = pairStrings(lang);
   return {
     type: "warning",
-    title: "Kaona Flow",
+    title: BRAND.app,
     message: fill(s.revoke, { name: displaySafe(peer.nickname, 60) }),
     detail: s.revokeDetail,
     buttons: [s.cancel, s.remove],
@@ -161,7 +162,7 @@ function createFlowLan({
           identity,
           peers,
           // no host name on the wire: the name shown for a peer is chosen locally
-          deviceName: "Kaona Flow",
+          deviceName: BRAND.app,
           platform: PLATFORM,
           hooks: { confirmPairing, consentOffer, isProtected: () => false },
           limits,
@@ -191,7 +192,7 @@ function createFlowLan({
     // the nickname is chosen here, never taken from the peer
     return { accept: true, nickname: `${s(req.platform)} ${req.peerShortId}` };
   }
-  const s = (platform) => ({ windows: "PC", macos: "Mac", linux: "Linux" }[platform] || "Kaona");
+  const s = (platform) => ({ windows: "PC", macos: "Mac", linux: "Linux" }[platform] || BRAND.app);
 
   async function consentOffer(summary) {
     if (summary.dirs > 0 || summary.files < 1 || summary.files > MAX_FILES) return { accept: false };

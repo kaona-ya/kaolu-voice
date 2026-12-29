@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Generates a complete, clean Xcode 15/16/27 project (`KaonaSpeech.xcodeproj/project.pbxproj`)
-for Kaona Speech iOS v3.7.0 (Build 28) containing:
+for Kaolu Voice iOS v3.7.0 (Build 28) containing:
   1. `KaonaSpeechApp` (iOS Main App with FlowAudioDaemon + Translate/Camera Lens + Conference Mode + Dis Kaona Agent + Local A18 Pro Models + Continuity Mic + Dynamic Island)
   2. `KaonaSpeechKeyboard` (French AZERTY Keyboard + Smart Reply + QuickPath Glide)
   3. `KaonaSpeechWidgets` (Dynamic Island Live Activity + Lock/Home Widgets + iOS 18 Control Center Controls)
@@ -21,8 +21,10 @@ XCODEPROJ.mkdir(parents=True, exist_ok=True)
 ASSETS = ROOT / "Assets.xcassets"
 APPICON = ASSETS / "AppIcon.appiconset"
 ORBSOFT = ASSETS / "OrbSoft.imageset"
+APPLOGO = ASSETS / "AppLogo.imageset"
 APPICON.mkdir(parents=True, exist_ok=True)
 ORBSOFT.mkdir(parents=True, exist_ok=True)
+APPLOGO.mkdir(parents=True, exist_ok=True)
 
 ASSETS.joinpath("Contents.json").write_text(
     json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2), encoding="utf-8"
@@ -30,6 +32,9 @@ ASSETS.joinpath("Contents.json").write_text(
 
 if (ROOT / "orb-soft.png").exists():
     shutil.copyfile(ROOT / "orb-soft.png", ORBSOFT / "orb-soft.png")
+
+if (ROOT / "app-logo.png").exists():
+    shutil.copyfile(ROOT / "app-logo.png", APPLOGO / "app-logo.png")
 
 if (ROOT / "app-icon-light.png").exists():
     shutil.copyfile(ROOT / "app-icon-light.png", APPICON / "AppIcon-1024.png")
@@ -55,6 +60,21 @@ APPICON.joinpath("Contents.json").write_text(
     encoding="utf-8",
 )
 
+APPLOGO.joinpath("Contents.json").write_text(
+    json.dumps(
+        {
+            "images": [
+                {"idiom": "universal", "scale": "1x"},
+                {"idiom": "universal", "scale": "2x"},
+                {"filename": "app-logo.png", "idiom": "universal", "scale": "3x"},
+            ],
+            "info": {"author": "xcode", "version": 1},
+        },
+        indent=2,
+    ),
+    encoding="utf-8",
+)
+
 ORBSOFT.joinpath("Contents.json").write_text(
     json.dumps(
         {
@@ -70,7 +90,7 @@ ORBSOFT.joinpath("Contents.json").write_text(
     encoding="utf-8",
 )
 
-pbxproj = """// !$*UTF8*$!
+pbxproj = r"""// !$*UTF8*$!
 {
 	archiveVersion = 1;
 	classes = {
@@ -80,6 +100,13 @@ pbxproj = """// !$*UTF8*$!
 
 /* Begin PBXBuildFile section */
 		A1000001 /* KaonaSharedConfig.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000001 /* KaonaSharedConfig.swift */; };
+		A1000062 /* KaonaInstallMark.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000040 /* KaonaInstallMark.swift */; };
+		A1000065 /* KaonaSoundHandover.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000043 /* KaonaSoundHandover.swift */; };
+		A1000066 /* KaonaVoiceMeter.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000044 /* KaonaVoiceMeter.swift */; };
+		A1000067 /* KaonaVoiceLight.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000045 /* KaonaVoiceLight.swift */; };
+		A1000068 /* KaonaVoiceLight.metal in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000046 /* KaonaVoiceLight.metal */; };
+		A1000063 /* KaonaClosingRule.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000041 /* KaonaClosingRule.swift */; };
+		A1000064 /* KaonaClosingLog.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000042 /* KaonaClosingLog.swift */; };
 		A1000002 /* FlowAudioDaemon.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000002 /* FlowAudioDaemon.swift */; };
 		A1000003 /* KaonaSpeechApp.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000003 /* KaonaSpeechApp.swift */; };
 		A1000004 /* Assets.xcassets in Resources (App) */ = {isa = PBXBuildFile; fileRef = F1000005 /* Assets.xcassets */; };
@@ -109,6 +136,7 @@ pbxproj = """// !$*UTF8*$!
 		A1000028 /* KaonaAssistantAgent.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000021 /* KaonaAssistantAgent.swift */; };
 		A1000029 /* KaonaTranslateStudio.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000022 /* KaonaTranslateStudio.swift */; };
 		A100004A /* KaonaOfflineTranslation.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000036 /* KaonaOfflineTranslation.swift */; };
+		A1000090 /* KaonaMobileUI.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000090 /* KaonaMobileUI.swift */; };
 		A1000030 /* KaonaConferenceStudio.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000023 /* KaonaConferenceStudio.swift */; };
 		A1000031 /* KaonaLiveActivityAttributes.swift in Sources (Keyboard) */ = {isa = PBXBuildFile; fileRef = F1000012 /* KaonaLiveActivityAttributes.swift */; };
 		A1000032 /* KaonaPogoSearchCatalog.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000024 /* KaonaPogoSearchCatalog.swift */; };
@@ -121,10 +149,15 @@ pbxproj = """// !$*UTF8*$!
 		A1000039 /* KaonaEmojiCatalog.swift in Sources (Keyboard) */ = {isa = PBXBuildFile; fileRef = F1000027 /* KaonaEmojiCatalog.swift */; };
 		A1000040 /* KaonaCalendarRemindersBridge.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000028 /* KaonaCalendarRemindersBridge.swift */; };
 		A1000041 /* KaonaPromptArchitectStudio.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000029 /* KaonaPromptArchitectStudio.swift */; };
+		A1000058 /* KaonaSyncRules.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000039 /* KaonaSyncRules.swift */; };
+		A1000059 /* KaonaSyncRules.swift in Sources (Keyboard) */ = {isa = PBXBuildFile; fileRef = F1000039 /* KaonaSyncRules.swift */; };
+		A1000060 /* KaonaSyncRules.swift in Sources (Widgets) */ = {isa = PBXBuildFile; fileRef = F1000039 /* KaonaSyncRules.swift */; };
+		A1000061 /* KaonaSyncRules.swift in Sources (Share) */ = {isa = PBXBuildFile; fileRef = F1000039 /* KaonaSyncRules.swift */; };
 		A1000042 /* KaonaIdClient.swift in Sources (Keyboard) */ = {isa = PBXBuildFile; fileRef = F1000010 /* KaonaIdClient.swift */; };
 		A1000043 /* KaonaClipboardVaultStore.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000030 /* KaonaClipboardVaultStore.swift */; };
 		A1000044 /* KaonaClipboardVaultStore.swift in Sources (Keyboard) */ = {isa = PBXBuildFile; fileRef = F1000030 /* KaonaClipboardVaultStore.swift */; };
 		A1000045 /* KaonaDirectKeyboardDictationEngine.swift in Sources (Keyboard) */ = {isa = PBXBuildFile; fileRef = F1000031 /* KaonaDirectKeyboardDictationEngine.swift */; };
+		A1000070 /* KaonaDictationRule.swift in Sources (Keyboard) */ = {isa = PBXBuildFile; fileRef = F1000050 /* KaonaDictationRule.swift */; };
 		A1000054 /* KaonaGeminiRequest.swift in Sources (App) */ = {isa = PBXBuildFile; fileRef = F1000037 /* KaonaGeminiRequest.swift */; };
 		A1000055 /* KaonaGeminiRequest.swift in Sources (Keyboard) */ = {isa = PBXBuildFile; fileRef = F1000037 /* KaonaGeminiRequest.swift */; };
 		A1000056 /* KaonaGeminiRequest.swift in Sources (Share) */ = {isa = PBXBuildFile; fileRef = F1000037 /* KaonaGeminiRequest.swift */; };
@@ -181,6 +214,13 @@ pbxproj = """// !$*UTF8*$!
 
 /* Begin PBXFileReference section */
 		F1000001 /* KaonaSharedConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/KaonaSharedConfig.swift; sourceTree = "<group>"; };
+		F1000040 /* KaonaInstallMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaInstallMark.swift; sourceTree = "<group>"; };
+		F1000043 /* KaonaSoundHandover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaSoundHandover.swift; sourceTree = "<group>"; };
+		F1000044 /* KaonaVoiceMeter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaVoiceMeter.swift; sourceTree = "<group>"; };
+		F1000045 /* KaonaVoiceLight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaVoiceLight.swift; sourceTree = "<group>"; };
+		F1000046 /* KaonaVoiceLight.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = KaonaSpeechApp/KaonaVoiceLight.metal; sourceTree = "<group>"; };
+		F1000041 /* KaonaClosingRule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaClosingRule.swift; sourceTree = "<group>"; };
+		F1000042 /* KaonaClosingLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaClosingLog.swift; sourceTree = "<group>"; };
 		F1000002 /* FlowAudioDaemon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/FlowAudioDaemon.swift; sourceTree = "<group>"; };
 		F1000003 /* KaonaSpeechApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaSpeechApp.swift; sourceTree = "<group>"; };
 		F1000004 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechKeyboard/KeyboardViewController.swift; sourceTree = "<group>"; };
@@ -189,6 +229,7 @@ pbxproj = """// !$*UTF8*$!
 		F1000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = KaonaSpeechKeyboard/Info.plist; sourceTree = "<group>"; };
 		F1000008 /* KaonaSpeech.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KaonaSpeech.entitlements; sourceTree = "<group>"; };
 		F1000009 /* KaonaLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/KaonaLocalization.swift; sourceTree = "<group>"; };
+		F1000039 /* KaonaSyncRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/KaonaSyncRules.swift; sourceTree = "<group>"; };
 		F1000010 /* KaonaIdClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/KaonaIdClient.swift; sourceTree = "<group>"; };
 		F1000011 /* KaonaFrenchTypingEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechKeyboard/KaonaFrenchTypingEngine.swift; sourceTree = "<group>"; };
 		F1000012 /* KaonaLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/KaonaLiveActivityAttributes.swift; sourceTree = "<group>"; };
@@ -204,6 +245,7 @@ pbxproj = """// !$*UTF8*$!
 		F1000021 /* KaonaAssistantAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaAssistantAgent.swift; sourceTree = "<group>"; };
 		F1000022 /* KaonaTranslateStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaTranslateStudio.swift; sourceTree = "<group>"; };
 		F1000036 /* KaonaOfflineTranslation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaOfflineTranslation.swift; sourceTree = "<group>"; };
+		F1000090 /* KaonaMobileUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaMobileUI.swift; sourceTree = "<group>"; };
 		F1000023 /* KaonaConferenceStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaConferenceStudio.swift; sourceTree = "<group>"; };
 		F1000024 /* KaonaPogoSearchCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/KaonaPogoSearchCatalog.swift; sourceTree = "<group>"; };
 		F1000025 /* KaonaPogoVectorIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/KaonaPogoVectorIcons.swift; sourceTree = "<group>"; };
@@ -213,6 +255,7 @@ pbxproj = """// !$*UTF8*$!
 		F1000029 /* KaonaPromptArchitectStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechApp/KaonaPromptArchitectStudio.swift; sourceTree = "<group>"; };
 		F1000030 /* KaonaClipboardVaultStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/KaonaClipboardVaultStore.swift; sourceTree = "<group>"; };
 		F1000031 /* KaonaDirectKeyboardDictationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechKeyboard/KaonaDirectKeyboardDictationEngine.swift; sourceTree = "<group>"; };
+		F1000050 /* KaonaDictationRule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaonaSpeechKeyboard/KaonaDictationRule.swift; sourceTree = "<group>"; };
 		F1000037 /* KaonaGeminiRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/KaonaGeminiRequest.swift; sourceTree = "<group>"; };
 		F1000038 /* KaonaNetworkGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/KaonaNetworkGate.swift; sourceTree = "<group>"; };
 		F1000032 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = KaonaSpeechApp/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -279,18 +322,28 @@ pbxproj = """// !$*UTF8*$!
 				F1000028 /* KaonaCalendarRemindersBridge.swift */,
 				F1000030 /* KaonaClipboardVaultStore.swift */,
 				F1000010 /* KaonaIdClient.swift */,
+				F1000039 /* KaonaSyncRules.swift */,
 				F1000012 /* KaonaLiveActivityAttributes.swift */,
 				F1000013 /* KaonaLocalModelManager.swift */,
 				F1000021 /* KaonaAssistantAgent.swift */,
 				F1000022 /* KaonaTranslateStudio.swift */,
 				F1000036 /* KaonaOfflineTranslation.swift */,
+				F1000090 /* KaonaMobileUI.swift */,
 				F1000023 /* KaonaConferenceStudio.swift */,
 				F1000029 /* KaonaPromptArchitectStudio.swift */,
+				F1000040 /* KaonaInstallMark.swift */,
+				F1000043 /* KaonaSoundHandover.swift */,
+				F1000044 /* KaonaVoiceMeter.swift */,
+				F1000045 /* KaonaVoiceLight.swift */,
+				F1000046 /* KaonaVoiceLight.metal */,
+				F1000041 /* KaonaClosingRule.swift */,
+				F1000042 /* KaonaClosingLog.swift */,
 				F1000002 /* FlowAudioDaemon.swift */,
 				F1000003 /* KaonaSpeechApp.swift */,
 				F1000011 /* KaonaFrenchTypingEngine.swift */,
 				F1000014 /* KaonaSmartReplyEngine.swift */,
 				F1000031 /* KaonaDirectKeyboardDictationEngine.swift */,
+				F1000050 /* KaonaDictationRule.swift */,
 				F1000004 /* KeyboardViewController.swift */,
 				F1000015 /* KaonaWidgetsBundle.swift */,
 				F1000017 /* ShareViewController.swift */,
@@ -334,6 +387,7 @@ pbxproj = """// !$*UTF8*$!
 				FW100001 /* Frameworks */,
 				RP100001 /* Resources */,
 				E1000001 /* Embed App Extensions */,
+				SS100001 /* Admin URL scheme (non App Store builds) */,
 			);
 			buildRules = (
 			);
@@ -507,6 +561,28 @@ pbxproj = """// !$*UTF8*$!
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		SS100001 /* Admin URL scheme (non App Store builds) */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Admin URL scheme (non App Store builds)";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "case \"$SWIFT_ACTIVE_COMPILATION_CONDITIONS\" in *KAONA_APP_STORE*) exit 0;; esac\nPLIST=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\n/usr/libexec/PlistBuddy -c \"Print :LSApplicationQueriesSchemes\" \"$PLIST\" | grep -qx \"    pokemongo\" || /usr/libexec/PlistBuddy -c \"Add :LSApplicationQueriesSchemes: string pokemongo\" \"$PLIST\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		SP100001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -515,6 +591,7 @@ pbxproj = """// !$*UTF8*$!
 				A1000054 /* KaonaGeminiRequest.swift in Sources (App) */,
 				A1000050 /* KaonaNetworkGate.swift in Sources (App) */,
 				A1000001 /* KaonaSharedConfig.swift in Sources (App) */,
+				A1000058 /* KaonaSyncRules.swift in Sources (App) */,
 				A1000009 /* KaonaLocalization.swift in Sources (App) */,
 				A1000034 /* KaonaPogoVectorIcons.swift in Sources (App) */,
 				A1000032 /* KaonaPogoSearchCatalog.swift in Sources (App) */,
@@ -528,8 +605,16 @@ pbxproj = """// !$*UTF8*$!
 				A1000028 /* KaonaAssistantAgent.swift in Sources (App) */,
 				A1000029 /* KaonaTranslateStudio.swift in Sources (App) */,
 				A100004A /* KaonaOfflineTranslation.swift in Sources (App) */,
+				A1000090 /* KaonaMobileUI.swift in Sources (App) */,
 				A1000030 /* KaonaConferenceStudio.swift in Sources (App) */,
 				A1000041 /* KaonaPromptArchitectStudio.swift in Sources (App) */,
+				A1000062 /* KaonaInstallMark.swift in Sources (App) */,
+				A1000065 /* KaonaSoundHandover.swift in Sources (App) */,
+				A1000066 /* KaonaVoiceMeter.swift in Sources (App) */,
+				A1000067 /* KaonaVoiceLight.swift in Sources (App) */,
+				A1000068 /* KaonaVoiceLight.metal in Sources (App) */,
+				A1000063 /* KaonaClosingRule.swift in Sources (App) */,
+				A1000064 /* KaonaClosingLog.swift in Sources (App) */,
 				A1000002 /* FlowAudioDaemon.swift in Sources (App) */,
 				A1000003 /* KaonaSpeechApp.swift in Sources (App) */,
 			);
@@ -542,6 +627,7 @@ pbxproj = """// !$*UTF8*$!
 				A1000055 /* KaonaGeminiRequest.swift in Sources (Keyboard) */,
 				A1000051 /* KaonaNetworkGate.swift in Sources (Keyboard) */,
 				A1000005 /* KaonaSharedConfig.swift in Sources (Keyboard) */,
+				A1000059 /* KaonaSyncRules.swift in Sources (Keyboard) */,
 				A1000010 /* KaonaLocalization.swift in Sources (Keyboard) */,
 				A1000035 /* KaonaPogoVectorIcons.swift in Sources (Keyboard) */,
 				A1000033 /* KaonaPogoSearchCatalog.swift in Sources (Keyboard) */,
@@ -553,6 +639,7 @@ pbxproj = """// !$*UTF8*$!
 				A1000012 /* KaonaFrenchTypingEngine.swift in Sources (Keyboard) */,
 				A1000015 /* KaonaSmartReplyEngine.swift in Sources (Keyboard) */,
 				A1000045 /* KaonaDirectKeyboardDictationEngine.swift in Sources (Keyboard) */,
+				A1000070 /* KaonaDictationRule.swift in Sources (Keyboard) */,
 				A1000006 /* KeyboardViewController.swift in Sources (Keyboard) */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -563,6 +650,7 @@ pbxproj = """// !$*UTF8*$!
 			files = (
 				A1000052 /* KaonaNetworkGate.swift in Sources (Widgets) */,
 				A1000016 /* KaonaSharedConfig.swift in Sources (Widgets) */,
+				A1000060 /* KaonaSyncRules.swift in Sources (Widgets) */,
 				A1000017 /* KaonaLocalization.swift in Sources (Widgets) */,
 				A1000018 /* KaonaLiveActivityAttributes.swift in Sources (Widgets) */,
 				A1000019 /* KaonaWidgetsBundle.swift in Sources (Widgets) */,
@@ -576,6 +664,7 @@ pbxproj = """// !$*UTF8*$!
 				A1000056 /* KaonaGeminiRequest.swift in Sources (Share) */,
 				A1000053 /* KaonaNetworkGate.swift in Sources (Share) */,
 				A1000022 /* KaonaSharedConfig.swift in Sources (Share) */,
+				A1000061 /* KaonaSyncRules.swift in Sources (Share) */,
 				A1000023 /* KaonaLocalization.swift in Sources (Share) */,
 				A1000024 /* ShareViewController.swift in Sources (Share) */,
 			);
@@ -644,14 +733,13 @@ pbxproj = """// !$*UTF8*$!
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = KaonaSpeech.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
-				DEVELOPMENT_TEAM = P5XGV7D886;
+				CURRENT_PROJECT_VERSION = 51;
 				INFOPLIST_FILE = KaonaSpeechApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.10.1;
+				MARKETING_VERSION = 3.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.lucasmoreau.kaonaspeech;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = KAONA_MAIN_APP;
@@ -666,17 +754,16 @@ pbxproj = """// !$*UTF8*$!
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = KaonaSpeech.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
-				DEVELOPMENT_TEAM = P5XGV7D886;
+				CURRENT_PROJECT_VERSION = 51;
 				INFOPLIST_FILE = KaonaSpeechApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.10.1;
+				MARKETING_VERSION = 3.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.lucasmoreau.kaonaspeech;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "KAONA_MAIN_APP KAONA_APP_STORE";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "KAONA_MAIN_APP $(KAONA_STORE_FLAG)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -687,15 +774,14 @@ pbxproj = """// !$*UTF8*$!
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = KaonaSpeech.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
-				DEVELOPMENT_TEAM = P5XGV7D886;
+				CURRENT_PROJECT_VERSION = 51;
 				INFOPLIST_FILE = KaonaSpeechKeyboard/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 3.10.1;
+				MARKETING_VERSION = 3.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.lucasmoreau.kaonaspeech.keyboard;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -709,19 +795,18 @@ pbxproj = """// !$*UTF8*$!
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = KaonaSpeech.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
-				DEVELOPMENT_TEAM = P5XGV7D886;
+				CURRENT_PROJECT_VERSION = 51;
 				INFOPLIST_FILE = KaonaSpeechKeyboard/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 3.10.1;
+				MARKETING_VERSION = 3.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.lucasmoreau.kaonaspeech.keyboard;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = KAONA_APP_STORE;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(KAONA_STORE_FLAG)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -732,15 +817,14 @@ pbxproj = """// !$*UTF8*$!
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = KaonaSpeech.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
-				DEVELOPMENT_TEAM = P5XGV7D886;
+				CURRENT_PROJECT_VERSION = 51;
 				INFOPLIST_FILE = KaonaSpeechWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 3.10.1;
+				MARKETING_VERSION = 3.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.lucasmoreau.kaonaspeech.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -754,19 +838,18 @@ pbxproj = """// !$*UTF8*$!
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = KaonaSpeech.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
-				DEVELOPMENT_TEAM = P5XGV7D886;
+				CURRENT_PROJECT_VERSION = 51;
 				INFOPLIST_FILE = KaonaSpeechWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 3.10.1;
+				MARKETING_VERSION = 3.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.lucasmoreau.kaonaspeech.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = KAONA_APP_STORE;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(KAONA_STORE_FLAG)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -777,15 +860,14 @@ pbxproj = """// !$*UTF8*$!
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = KaonaSpeech.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
-				DEVELOPMENT_TEAM = P5XGV7D886;
+				CURRENT_PROJECT_VERSION = 51;
 				INFOPLIST_FILE = KaonaSpeechShareExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 3.10.1;
+				MARKETING_VERSION = 3.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.lucasmoreau.kaonaspeech.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -799,19 +881,18 @@ pbxproj = """// !$*UTF8*$!
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = KaonaSpeech.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
-				DEVELOPMENT_TEAM = P5XGV7D886;
+				CURRENT_PROJECT_VERSION = 51;
 				INFOPLIST_FILE = KaonaSpeechShareExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 3.10.1;
+				MARKETING_VERSION = 3.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.lucasmoreau.kaonaspeech.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = KAONA_APP_STORE;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(KAONA_STORE_FLAG)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -822,14 +903,13 @@ pbxproj = """// !$*UTF8*$!
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = KaonaSpeech.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
-				DEVELOPMENT_TEAM = P5XGV7D886;
+				CURRENT_PROJECT_VERSION = 51;
 				INFOPLIST_FILE = KaonaSpeechWatch/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.10.1;
+				MARKETING_VERSION = 3.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.lucasmoreau.kaonaspeech.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -845,14 +925,13 @@ pbxproj = """// !$*UTF8*$!
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = KaonaSpeech.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 45;
-				DEVELOPMENT_TEAM = P5XGV7D886;
+				CURRENT_PROJECT_VERSION = 51;
 				INFOPLIST_FILE = KaonaSpeechWatch/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.10.1;
+				MARKETING_VERSION = 3.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.lucasmoreau.kaonaspeech.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;

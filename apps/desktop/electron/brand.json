@@ -1,0 +1,13 @@
+{
+  "brand": "Kaolu",
+  "app": "Kaolu Voice",
+  "slug": "kaolu-voice",
+  "scheme": "kaoluvoice",
+  "folder": "KaoluVoice",
+  "suite": "Kaolu Suite",
+  "signIn": "Kaolu ID",
+  "account": "Kaolu Account",
+  "accountFr": "Compte Kaolu",
+  "publisher": "Kaonaya",
+  "apps": ["Kaolu Player", "Kaolu Voice", "Kaolu Lab", "Kaolu Cam", "Kaolu Files", "Kaolu Capture", "Kaolu Ring"]
+}

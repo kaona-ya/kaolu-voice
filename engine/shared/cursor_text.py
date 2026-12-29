@@ -9,7 +9,7 @@ from engine.brain.lexicon import COMMON_FRENCH_STOPWORDS, FRENCH_GRAMMAR_NON_SUB
 
 # Always-capitalized proper nouns when appearing after a comma or mid-sentence
 ALWAYS_PROPER_NOUNS: Set[str] = {
-    "kaona", "kaonaya", "uppwind", "claude", "antigravity", "tailscale",
+    "kaolu", "kaona", "kaonaya", "uppwind", "claude", "antigravity", "tailscale",
     "pokémon", "pokemon", "pogosphere", "pokéstop", "pokédex",
     "windows", "ubuntu", "linux", "android", "ios", "iphone",
     "apple", "microsoft", "google", "gemini", "deepseek", "openai", "chatgpt",
@@ -31,7 +31,7 @@ def format_text_for_cursor_context(
     Solves:
       1. Missing space when dictating right after a period, comma, or word ('Bonjour.|Comment' -> 'Bonjour. Comment')
       2. Extra double space when the cursor already follows a space ('Bonjour. |Comment' -> 'Bonjour. Comment')
-      3. Mid-sentence continuation after a comma or word ('sur Kaona Speech, |Attention' -> 'sur Kaona Speech, attention')
+      3. Mid-sentence continuation after a comma or word ('sur Kaolu Voice, |Attention' -> 'sur Kaolu Voice, attention')
       4. Missing trailing space when inserting before an existing sentence ('|À mon retour' -> 'Mais c'est subjectif. À mon retour')
       5. Duplicate punctuation when inserting right before an existing period ('Voici un test|.' -> 'Voici un test')
     """

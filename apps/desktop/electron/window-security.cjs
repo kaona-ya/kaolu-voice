@@ -1,5 +1,5 @@
 // Window and IPC lock-down for an Electron app whose windows only ever show
-// its own local pages. Written without any dependency on Kaona Wheel: Kaona
+// its own local pages. Written without any dependency on Kaolu Ring: Kaona
 // Capture, Flow and Files can copy this single file as is (Node built-ins
 // only, Electron objects passed in). Tested in kaona-wheel/scripts/check.mts
 // (section 4i).

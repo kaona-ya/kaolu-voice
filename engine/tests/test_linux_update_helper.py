@@ -3,7 +3,7 @@
 The engine used to run "pkexec dpkg -i <file>" on a .deb kept in a folder of the user's account:
 a program of that account could swap the file after the checks and get root through its
 maintainer scripts. Now pkexec only starts installer/linux/install-update.py (shipped as
-/usr/lib/kaona-speech/install-update), which copies the file once into a root-only folder and
+/usr/lib/kaolu-voice/install-update), which copies the file once into a root-only folder and
 checks SHA-256, Ed25519 signature, package, version and architecture on that copy.
 
 These tests run without root: dpkg is injected and the ownership checks are switched off.
@@ -58,7 +58,7 @@ def _sign(seed: bytes, message: bytes):
 
 SEED = bytes(range(32))
 TEST_PUBLIC_HEX, _ = _sign(SEED, b"")
-DEB_BODY = b"!<arch>\ndebian-binary   kaona-speech 2.5.0 (test)"
+DEB_BODY = b"!<arch>\ndebian-binary   kaolu-voice 2.5.0 (test)"
 VERSION = "2.5.0"
 DEB_SHA = hashlib.sha256(DEB_BODY).hexdigest()
 SIGNATURE = _sign(SEED, us.signed_message(VERSION, DEB_SHA))[1]
@@ -81,10 +81,12 @@ SIG_MODULE = _sig_module()
 class FakeDpkg:
     """Answers dpkg-deb -f / dpkg --print-architecture / dpkg-query / --compare-versions / -i."""
 
-    def __init__(self, package="kaona-speech", version=VERSION, arch="amd64", installed="2.4.9", newer=True, on_fields=None):
+    def __init__(self, package="kaolu-voice", version=VERSION, arch="amd64", installed="2.4.9", newer=True, on_fields=None,
+                 installed_as="kaona-speech"):
         self.fields = {"Package": package, "Version": version, "Architecture": arch}
         self.arch, self.installed, self.newer = "amd64", installed, newer
         self.on_fields = on_fields
+        self.installed_as = installed_as
         self.calls = []
         self.installed_bytes = None
 
@@ -98,7 +100,7 @@ class FakeDpkg:
         if cmd[1:] == ["--print-architecture"]:
             return 0, self.arch + "\n"
         if cmd[0] == helper.DPKG_QUERY:
-            return (0, self.installed) if self.installed else (1, "")
+            return (0, self.installed) if self.installed and cmd[-1] == self.installed_as else (1, "")
         if cmd[1] == "--compare-versions":
             return (0, "") if self.newer else (1, "")
         if cmd[1] == "-i":
@@ -115,10 +117,10 @@ class HelperTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
-        self.deb = self.tmp / "user-updates" / "KaonaSpeech-Setup-2.5.0.deb"
+        self.deb = self.tmp / "user-updates" / "KaoluVoice-Setup-2.5.0.deb"
         self.deb.parent.mkdir()
         self.deb.write_bytes(DEB_BODY)
-        self.work = self.tmp / "var-lib-kaona-speech"
+        self.work = self.tmp / "var-lib-kaolu-voice"
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -221,6 +223,16 @@ class HelperTests(unittest.TestCase):
                 self._install(dpkg)
             self.assertFalse(dpkg.ran_install)
 
+    def test_update_that_renames_the_package_is_installed(self):
+        for package, installed_as in (("kaolu-voice", "kaona-speech"), ("kaolu-voice", "kaolu-voice")):
+            dpkg = FakeDpkg(package=package, installed_as=installed_as)
+            self._install(dpkg)
+            self.assertTrue(dpkg.ran_install)
+        dpkg = FakeDpkg(package="kaolu-voice", newer=False)
+        with self.assertRaises(helper.Refused):
+            self._install(dpkg)
+        self.assertFalse(dpkg.ran_install)
+
     def test_symlink_is_refused(self):
         link = self.deb.parent / "link.deb"
         try:
@@ -240,7 +252,7 @@ class HelperTests(unittest.TestCase):
             self._install(FakeDpkg(), deb=fifo)
 
     def test_relative_or_non_deb_path_is_refused(self):
-        for path in ("KaonaSpeech-Setup-2.5.0.deb", str(self.deb) + ".sh"):
+        for path in ("KaoluVoice-Setup-2.5.0.deb", str(self.deb) + ".sh"):
             with self.assertRaises(helper.Refused):
                 self._install(FakeDpkg(), deb=path)
 
@@ -290,15 +302,15 @@ class HelperIsSelfContainedTests(unittest.TestCase):
                              "the root helper loads update_signature.py with the system python3")
 
     def test_helper_loads_signature_code_only_from_its_own_folder(self):
-        self.assertEqual(helper.SIGNATURE_MODULE, "/usr/lib/kaona-speech/update_signature.py")
-        self.assertEqual(helper.WORK_PARENT, "/var/lib/kaona-speech")
+        self.assertEqual(helper.SIGNATURE_MODULE, "/usr/lib/kaolu-voice/update_signature.py")
+        self.assertEqual(helper.WORK_PARENT, "/var/lib/kaolu-voice")
         for tool in (helper.DPKG, helper.DPKG_DEB, helper.DPKG_QUERY):
             self.assertTrue(tool.startswith("/usr/bin/"), tool)
 
     def test_package_ships_helper_and_polkit_action(self):
         script = BUILD_SCRIPT.read_text(encoding="utf-8")
-        self.assertIn('install -m 0755 "$ROOT/installer/linux/install-update.py" "$PKG_ROOT/usr/lib/kaona-speech/install-update"', script)
-        self.assertIn('"$ROOT/engine/update_signature.py" "$PKG_ROOT/usr/lib/kaona-speech/update_signature.py"', script)
+        self.assertIn('install -m 0755 "$ROOT/installer/linux/install-update.py" "$PKG_ROOT/usr/lib/kaolu-voice/install-update"', script)
+        self.assertIn('"$ROOT/engine/update_signature.py" "$PKG_ROOT/usr/lib/kaolu-voice/update_signature.py"', script)
         self.assertIn("usr/share/polkit-1/actions/fr.lucasmoreau.kaonaspeech.policy", script)
         self.assertIn("python3", re.search(r"^Depends: .*$", script, re.M).group(0))
         policy = POLICY_PATH.read_text(encoding="utf-8")
@@ -310,7 +322,7 @@ class HelperIsSelfContainedTests(unittest.TestCase):
 class UpdaterLaunchTests(unittest.TestCase):
     def _ready(self, tmp: Path, body=DEB_BODY, signature=SIGNATURE):
         up = upd.SignedOTAUpdater("2.4.9")
-        deb = tmp / "KaonaSpeech-Setup-2.5.0.deb"
+        deb = tmp / "KaoluVoice-Setup-2.5.0.deb"
         deb.write_bytes(body)
         up.download_state.update({
             "status": "ready", "installer_path": str(deb), "sha256": hashlib.sha256(DEB_BODY).hexdigest(),

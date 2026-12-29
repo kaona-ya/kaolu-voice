@@ -232,6 +232,9 @@ class KaonaGatewayV3Test {
             as? KaonaConfigStore.PairingLink.V3
         assertEquals(derFp, upper?.fingerprint)
         assertEquals("100.101.102.103", upper?.host)
+        // Même lien au nom actuel de l'appli ; un autre schéma est refusé.
+        assertEquals(link, KaonaConfigStore.parsePairingUri(v3().replace("kaonaspeech:", "kaoluvoice:")))
+        assertNull(KaonaConfigStore.parsePairingUri(v3().replace("kaonaspeech:", "autre:")))
     }
 
     @Test

@@ -1,11 +1,11 @@
-// Microsoft Store package (MSIX / appx) for Kaona Flow: `npm run dist:msix`.
+// Microsoft Store package (MSIX / appx) for Kaolu Voice: `npm run dist:msix`.
 //
-// Same conventions as Kaona Files (kaona-pdf, scripts/build-msix.mjs). Separate from the NSIS
+// Same conventions as Kaolu Files (kaona-pdf, scripts/build-msix.mjs). Separate from the NSIS
 // installer (`npm run dist:win`, installer/build_win_release.ps1), which stays the direct
 // download. `dist:msix` first runs that script with -SkipInstaller -SkipZip: it builds
 // dist-release/win-unpacked (app.asar + fuses, bundled engine, uv) and nothing else, so no
 // Setup.exe, .zip or .sha256 next to a published release is touched. This script packs that
-// folder as a prepackaged app. Output: dist-release/msix/Kaona Flow_<version>_x64.msix.
+// folder as a prepackaged app. Output: dist-release/msix/Kaolu Voice_<version>_x64.msix.
 //
 // The Store package leaves out the UIPI administrator bridge (KaonaUipiBridge.exe): a scheduled
 // task started elevated is not allowed for a Store app.
@@ -28,7 +28,7 @@ const RELEASE = path.resolve(DESKTOP, "..", "..", "dist-release");
 const UNPACKED = path.join(RELEASE, "win-unpacked");
 const OUT = path.join(RELEASE, "msix");
 const STAGE = path.join(OUT, "stage");
-const EXE = "Kaona Speech.exe";
+const EXE = "Kaolu Voice.exe";
 // Not in the Store package (see above).
 const STORE_EXCLUDED = [path.join("resources", "engine", "win32", "KaonaUipiBridge.exe")];
 

@@ -109,7 +109,7 @@ def inspect_windows_mmdevice_rate(target_substring: str = "M-Audio") -> Dict[str
                                 if is_maudio and sample_rate and sample_rate not in (48000, 96000, 192000):
                                     warning = (
                                         f"Windows a mis l'entrée M-Audio en {sample_rate} Hz au lieu d'un multiple de 48 kHz (48 000 / 192 000 Hz). "
-                                        "Kaona Speech synchronise et ré-échantillonne automatiquement."
+                                        "Kaolu Voice synchronise et ré-échantillonne automatiquement."
                                     )
 
                                 result.update(

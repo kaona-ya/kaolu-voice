@@ -1,6 +1,6 @@
 # Contribuer
 
-Le code de Kaona Flow est visible pour être lu, compris et vérifié. **Pour l'instant, je n'accepte pas de pull requests de l'extérieur.** Une pull request ouverte sera fermée sans être lue, pour ne rien intégrer dont les droits ne seraient pas clairs.
+Le code de Kaolu Voice est visible pour être lu, compris et vérifié. **Pour l'instant, je n'accepte pas de pull requests de l'extérieur.** Une pull request ouverte sera fermée sans être lue, pour ne rien intégrer dont les droits ne seraient pas clairs.
 
 Ce qui aide vraiment :
 - **Un bug :** ouvrez une issue. Donnez la version, le système, les étapes et ce que vous attendiez.

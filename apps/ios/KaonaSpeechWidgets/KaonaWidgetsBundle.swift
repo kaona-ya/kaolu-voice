@@ -153,41 +153,41 @@ private enum KaonaWidgetStrings {
 
     static func standbyBadge(_ lang: KaonaUILanguage = KaonaL10n.current) -> String {
         switch lang {
-        case .en: return "Ready 0 ms"
-        case .fr: return "Prêt 0 ms"
-        case .es: return "Listo 0 ms"
-        case .de: return "Bereit 0 ms"
-        case .it: return "Pronto 0 ms"
-        case .pt: return "Pronto 0 ms"
-        case .nl: return "Klaar 0 ms"
-        case .pl: return "Gotowy 0 ms"
-        case .tr: return "Hazır 0 ms"
-        case .ru: return "Готов 0 мс"
-        case .ar: return "جاهز 0 مللي"
-        case .sv: return "Redo 0 ms"
-        case .ja: return "0ms 待機中"
-        case .ko: return "0ms 대기 중"
-        case .zh: return "0ms 就绪"
+        case .en: return "Ready"
+        case .fr: return "Prêt"
+        case .es: return "Listo"
+        case .de: return "Bereit"
+        case .it: return "Pronto"
+        case .pt: return "Pronto"
+        case .nl: return "Klaar"
+        case .pl: return "Gotowy"
+        case .tr: return "Hazır"
+        case .ru: return "Готов"
+        case .ar: return "جاهز"
+        case .sv: return "Redo"
+        case .ja: return "待機中"
+        case .ko: return "대기 중"
+        case .zh: return "就绪"
         }
     }
 
     static func injectedBadge(_ lang: KaonaUILanguage = KaonaL10n.current) -> String {
         switch lang {
-        case .en: return "Inserted ✓"
-        case .fr: return "Inséré ✓"
-        case .es: return "Insertado ✓"
-        case .de: return "Eingefügt ✓"
-        case .it: return "Inserito ✓"
-        case .pt: return "Inserido ✓"
-        case .nl: return "Ingevoegd ✓"
-        case .pl: return "Wstawiono ✓"
-        case .tr: return "Eklendi ✓"
-        case .ru: return "Вставлено ✓"
-        case .ar: return "تم الإدراج ✓"
-        case .sv: return "Infogad ✓"
-        case .ja: return "挿入完了 ✓"
-        case .ko: return "입력됨 ✓"
-        case .zh: return "已插入 ✓"
+        case .en: return "Inserted"
+        case .fr: return "Inséré"
+        case .es: return "Insertado"
+        case .de: return "Eingefügt"
+        case .it: return "Inserito"
+        case .pt: return "Inserido"
+        case .nl: return "Ingevoegd"
+        case .pl: return "Wstawiono"
+        case .tr: return "Eklendi"
+        case .ru: return "Вставлено"
+        case .ar: return "تم الإدراج"
+        case .sv: return "Infogad"
+        case .ja: return "挿入完了"
+        case .ko: return "입력됨"
+        case .zh: return "已插入"
         }
     }
 
@@ -229,7 +229,7 @@ private enum KaonaWidgetStrings {
         case "injected":
             switch lang {
             case .fr: return "Dictée prête à être insérée au clavier"
-            case .es: return "Dictado listo en el teclado Kaona"
+            case .es: return "Dictado listo en el teclado Kaolu"
             case .de: return "Diktat bereit zum Einfügen"
             case .it: return "Dettatura pronta nella tastiera"
             case .pt: return "Ditado pronto no teclado"
@@ -242,25 +242,25 @@ private enum KaonaWidgetStrings {
             case .ja: return "キーボードへの挿入準備が完了しました"
             case .ko: return "키보드에 입력할 준비가 되었습니다"
             case .zh: return "听写已就绪，可在键盘插入"
-            default: return "Dictation ready in Kaona keyboard"
+            default: return "Dictation ready in Kaolu keyboard"
             }
         default:
             switch lang {
-            case .fr: return "Micro clavier prêt en 0 ms • Touche Dicter"
-            case .es: return "Micrófono listo en 0 ms • Toca Dictar"
-            case .de: return "Tastatur-Mikro in 0 ms bereit • Tippe Diktieren"
-            case .it: return "Microfono pronto in 0 ms • Tocca Detta"
-            case .pt: return "Microfone pronto em 0 ms • Toque Ditar"
-            case .nl: return "Microfoon in 0 ms klaar • Tik Dicteer"
-            case .pl: return "Mikrofon gotowy w 0 ms • Dotknij Dyktuj"
-            case .tr: return "0 ms hazır mikrofon • Dikte'ye dokunun"
-            case .ru: return "Микрофон готов за 0 мс • Нажмите Диктовать"
-            case .ar: return "ميكروفون لوحة المفاتيح جاهز في 0 مللي • اضغط إملاء"
-            case .sv: return "Mikrofon redo på 0 ms • Tryck Diktera"
-            case .ja: return "0msで即座に音声入力 • タップして開始"
-            case .ko: return "0ms 즉시 음성 입력 준비 • 탭하여 시작"
-            case .zh: return "0ms 极速语音输入就绪 • 轻点开始"
-            default: return "0 ms keyboard mic armed • Tap Dictate anytime"
+            case .fr: return "Micro clavier prêt • Touche Dicter"
+            case .es: return "Micrófono listo • Toca Dictar"
+            case .de: return "Tastatur-Mikro bereit • Tippe Diktieren"
+            case .it: return "Microfono pronto • Tocca Detta"
+            case .pt: return "Microfone pronto • Toque Ditar"
+            case .nl: return "Microfoon klaar • Tik Dicteer"
+            case .pl: return "Mikrofon gotowy • Dotknij Dyktuj"
+            case .tr: return "Mikrofon hazır • Dikte'ye dokunun"
+            case .ru: return "Микрофон готов • Нажмите Диктовать"
+            case .ar: return "ميكروفون لوحة المفاتيح جاهز • اضغط إملاء"
+            case .sv: return "Mikrofon redo • Tryck Diktera"
+            case .ja: return "すぐに音声入力 • タップして開始"
+            case .ko: return "즉시 음성 입력 준비 • 탭하여 시작"
+            case .zh: return "语音输入就绪 • 轻点开始"
+            default: return "Keyboard mic ready • Tap Dictate"
             }
         }
     }
@@ -307,77 +307,77 @@ private enum KaonaWidgetStrings {
 
     static func controlDictateTitle(_ lang: KaonaUILanguage = KaonaL10n.current) -> String {
         switch lang {
-        case .fr: return "Dicter Kaona"
-        case .es: return "Dictar Kaona"
-        case .de: return "Kaona Diktat"
-        case .it: return "Detta Kaona"
-        case .pt: return "Ditar Kaona"
-        case .nl: return "Kaona Dicteer"
-        case .pl: return "Dyktuj Kaona"
-        case .tr: return "Kaona Dikte"
-        case .ru: return "Диктовка Kaona"
-        case .ar: return "إملاء Kaona"
-        case .sv: return "Kaona Diktera"
-        case .ja: return "Kaona 音声入力"
-        case .ko: return "Kaona 받아쓰기"
-        case .zh: return "Kaona 语音输入"
-        default: return "Kaona Dictate"
+        case .fr: return "Dicter Kaolu"
+        case .es: return "Dictar Kaolu"
+        case .de: return "Kaolu Diktat"
+        case .it: return "Detta Kaolu"
+        case .pt: return "Ditar Kaolu"
+        case .nl: return "Kaolu Dicteer"
+        case .pl: return "Dyktuj Kaolu"
+        case .tr: return "Kaolu Dikte"
+        case .ru: return "Диктовка Kaolu"
+        case .ar: return "إملاء Kaolu"
+        case .sv: return "Kaolu Diktera"
+        case .ja: return "Kaolu 音声入力"
+        case .ko: return "Kaolu 받아쓰기"
+        case .zh: return "Kaolu 语音输入"
+        default: return "Kaolu Dictate"
         }
     }
 
     static func controlDictateSubtitle(_ lang: KaonaUILanguage = KaonaL10n.current) -> String {
         switch lang {
-        case .fr: return "Démarre instantanément la dictée vocale Kaona Flow."
-        case .es: return "Inicia al instante el dictado por voz con Kaona Flow."
-        case .de: return "Startet sofort die Spracheingabe mit Kaona Flow."
-        default: return "Starts instant voice dictation with Kaona Flow."
+        case .fr: return "Démarre instantanément la dictée vocale Kaolu Voice."
+        case .es: return "Inicia al instante el dictado por voz con Kaolu Voice."
+        case .de: return "Startet sofort die Spracheingabe mit Kaolu Voice."
+        default: return "Starts instant voice dictation with Kaolu Voice."
         }
     }
 
     static func controlVoiceNoteSubtitle(_ lang: KaonaUILanguage = KaonaL10n.current) -> String {
         switch lang {
-        case .fr: return "Enregistre une note vocale synchronisée via Kaona ID."
-        case .es: return "Graba una nota de voz sincronizada con Kaona ID."
-        case .de: return "Nimmt eine mit Kaona ID synchronisierte Sprachnotiz auf."
-        default: return "Captures a synced Kaona Voice Note."
+        case .fr: return "Enregistre une note vocale synchronisée via ton Compte Kaolu."
+        case .es: return "Graba una nota de voz sincronizada con Kaolu Account."
+        case .de: return "Nimmt eine mit Kaolu Account synchronisierte Sprachnotiz auf."
+        default: return "Captures a synced Kaolu Voice Note."
         }
     }
 
     static func quickWidgetDisplayName(_ lang: KaonaUILanguage = KaonaL10n.current) -> String {
         switch lang {
-        case .fr: return "Kaona Accès Rapide"
-        case .es: return "Acceso Rápido Kaona"
-        case .de: return "Kaona Schnellstart"
-        default: return "Kaona Quick Launch"
+        case .fr: return "Kaolu Accès Rapide"
+        case .es: return "Acceso Rápido Kaolu"
+        case .de: return "Kaolu Schnellstart"
+        default: return "Kaolu Quick Launch"
         }
     }
 
     static func quickWidgetDescription(_ lang: KaonaUILanguage = KaonaL10n.current) -> String {
         switch lang {
-        case .fr: return "Lance une dictée 0 ms ou une note vocale depuis l’écran verrouillé ou d’accueil."
-        case .es: return "Inicia dictado en 0 ms o una nota de voz desde la pantalla de bloqueo o inicio."
+        case .fr: return "Lance une dictée ou une note vocale depuis l’écran verrouillé ou d’accueil."
+        case .es: return "Inicia dictado o una nota de voz desde la pantalla de bloqueo o inicio."
         case .de: return "Starte ein 0-ms-Diktat oder eine Sprachnotiz vom Sperr- oder Home-Bildschirm."
-        default: return "Start 0 ms dictation or capture a voice note from your Lock Screen or Home Screen."
+        default: return "Start a dictation or capture a voice note from your Lock Screen or Home Screen."
         }
     }
 
     static func emptyWidgetSnippet(_ lang: KaonaUILanguage = KaonaL10n.current) -> String {
         switch lang {
-        case .fr: return "Prêt à dicter en 0 ms ou capturer une note"
-        case .es: return "Listo para dictar en 0 ms o crear nota"
+        case .fr: return "Prêt à dicter ou capturer une note"
+        case .es: return "Listo para dictar o crear nota"
         case .de: return "Bereit für 0-ms-Diktat oder Sprachnotiz"
-        case .it: return "Pronto a dettare in 0 ms o creare nota"
-        case .pt: return "Pronto para ditar em 0 ms ou criar nota"
+        case .it: return "Pronto a dettare o creare nota"
+        case .pt: return "Pronto para ditar ou criar nota"
         case .nl: return "Klaar om te dicteren of notitie te maken"
         case .pl: return "Gotowy do dyktowania lub notatki"
-        case .tr: return "0 ms dikte veya sesli not için hazır"
-        case .ru: return "Готов к диктовке за 0 мс или заметке"
+        case .tr: return "Dikte veya sesli not için hazır"
+        case .ru: return "Готов к диктовке или заметке"
         case .ar: return "جاهز للإملاء الفوري أو تسجيل ملاحظة"
-        case .sv: return "Redo för 0 ms diktat eller anteckning"
-        case .ja: return "0ms音声入力・音声メモの準備完了"
-        case .ko: return "0ms 받아쓰기 및 음성 메모 준비 완료"
-        case .zh: return "0ms 听写与语音笔记已就绪"
-        default: return "Ready for 0 ms dictation or voice note"
+        case .sv: return "Redo för diktat eller anteckning"
+        case .ja: return "音声入力・音声メモの準備完了"
+        case .ko: return "받아쓰기 및 음성 메모 준비 완료"
+        case .zh: return "听写与语音笔记已就绪"
+        default: return "Ready for a dictation or voice note"
         }
     }
 }
@@ -526,7 +526,7 @@ private struct KaonaLiveActionPillsRow: View {
     }
 }
 
-// MARK: - 1. Kaona Dictation Live Activity (Lock Screen Banner + Dynamic Island)
+// MARK: - 1. Kaolu Dictation Live Activity (Lock Screen Banner + Dynamic Island)
 struct KaonaDictationLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: KaonaDictationActivityAttributes.self) { context in
@@ -745,9 +745,8 @@ private struct KaonaCompactTrailingView: View {
                         .fill(KaonaWidgetPalette.sky.opacity(0.18))
                 )
         default:
-            Text("0 ms")
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .monospacedDigit()
+            Image(systemName: "checkmark")
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(KaonaWidgetPalette.teal)
                 .padding(.trailing, 2)
         }
@@ -1030,9 +1029,9 @@ private struct KaonaQuickLaunchWidgetView: View {
             return "PC"
         }
         if entry.isDaemonActive {
-            return "0 ms"
+            return KaonaWidgetStrings.standbyBadge(entry.language)
         }
-        return "Kaona"
+        return "Kaolu"
     }
 
     var body: some View {
@@ -1064,11 +1063,6 @@ private struct KaonaQuickLaunchWidgetView: View {
                 Image(systemName: entry.recordingState == "listening" ? "mic.fill" : "waveform")
                     .font(.system(size: 18, weight: .bold))
                     .widgetAccentable()
-                if entry.isDaemonActive {
-                    Text("0ms")
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .opacity(0.85)
-                }
             }
         }
     }
@@ -1080,7 +1074,7 @@ private struct KaonaQuickLaunchWidgetView: View {
                 Image(systemName: entry.isFromVoiceNote ? "note.text" : "waveform.circle.fill")
                     .font(.system(size: 12, weight: .bold))
                     .widgetAccentable()
-                Text("Kaona Flow")
+                Text("Kaolu Voice")
                     .font(.system(size: 12, weight: .bold))
                     .lineLimit(1)
                 Spacer(minLength: 2)
@@ -1105,10 +1099,10 @@ private struct KaonaQuickLaunchWidgetView: View {
     // because WidgetKit ignores SwiftUI Link sub-regions on .systemSmall while honoring AppIntent Buttons.
     private var systemSmallView: some View {
         VStack(alignment: .leading, spacing: 7) {
-            // Header: Kaona Orb + Title + Live Status Pill
+            // Header: Kaolu Orb + Title + Live Status Pill
             HStack(spacing: 6) {
                 KaonaWidgetOrbView(size: 24, fallbackTint: KaonaWidgetPalette.teal)
-                Text("Kaona")
+                Text("Kaolu")
                     .font(.system(size: 13.5, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.white)
                     .lineLimit(1)

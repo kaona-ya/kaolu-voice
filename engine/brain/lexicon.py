@@ -7,14 +7,59 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 POKEMON_JSON_PATH = Path(__file__).resolve().parent / "pokemon_lexicon.json"
 
+# Current name of each app of the suite, by the word said after "Kaolu" (or "Kao", "Kaona", its
+# former names). The former words of each app come with the current one.
+SUITE_NAMES = {
+    "Voice": "Kaolu Voice",
+    "Speak": "Kaolu Voice",
+    "Speech": "Kaolu Voice",
+    "Flow": "Kaolu Voice",
+    "Suite": "Kaolu Suite",
+    "Studio": "Kaolu Suite",
+    "OS": "Kaolu Suite",
+    "Lab": "Kaolu Lab",
+    "Frame": "Kaolu Lab",
+    "Darkroom": "Kaolu Lab",
+    "Sample": "Kaolu Lab",
+    "Create": "Kaolu Lab",
+    "Cam": "Kaolu Cam",
+    "Lens": "Kaolu Cam",
+    "Player": "Kaolu Player",
+    "Player Desktop": "Kaolu Player",
+    "Video": "Kaolu Player",
+    "Video Player": "Kaolu Player",
+    "Music": "Kaolu Player",
+    "Music Player": "Kaolu Player",
+    "Files": "Kaolu Files",
+    "PDF": "Kaolu Files",
+    "Capture": "Kaolu Capture",
+    "Clip": "Kaolu Capture",
+    "Clipboard": "Kaolu Clipboard",
+    "Ring": "Kaolu Ring",
+    "Wheel": "Kaolu Ring",
+    "Account": "Kaolu Account",
+    "ID": "Kaolu ID",
+}
+# Words one letter away from everyday ones ("lac", "clic", "cas", "voit", "rien"): only when they are said exactly.
+EXACT_SUBAPPS = {"Lab", "Clip", "Cam", "Voice", "Ring"}
+
 # Known Kaona & Uppwind sub-applications for exact compound snapping
 KAONA_SUBAPPS = [
+    "Voice",
+    "Cam",
+    "ID",
+    "Speak",
+    "Suite",
+    "Lab",
+    "Clip",
+    "Account",
     # Fiche 02 : chaque app de la suite doit figurer ici. Un nom absent est « rapproché » du plus
     # proche : « Files » devenait « Lens » (0,67), « Wheel » devenait « Reel ».
     "Files",
     "Frame",
     "Studio",
     "Capture",
+    "Ring",
     "Wheel",
     "Clipboard",
     "Create",
@@ -811,7 +856,7 @@ class PhoneticLexiconEngine:
     ) -> Tuple[str, List[str]]:
         """
         Deterministically fixes:
-          1. 'Kaona <Approx>' -> canonical 'Kaona <SubApp>' (e.g. 'Kaona Sampo' -> 'Kaona Sample', 'Carina Player' -> 'Kaona Player')
+          1. 'Kaolu <Approx>' or 'Kaona <Approx>' -> the app's current name (e.g. 'Kaona Sampo' -> 'Kaolu Lab', 'Carina Player' -> 'Kaolu Player')
           2. 'Uppwind <Approx>' -> canonical 'Uppwind <SubApp>'
           3. Context-aware disambiguations:
              - 'Worksheet' -> 'Worktree' when in Claude / Antigravity / VS Code / Git context
@@ -839,14 +884,24 @@ class PhoneticLexiconEngine:
             out = out_k
             applied.append("Kaonaya")
 
+        # "Kaolu" misheard ("Kaolou", "Caolu", "Kao lu")
+        out_k = re.sub(r"\b[KC]a[oh]\s?l(?:u|ou)\b", "Kaolu", out, flags=re.IGNORECASE)
+        if out_k != out:
+            out = out_k
+            applied.append("Kaolu")
+
         # 1. Normalize phonetic variants of "Kaona" before a capitalized or known sub-app word
         def _repl_kaona_compound(m: re.Match) -> str:
             prefix = m.group(1)
             word1 = m.group(2)
             word2 = m.group(3) or ""
             w1_low = word1.lower()
-            if w1_low in FRENCH_GRAMMAR_NON_SUBAPPS or w1_low in COMMON_FRENCH_STOPWORDS:
-                return f"Kaona {word1}" + (f" {word2}" if word2 else "")
+            # "Kaolu" is the brand; "Kao" alone is also the name of others: kept unless an app's name follows.
+            brand = {"kaolu": "Kaolu", "kao": prefix, "cao": prefix}.get(prefix.lower(), "Kaona")
+            # "Suite" and "Studio" are also everyday words: a name only when written as one.
+            is_name = word1[:1].isupper() and any(w1_low == sub.lower() for sub in SUITE_NAMES)
+            if not is_name and (w1_low in FRENCH_GRAMMAR_NON_SUBAPPS or w1_low in COMMON_FRENCH_STOPWORDS):
+                return f"{brand} {word1}" + (f" {word2}" if word2 else "")
             candidate_two = f"{word1} {word2}".strip() if word2 else word1
 
             # Check two-word subapp first (e.g. "Player Desktop", "Video Player")
@@ -856,8 +911,9 @@ class PhoneticLexiconEngine:
                         ratio = difflib.SequenceMatcher(None, candidate_two.lower(), sub.lower()).ratio()
                         p_ratio = difflib.SequenceMatcher(None, phonetic_fr_key(candidate_two), phonetic_fr_key(sub)).ratio()
                         if ratio >= 0.72 or p_ratio >= 0.80:
-                            applied.append(f"Kaona {sub}")
-                            return f"Kaona {sub}"
+                            name = SUITE_NAMES.get(sub, f"Kaona {sub}")
+                            applied.append(name)
+                            return name
 
             # Check single-word subapp (e.g. "Sampo" -> "Sample", "Darcrum" -> "Darkroom", "Flot" -> "Flow")
             best_sub = None
@@ -868,21 +924,21 @@ class PhoneticLexiconEngine:
                 r1 = difflib.SequenceMatcher(None, w1_low, sub.lower()).ratio()
                 r2 = difflib.SequenceMatcher(None, phonetic_fr_key(word1), phonetic_fr_key(sub)).ratio()
                 score = max(r1, r2)
+                if sub in EXACT_SUBAPPS and w1_low != sub.lower():
+                    continue
                 if score > best_score:
                     best_score = score
                     best_sub = sub
 
-            if best_sub and best_score >= 0.66:
-                applied.append(f"Kaona {best_sub}")
-                return f"Kaona {best_sub}" + (f" {word2}" if word2 else "")
+            if best_sub and best_score >= 0.66 and (best_sub in SUITE_NAMES or brand == "Kaona"):
+                name = SUITE_NAMES.get(best_sub, f"Kaona {best_sub}")
+                applied.append(name)
+                return name + (f" {word2}" if word2 else "")
 
-            # If prefix itself was 'Kaona', keep it
-            if prefix.lower() == "kaona":
-                return m.group(0)
             return m.group(0)
 
         out = re.sub(
-            r"\b(Kaona|Kona|Carina|Kahona|Kawona)\s+([A-Za-zÀ-ÿ0-9]+)(?:\s+(Desktop|Player))?\b",
+            r"\b(Kaona|Kona|Carina|Kahona|Kawona|Kaolu|Kao|Cao)\s+([A-Za-zÀ-ÿ0-9]+)(?:\s+(Desktop|Player))?\b",
             _repl_kaona_compound,
             out,
             flags=re.IGNORECASE,
@@ -928,7 +984,7 @@ class PhoneticLexiconEngine:
             applied.append("Claude Code")
 
         # 3b. "Worksheet" -> "Worktree" when in Claude / Antigravity / VS Code / Git / coding context
-        is_dev_ctx = any(k in app_haystack or k in out.lower() for k in ("claude", "antigravity", "code", "git", "uppwind", "kaona", "branche", "conversation"))
+        is_dev_ctx = any(k in app_haystack or k in out.lower() for k in ("claude", "antigravity", "code", "git", "uppwind", "kaona", "kaolu voice", "branche", "conversation"))
         if is_dev_ctx and re.search(r"\b`?Worksheet`?\b", out, flags=re.IGNORECASE):
             out = re.sub(r"\b(`?)Worksheet(`?)\b", r"\1Worktree\2", out, flags=re.IGNORECASE)
             applied.append("Worktree")
@@ -1057,9 +1113,10 @@ class PhoneticLexiconEngine:
         )
 
         # Match explicit multi-word component/module references ("dans floating pill", "le composant floating pill", "dans llm polish")
-        # Never overwrite known Kaona/Uppwind/software brand names ("dans Kaona Player" -> NEVER "dans kaonaPlayer.md"!)
+        # Never overwrite known Kaona/Uppwind/software brand names ("dans Kaolu Player" -> NEVER "dans kaonaPlayer.md"!)
         if file_map:
             _protected_brand_norms = {
+                "kaoluvoice", "kaolusuite", "kaolulab", "kaolucam", "kaoluplayer", "kaolufiles", "kaolucapture", "kaoluring", "kaoluclip", "kaoluwheel", "kaoluaccount",
                 "kaonaspeech", "kaonaflow", "kaonaplayer", "kaonavideo", "kaonamusic",
                 "kaonacapture", "kaonawheel", "kaonadarkroom", "kaonalens", "kaonasample",
                 "kaonacreate", "kaonapdf", "kaonaos", "kaonacinema", "kaonareel", "kaonakeys",
@@ -1162,7 +1219,8 @@ class PhoneticLexiconEngine:
                         canon = self.pokemon_phonetic_map[close_pks[0]]
                 if canon:
                     sim = difflib.SequenceMatcher(None, t_low, canon.lower()).ratio()
-                    if (is_pokemon_context or (t_pk in self.pokemon_phonetic_map and sim >= 0.82)) and sim >= 0.76:
+                    accents_only = strip_accents(t_low) == strip_accents(canon.lower())
+                    if (is_pokemon_context and sim >= 0.76) or accents_only:
                         out = re.sub(rf"\b{re.escape(tok)}\b", canon, out)
                         hints.append(f'"{tok}" -> "{canon}" (Pokémon)')
 
@@ -1212,7 +1270,7 @@ class PhoneticLexiconEngine:
             return text, []
 
         phon_to_canon: Dict[str, str] = {}
-        exact_dict_words_low: Set[str] = {"kaona", "uppwind"}
+        exact_dict_words_low: Set[str] = {"kaolu", "kaona", "uppwind"}
         for item in dictionary_items:
             if not item.get("is_active", 1):
                 continue
@@ -1253,7 +1311,10 @@ class PhoneticLexiconEngine:
                 m1 = word_spans[idx]
                 m2 = word_spans[idx + 1]
                 between = out[m1.end() : m2.start()]
-                if between in (" ", "  ", "-"):
+                before_c = out[m1.start() - 1 : m1.start()]
+                after_c = out[m2.end() : m2.end() + 2]
+                in_path = before_c in (".", "/", "\\", "@") or after_c[:1] in ("/", "\\", "@") or re.match(r"\.\w", after_c)
+                if between in (" ", "  ", "-") and not in_path:
                     w1, w2 = m1.group(0), m2.group(0)
                     w1_l, w2_l = w1.lower(), w2.lower()
                     if not (
@@ -1318,7 +1379,8 @@ class PhoneticLexiconEngine:
                     return best_c
             return tok
 
-        out = re.sub(r"\b[A-Za-zÀ-ÿ]{4,24}\b", _repl_one_word, out)
+        # Never inside an address, a domain or a path ("site.org", "/dossier/Nom.txt", "nom@site").
+        out = re.sub(r"(?<![\w./\\@])[A-Za-zÀ-ÿ]{4,24}(?![\w/\\@]|\.\w)", _repl_one_word, out)
         return out, matched
 
 

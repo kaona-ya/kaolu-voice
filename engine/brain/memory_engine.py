@@ -1,7 +1,7 @@
 """
-Kaona Speech — « Ask Kaona Memory » (Global Cross-Device Semantic + FTS5 Vocal Memory)
+Kaolu Voice — « Ask Kaolu Memory » (Global Cross-Device Semantic + FTS5 Vocal Memory)
 
-Unifies the user's entire vocal memory across Desktop (Windows/macOS) and Mobile (iOS/Android via Kaona ID):
+Unifies the user's entire vocal memory across Desktop (Windows/macOS) and Mobile (iOS/Android via Kaolu Account):
   1. `history` — All desktop & mobile dictations, prompts, email replies, and quick rephrases
   2. `conferences` — Full timestamped speaker transcripts, hybrid notes (user notes + AI), and summaries
   3. `notes` — Voice memos & structured notes
@@ -163,7 +163,7 @@ class KaonaMemoryEngine:
         conn.execute("DELETE FROM kaona_memory_fts")
         rows_to_insert: List[Tuple[Any, ...]] = []
 
-        # 1. Dictations (Desktop + Mobile iOS/Android synced via Kaona ID)
+        # 1. Dictations (Desktop + Mobile iOS/Android synced via Kaolu Account)
         hist_rows = conn.execute(
             """
             SELECT id, timestamp_ms, raw_text, polished_text, app_name, window_title, mode, audio_path
@@ -507,7 +507,7 @@ class KaonaMemoryEngine:
             )
 
         sys_prompt = (
-            "Tu es « Kaona Memory », la mémoire vocale personnelle omnisciente de l'utilisateur (regroupant ses dictées PC, "
+            "Tu es « Kaolu Memory », la mémoire vocale personnelle omnisciente de l'utilisateur (regroupant ses dictées PC, "
             "ses dictées iPhone/Android, ses conférences et ses notes vocales).\n"
             "Réponds de façon directe, précise, structurée et naturelle dans la langue de la question, en t'appuyant "
             "EXCLUSIVEMENT sur les souvenirs fournis ci-dessous.\n"
@@ -522,7 +522,7 @@ class KaonaMemoryEngine:
         )
 
         answer_md = ""
-        prov_used = "Synthèse Locale Kaona Memory"
+        prov_used = "Synthèse Locale Kaolu Memory"
         if llm_engine is not None:
             try:
                 out_txt, p_name, m_name, _ = llm_engine.generate_structured_text(

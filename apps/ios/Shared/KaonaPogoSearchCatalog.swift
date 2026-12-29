@@ -1,5 +1,7 @@
 import Foundation
 
+#if !KAONA_APP_STORE
+
 public enum KaonaPogoCategory: String, CaseIterable, Identifiable {
     case myProfile = "my_profile"
     case presets = "presets"
@@ -14,8 +16,8 @@ public enum KaonaPogoCategory: String, CaseIterable, Identifiable {
         switch self {
         case .myProfile:
             let user = KaonaSharedConfig.pogoProfileUsername
-            if user.isEmpty { return lang == .fr ? "👤 Profil" : "👤 Profile" }
-            return lang == .fr ? "👤 Profil \(user)" : "👤 \(user) Profile"
+            if user.isEmpty { return lang == .fr ? "Profil" : "Profile" }
+            return lang == .fr ? "Profil \(user)" : "\(user) Profile"
         case .presets:
             return "PogoSphere"
         case .qualities:
@@ -83,7 +85,37 @@ public struct KaonaPogoChip: Identifiable, Equatable {
         self.subtitle = subtitle
         self.isPresetFullQuery = isPresetFullQuery
         self.aliases = aliases
-        self.iconKind = iconKind
+        self.iconKind = iconKind ?? (category == .operators ? nil : Self.fallbackIcon(for: id))
+    }
+
+    /// Every tag has an icon: the ones not chosen where the chip is declared come from its id.
+    private static func fallbackIcon(for id: String) -> KaonaPogoIconKind {
+        switch id {
+        case "tag_3star": return .stars
+        case "tag_0star", "preset_zero", "preset_nundo": return .zero
+        case "qual_legendary": return .legendary
+        case "qual_mythical": return .mythical
+        case "qual_ub": return .ultraBeast
+        case "qual_evolve": return .evolve
+        case "qual_costume": return .costume
+        case "qual_bg": return .background
+        case "stat_age0_7", "stat_age0_30": return .calendar
+        case "stat_year_lucky": return .lucky
+        case "stat_dist100": return .distance
+        case "stat_cp1500", "stat_cp2500": return .cp
+        case "stat_4atk": return .attack
+        case "stat_4def": return .defense
+        case "stat_4hp": return .hp
+        case "obt_raid": return .raid
+        case "obt_hatched": return .egg
+        case "obt_research": return .research
+        case "move_special", "move_special1", "move_special2": return .specialMove
+        case "friend_interact", "pogo_interact": return .interaction
+        case "friend_gift": return .gift
+        case "friend_lucky": return .lucky
+        case "friend_remote": return .remoteTrade
+        default: return id.hasPrefix("friend_") ? .friendLevel : .search
+        }
     }
 }
 
@@ -110,7 +142,7 @@ private struct PogoSphereMissingKeywordsResponseDTO: Codable {
 }
 
 /// Official PogoSphere (`https://pogosphere.com/search-keywords` + live sync of the profile chosen in Settings)
-/// Active only when a PogoSphere username is set (`KaonaSharedConfig.pogoProfileUsername`), never in App Store builds.
+/// Active only for a Kaona administrator session, never in App Store builds; the profile part needs a username.
 public enum KaonaPogoSearchCatalog {
     private static let remoteCacheKey = "kaona_pogosphere_remote_kw_v1"
     private static let profileCacheKey = "kaona_pogo_profile_v2"
@@ -400,6 +432,7 @@ public enum KaonaPogoSearchCatalog {
         let trimmed = beforeText.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedLower = Self.foldDiacritics(trimmed.lowercased())
         let flagshipIds = [
+            "pogo_interact",
             "pogo_interact_gift",
             "pogo_remotetrade",
             "pogo_shiny", "pogo_lucky", "pogo_xxl", "pogo_xxs", "pogo_shadow", "pogo_purified", "pogo_hundo"
@@ -412,7 +445,7 @@ public enum KaonaPogoSearchCatalog {
 
         if query.isEmpty || isFullPokedexProfileQuery || isStandingShortcutQuery {
             if trimmed.isEmpty || isFullPokedexProfileQuery || isStandingShortcutQuery {
-                // Lead with single combined `interaction&cadeau` FIRST right before the 7 live-synced PogoSphere profile search keywords + `RemoteTrade`!
+                // Lead with `interaction`, then combined `interaction&cadeau`, right before the 7 live-synced PogoSphere profile search keywords + `RemoteTrade`!
                 var ordered: [KaonaPogoChip] = []
                 for pid in flagshipIds {
                     if let hit = all.first(where: { $0.id == pid }) {
@@ -422,7 +455,7 @@ public enum KaonaPogoSearchCatalog {
                 return ordered
             } else {
                 let chainIds = [
-                    "pogo_interact_gift", "pogo_remotetrade",
+                    "pogo_interact", "pogo_interact_gift", "pogo_remotetrade",
                     "qual_shiny", "qual_shadow", "qual_traded", "qual_fav",
                     "tag_3star", "stat_dist100",
                     "qual_legendary", "qual_mythical", "qual_lucky", "qual_dynamax",
@@ -452,7 +485,9 @@ public enum KaonaPogoSearchCatalog {
                 aliasOrSubstringHits.append(chip)
             }
         }
-        return Array((exactPrefixHits + aliasOrSubstringHits).prefix(14))
+        // The same keyword can sit in two categories: show it once.
+        var seen = Set<String>()
+        return Array((exactPrefixHits + aliasOrSubstringHits).filter { seen.insert($0.insertString).inserted }.prefix(14))
     }
 
     private static func foldDiacritics(_ text: String) -> String {
@@ -590,9 +625,18 @@ public enum KaonaPogoSearchCatalog {
 
         let notTradedPrefix = "!\(tradedWord)&"
 
-        // 1. Place single combined `interaction&cadeau` FIRST right before `Shiny`!
+        // 1. `interaction` first, then combined `interaction&cadeau`, before the profile keywords
         let combinedInteractGift = "\(interactTok)&\(giftTok)"
         var chips: [KaonaPogoChip] = [
+            KaonaPogoChip(
+                id: "pogo_interact",
+                category: .myProfile,
+                label: interactTok,
+                insertString: interactTok,
+                subtitle: isFr ? "Amis sans interaction aujourd’hui" : "No interaction yet today",
+                aliases: ["interaction", "interactable"],
+                iconKind: .interaction
+            ),
             KaonaPogoChip(
                 id: "pogo_interact_gift",
                 category: .myProfile,
@@ -817,3 +861,59 @@ public enum KaonaPogoSearchCatalog {
         }
     }
 }
+#else
+// App Store build: the administrator keyboard mode is not compiled in. These empty types only
+// keep the shared keyboard code building; none of them holds data or reaches the network.
+public enum KaonaPogoCategory: String, CaseIterable, Identifiable {
+    case myProfile, presets, qualities, stats, friends, operators
+    public var id: String { rawValue }
+    public func title(for lang: KaonaUILanguage) -> String { "" }
+}
+
+public enum KaonaPogoIconKind: String, Codable, Equatable, Sendable {
+    case none
+}
+
+public struct KaonaPogoChip: Identifiable, Equatable {
+    public let id: String
+    public let category: KaonaPogoCategory
+    public let label: String
+    public let insertString: String
+    public let subtitle: String
+    public let isPresetFullQuery: Bool
+    public let aliases: [String]
+    public let iconKind: KaonaPogoIconKind?
+}
+
+public struct KaonaPogoRemoteKeywordDTO: Codable, Equatable {
+    public let id: String
+}
+
+public struct KaonaPogoProfileSyncSnapshot: Codable, Equatable {
+    public let missingByAttr: [String: [Int]]
+}
+
+public enum KaonaPogoSearchCatalog {
+    public static var profilePageURL: URL? { nil }
+    public static func cachedPogoProfileSnapshot() -> KaonaPogoProfileSyncSnapshot? { nil }
+    public static func cachedRemoteKeywords() -> [KaonaPogoRemoteKeywordDTO] { [] }
+    public static func syncProfileFromPogoSphere() async -> Bool { false }
+    public static func syncPogoProfileIfStale(maxAgeSeconds: TimeInterval = 45.0) async -> Bool { false }
+    public static func syncLiveFromPogoSphereAPI() async {}
+    public static func isLikelyPogoSearchString(_ raw: String) -> Bool { false }
+    public static func containsExplicitPogoSyntax(_ rawBefore: String) -> Bool { false }
+    public static func activeSubtokenBeforeCursor(_ beforeText: String) -> String { "" }
+    public static func topSuggestions(for beforeText: String, lang: KaonaUILanguage) -> [KaonaPogoChip] { [] }
+    public static func catalog(for lang: KaonaUILanguage) -> [KaonaPogoChip] { [] }
+    public enum UIKeyboardTypeFallback { case defaultKeyboard, nonDefault }
+    public static func evaluateContext(
+        beforeText: String,
+        keyboardType: UIKeyboardTypeFallback,
+        isAutocorrectDisabledByHost: Bool,
+        isSearchOrDoneReturnKey: Bool,
+        isSecureField: Bool,
+        hasContentType: Bool,
+        shortcutHostFlagActive: Bool
+    ) -> (isGameOrSearchField: Bool, hasExplicitPogoSyntax: Bool) { (false, false) }
+}
+#endif

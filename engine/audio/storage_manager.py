@@ -1,5 +1,5 @@
 """
-Kaona Speech — Audio Archive Opus Compressor (`libopus` VoIP) & Disk Retention Manager
+Kaolu Voice — Audio Archive Opus Compressor (`libopus` VoIP) & Disk Retention Manager
 
 Solves unbounded `.wav` accumulation in `data/audio/` (e.g., 2.26 GB for 1,678 WAV files -> ~175 MB in `.opus`):
   1. Lossless-perceptual speech compression via PyAV `libopus` (`28 kbps` VBR @ 16/24 kHz mono) — ~12x smaller,

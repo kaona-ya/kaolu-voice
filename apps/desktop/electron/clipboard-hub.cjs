@@ -1,36 +1,32 @@
-// Kaona Clipboard inside Kaona Flow (fiche 02): items between devices + share links.
+// Kaolu Clipboard inside Kaolu Voice: items between devices on the local network.
 //
-// The clipboard store, the phone drop page and the relay come from Kaona Capture's module
-// (kaona-clipboard.cjs, qr-svg.cjs, secret-store.cjs, clipboard-compat.cjs). Items between
-// computers go through kaona-lan/1 (flow-lan.cjs, electron/lan/ shared with Kaona Files).
-// This file adapts them to Kaona Flow:
-// - settings in <userData>/kaona-clipboard.json, the sync key sealed by the OS keystore;
+// The clipboard store and the phone drop page come from Kaolu Capture's module
+// (kaona-clipboard.cjs, qr-svg.cjs, clipboard-compat.cjs). Items between
+// computers go through kaona-lan/1 (flow-lan.cjs, electron/lan/ shared with Kaolu Files).
+// This file adapts them to Kaolu Voice:
+// - settings in <userData>/kaona-clipboard.json;
 // - local network sharing (the phone drop page, item links, kaona-lan) is OFF until the user
 //   turns it on;
-// - only paired computers may send an item, and each one waits for the user's OK (refused
-//   after 60 s);
-// - the engine's "100% Local" mode turns off the relay (share links, phone sync), which the
-//   engine's network guard cannot see from here;
+// - only paired computers and the phone that scanned the QR code may send an item, and each one
+//   waits for the user's OK (refused after 60 s);
 // - the renderer never passes a file path or an address: files are picked in this process, and
 //   an item can only be sent to a paired computer, named by its id.
 
 const fs = require("fs");
 const path = require("path");
-const crypto = require("crypto");
 
 const kaonaClipboard = require("./kaona-clipboard.cjs");
 const { createFlowLan } = require("./flow-lan.cjs");
-const { createSecretStore, writeFileAtomic } = require("./secret-store.cjs");
+const { writeFileAtomic } = require("./write-file-atomic.cjs");
 const { createClipboardCompat } = require("./clipboard-compat.cjs");
 
 const EXPIRIES = ["24h", "7d", "30d", "forever"];
 const SAFE_ITEM_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const MAX_TEXT_CHARS = 200000;
-const STRICT_LOCAL_TTL_MS = 5000;
 // Picked files are always copied into the clipboard store: only these extensions take the
 // module's "image" branch (thumbnail); everything else, videos included, is a plain "file".
 // (The module's "video" branch keeps the original path, and deleting the item would then
-// delete the user's own file: it is reserved for Kaona Capture's own recordings.)
+// delete the user's own file: it is reserved for Kaolu Capture's own recordings.)
 const PICKED_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".bmp"]);
 
 // Dialog shown when another device pushes an item (15 languages, English fallback).
@@ -74,7 +70,7 @@ function buildConfirmDialogOptions(info = {}, lang = "en", signal = undefined) {
     .join("\n");
   return {
     type: "question",
-    title: "Kaona Clipboard",
+    title: "Kaolu Clipboard",
     message: s.message,
     detail,
     buttons: [s.decline, s.accept],
@@ -99,58 +95,13 @@ function toRendererItem(item) {
       typeof item.thumbnailDataUrl === "string" && item.thumbnailDataUrl.startsWith("data:image/")
         ? item.thumbnailDataUrl
         : undefined,
-    shareUrl: item.shareUrl,
-    cloudSynced: Boolean(item.cloudSynced),
+    hasLink: kaonaClipboard.lanLinkOf(item) !== "",
     expiresIn: item.expiresIn,
-    expiresAt: item.expiresAt,
     deviceName: item.deviceName,
     sizeBytes: Number(item.sizeBytes) || 0,
     pinned: Boolean(item.pinned),
     createdAt: item.createdAt,
     expired: kaonaClipboard.isItemExpired(item),
-  };
-}
-
-/** Short fingerprint of a relay sync key: the first 8 hex digits of its SHA-256, "ABCD-1234".
- * The phones show the same one, so the user can match them. Never the key itself. */
-function syncKeyFingerprint(key) {
-  const k = String(key || "");
-  if (!k) return "";
-  const h = crypto.createHash("sha256").update(k, "utf8").digest("hex").slice(0, 8).toUpperCase();
-  return `${h.slice(0, 4)}-${h.slice(4)}`;
-}
-
-/**
- * Where Kaona Flow's relay tokens come from (lot G2): its Kaona ID session lives in the engine,
- * which asks kaona-api for the token (POST /api/kaona-id/relay-token, engine/sync/clipboard_relay.py)
- * and hands back that token only, never the session. `requestEngine()` resolves to the engine's
- * answer ({ ok, json() }). The source answers as kaona-clipboard.cjs expects: { token, expiresAt },
- * null (signed out, 100% Local), or { retryLater: true } (engine or kaona-api not answering).
- * The engine not listening yet (just launched) is asked again a few seconds later, not 5 minutes:
- * `retryInMs`. A timeout or any answer of the engine (503: kaona-api refused or did not answer)
- * keeps the 5 minutes.
- */
-const ENGINE_NOT_READY_RETRY_MS = 5000;
-
-function engineRelayTokenSource({ requestEngine, isStrictLocal }) {
-  return async () => {
-    if (await isStrictLocal()) return null;
-    let res;
-    try {
-      res = await requestEngine();
-    } catch (err) {
-      const notListening = !(err && (err.name === "TimeoutError" || err.name === "AbortError"));
-      return notListening ? { retryLater: true, retryInMs: ENGINE_NOT_READY_RETRY_MS } : { retryLater: true };
-    }
-    if (!res || !res.ok) return { retryLater: true };
-    let body;
-    try {
-      body = await res.json();
-    } catch {
-      return { retryLater: true };
-    }
-    if (!body || typeof body.token !== "string") return null;
-    return { token: body.token, expiresAt: typeof body.expiresAt === "string" ? body.expiresAt : undefined };
   };
 }
 
@@ -164,33 +115,33 @@ function createClipboardHub({
   safeStorage,
   getParentWindow,
   getUiLanguage,
-  fetchEngineSettings,
-  // POST /api/kaona-id/relay-token on the engine (main.cjs); absent: shares carry the sync key alone.
-  requestEngineRelayToken,
   broadcast,
-  refreshMs = 10000,
-  strictLocalTtlMs = STRICT_LOCAL_TTL_MS,
   // kaona-lan glue (flow-lan.cjs); the tests pass their own addresses
   createLan = createFlowLan,
   lanOptions = {},
+  // listAddresses and ports of the phone's page; the tests pass their own
+  hubOptions = {},
 }) {
   const userDataDir = app.getPath("userData");
   const settingsPath = path.join(userDataDir, "kaona-clipboard.json");
-  const secretStore = createSecretStore({ safeStorage, isReady: () => app.isReady() });
   const clip = createClipboardCompat({ clipboard, nativeImage, ClipboardItem });
+
+  // What kaona-clipboard.cjs works with.
+  const deps = {
+    appDataDir: userDataDir,
+    clipboard: clip,
+    nativeImage,
+    getUiLanguage,
+    confirmIncoming: confirmIncomingLanItem,
+    ...hubOptions,
+  };
 
   let settings = {
     lanHubEnabled: false,
     defaultExpiry: "7d",
-    syncKey: "",
   };
-  let syncKeyPlain = "";
-  let syncKeyLocked = false;
   let hubRunning = false;
-  // Fail closed: until the engine has answered once, act as if "100% Local" were on.
-  let strictLocal = { value: true, at: 0 };
   let readyPromise = null;
-  let refreshTimer = null;
 
   function readSettingsFile() {
     try {
@@ -201,66 +152,24 @@ function createClipboardHub({
     }
   }
 
-  async function saveSettings() {
-    const out = { ...settings, syncKey: syncKeyLocked ? settings.syncKey : await secretStore.seal(syncKeyPlain) };
-    settings.syncKey = out.syncKey;
+  function saveSettings() {
     try {
       fs.mkdirSync(userDataDir, { recursive: true });
-      writeFileAtomic(settingsPath, JSON.stringify(out, null, 2));
+      writeFileAtomic(settingsPath, JSON.stringify(settings, null, 2));
     } catch {}
   }
 
-  async function loadSettings() {
+  function loadSettings() {
     const raw = readSettingsFile();
     settings = {
       lanHubEnabled: raw.lanHubEnabled === true,
       defaultExpiry: EXPIRIES.includes(raw.defaultExpiry) ? raw.defaultExpiry : "7d",
-      syncKey: typeof raw.syncKey === "string" ? raw.syncKey : "",
     };
-    const opened = await secretStore.open(settings.syncKey);
-    if (opened.locked) {
-      // Sealed but unreadable now (keystore refused): keep it, never regenerate over it.
-      syncKeyLocked = true;
-      syncKeyPlain = "";
-      return;
-    }
-    syncKeyLocked = false;
-    syncKeyPlain = opened.value;
-    if (!syncKeyPlain || syncKeyPlain.length < 16) {
-      syncKeyPlain = crypto.randomBytes(16).toString("hex");
-      await saveSettings();
-    } else if (!secretStore.isSealed(settings.syncKey) || opened.shouldReEncrypt) {
-      await saveSettings(); // migrate a plaintext key once sealing is possible
-    }
+    // A key kept by an earlier version, without use now, leaves the file.
+    if ("syncKey" in raw) saveSettings();
   }
 
-  async function isStrictLocal(force = false) {
-    if (!force && Date.now() - strictLocal.at < strictLocalTtlMs) return strictLocal.value;
-    try {
-      const s = await fetchEngineSettings();
-      strictLocal = { value: Boolean(s && s.strict_local_only), at: Date.now() };
-    } catch {
-      // Engine not answering: keep the last known value (true before the first answer).
-      strictLocal = { value: strictLocal.value, at: Date.now() };
-    }
-    return strictLocal.value;
-  }
-
-  async function buildDeps() {
-    const strict = await isStrictLocal();
-    return {
-      appDataDir: userDataDir,
-      clipboard: clip,
-      nativeImage,
-      // Kaona ID lives in the engine here: the relay gets the sync key and the engine's relay token
-      // (engineRelayTokenSource), never a Kaona ID session.
-      kaonaId: undefined,
-      // 100% Local: no sync key means no relay upload, no relay polling, no phone pairing link.
-      syncKey: strict ? "" : syncKeyPlain,
-    };
-  }
-
-  /** An item from a paired computer: the person decides (refused after 60 s by flow-lan.cjs). */
+  /** An item from a paired computer or a phone: the person decides (refused after 60 s by the caller). */
   async function confirmIncomingLanItem(info = {}) {
     try {
       const parent = getParentWindow();
@@ -272,19 +181,18 @@ function createClipboardHub({
     }
   }
 
-  /** Accepted items enter the store like the ones made here (100% Local: no relay copy). */
+  /** Accepted items enter the store like the ones made here. */
   async function addReceivedItems({ files, text, peer }) {
-    const deps = await buildDeps();
     const deviceName = String((peer && peer.nickname) || "").slice(0, 64) || undefined;
     const added = [];
     if (typeof text === "string") {
-      const res = await kaonaClipboard.addClipboardItem({ kind: "text", text, expiresIn: settings.defaultExpiry, copyLink: false, deviceName }, deps);
+      const res = await kaonaClipboard.addClipboardItem({ kind: "text", text, expiresIn: settings.defaultExpiry, deviceName }, deps);
       if (res?.ok) added.push(res.item);
     }
     for (const filePath of files || []) {
       try {
         const kind = PICKED_IMAGE_EXTS.has(path.extname(filePath).toLowerCase()) ? "image" : "file";
-        const res = await kaonaClipboard.addClipboardItem({ filePath, kind, expiresIn: settings.defaultExpiry, copyLink: false, deviceName }, deps);
+        const res = await kaonaClipboard.addClipboardItem({ filePath, kind, expiresIn: settings.defaultExpiry, deviceName }, deps);
         if (res?.ok) added.push(res.item);
       } catch {}
     }
@@ -315,7 +223,7 @@ function createClipboardHub({
     } catch {}
   }
 
-  /** A clip that came from another device (LAN hub, relay): the dashboard's toast and counter. */
+  /** A clip that came from another device: the dashboard's toast and counter. */
   function notifyReceived(item, count = 1) {
     try {
       broadcast("kaona-flow:clipboard-received", {
@@ -325,62 +233,49 @@ function createClipboardHub({
     } catch {}
   }
 
-  /** Pushes fresh deps (100% Local, sync key, name broadcast) to the running hub, whose relay
-   * polling and LAN receptions use them, whether or not the Clipboard tab is open. */
-  async function refreshHubDeps() {
-    if (!hubRunning) return;
-    try {
-      kaonaClipboard.getLanHubInfo(await buildDeps());
-    } catch {}
-  }
-
   async function startHub() {
     if (hubRunning) return;
-    kaonaClipboard.startLanHub(await buildDeps(), (item) => {
+    kaonaClipboard.startLanHub(deps, (item) => {
       notifyUpdated();
       notifyReceived(item);
     });
     hubRunning = true;
-    if (!refreshTimer) refreshTimer = setInterval(refreshHubDeps, refreshMs);
+    await kaonaClipboard.lanHubReady();
     await lan.start().catch(() => {});
   }
 
   async function stopHub() {
-    if (refreshTimer) {
-      clearInterval(refreshTimer);
-      refreshTimer = null;
-    }
     await lan.stop().catch(() => {});
     if (!hubRunning) return;
     kaonaClipboard.stopLanHub();
     hubRunning = false;
   }
 
-  /** Copies an item's link only when something serves it: the relay, or the running LAN hub. */
+  /** Copies an item's link on the local network, only when the running hub serves it. */
   async function copyLinkIfLive(item) {
-    if (!item || !item.shareUrl || kaonaClipboard.isItemExpired(item)) return false;
-    if (!item.cloudSynced && !hubRunning) return false;
+    const link = kaonaClipboard.lanLinkOf(item);
+    if (!link) return false;
     try {
-      return (await clip.writeText(String(item.shareUrl))) !== false;
+      return (await clip.writeText(link)) !== false;
     } catch {
       return false;
     }
   }
 
-  async function getState() {
-    const strict = await isStrictLocal();
+  /** `opened`: the panel that shows the QR code is being opened, so the code gets a new address. */
+  async function getState({ opened = false } = {}) {
     let hub = null;
     if (hubRunning) {
-      // Also refreshes the deps the running hub uses (strict mode, sync key, name broadcast).
-      const info = kaonaClipboard.getLanHubInfo(await buildDeps());
-      hub = {
-        lanIp: info.lanIp,
-        lanPort: info.lanPort,
-        dropUrl: info.dropUrl,
-        qrSvg: info.qrSvg,
-        iphoneHubUrl: strict ? "" : info.iphoneHubUrl,
-        iphoneQrSvg: strict ? "" : info.iphoneQrSvg,
-      };
+      const info = kaonaClipboard.getLanHubInfo(deps, { newLink: opened });
+      // null while this computer has no address on a local network
+      if (info.dropUrl) {
+        hub = {
+          lanIp: info.lanIp,
+          lanPort: info.lanPort,
+          dropUrl: info.dropUrl,
+          qrSvg: info.qrSvg,
+        };
+      }
     }
     const devices = await lan.status();
     return {
@@ -402,9 +297,6 @@ function createClipboardHub({
         peers: devices.peers,
       },
       defaultExpiry: settings.defaultExpiry,
-      strictLocal: strict,
-      syncKeyLocked,
-      syncKeyFingerprint: syncKeyLocked ? "" : syncKeyFingerprint(syncKeyPlain),
       hub,
       items: listItems(),
     };
@@ -419,11 +311,11 @@ function createClipboardHub({
         await readyPromise;
         return fn(...args);
       });
-    handle("kaona-flow:clipboard-state", () => getState());
+    handle("kaona-flow:clipboard-state", (_e, opened) => getState({ opened: opened === true }));
 
     handle("kaona-flow:clipboard-set-hub", async (_e, enabled) => {
       settings.lanHubEnabled = enabled === true;
-      await saveSettings();
+      saveSettings();
       if (settings.lanHubEnabled) await startHub();
       else await stopHub();
       return getState();
@@ -432,7 +324,7 @@ function createClipboardHub({
     handle("kaona-flow:clipboard-set-expiry", async (_e, expiry) => {
       if (EXPIRIES.includes(expiry)) {
         settings.defaultExpiry = expiry;
-        await saveSettings();
+        saveSettings();
       }
       return getState();
     });
@@ -441,8 +333,8 @@ function createClipboardHub({
       const clean = typeof text === "string" ? text.trim().slice(0, MAX_TEXT_CHARS) : "";
       if (!clean) return { ok: false, error: "empty" };
       const res = await kaonaClipboard.addClipboardItem(
-        { kind: "text", text: clean, expiresIn: settings.defaultExpiry, copyLink: false },
-        await buildDeps()
+        { kind: "text", text: clean, expiresIn: settings.defaultExpiry },
+        deps
       );
       const copied = await copyLinkIfLive(res?.item);
       notifyUpdated();
@@ -456,7 +348,6 @@ function createClipboardHub({
         ? await dialog.showOpenDialog(parent, { properties: ["openFile", "multiSelections"] })
         : await dialog.showOpenDialog({ properties: ["openFile", "multiSelections"] });
       if (pick.canceled || !pick.filePaths?.length) return { ok: false, canceled: true };
-      const deps = await buildDeps();
       let added = 0;
       let copied = false;
       const files = pick.filePaths.slice(0, 20);
@@ -464,7 +355,7 @@ function createClipboardHub({
         try {
           const kind = PICKED_IMAGE_EXTS.has(path.extname(filePath).toLowerCase()) ? "image" : "file";
           const res = await kaonaClipboard.addClipboardItem(
-            { filePath, kind, expiresIn: settings.defaultExpiry, copyLink: false },
+            { filePath, kind, expiresIn: settings.defaultExpiry },
             deps
           );
           if (res?.ok) {
@@ -478,15 +369,13 @@ function createClipboardHub({
     });
 
     handle("kaona-flow:clipboard-dump-os", async () => {
-      const res = await kaonaClipboard.dumpCurrentOsClipboard(await buildDeps());
+      const res = await kaonaClipboard.dumpCurrentOsClipboard(deps);
       notifyUpdated();
       return { ok: Boolean(res?.ok), empty: Boolean(res?.empty) };
     });
 
     handle("kaona-flow:clipboard-delete", async (_e, id) => {
       if (!isId(id)) return { ok: false };
-      // deleteClipboardItem also removes the relay copy when a sync key is known.
-      kaonaClipboard.getLanHubInfo(await buildDeps());
       kaonaClipboard.deleteClipboardItem(id, userDataDir);
       notifyUpdated();
       return { ok: true };
@@ -540,54 +429,10 @@ function createClipboardHub({
     handle("kaona-flow:clipboard-pair-code", lanCall((_e, address) => lan.pairWithCode(String(address || "").slice(0, 64))));
     handle("kaona-flow:clipboard-remove-device", lanCall((_e, peerId) => lan.revoke(String(peerId || "").slice(0, 128))));
 
-    // Kaona ID signed out or another account (seen by the dashboard, src/adminMode.ts): the relay
-    // token kept here belongs to the old account and is dropped. No argument: nothing about the account.
-    handle("kaona-flow:clipboard-relay-token-reset", async () => {
-      resetRelayTokenSource();
-      return { ok: true };
-    });
-
-    // A new 128-bit relay key, sealed like the first one. The relay has no
-    // endpoint to revoke the old key (kaona-clipboard.cjs only knows share, items and DELETE
-    // items/<slug>): this computer stops using it at once, and each phone must scan the new QR.
-    // The Kaona ID token is never involved (deps.kaonaId stays undefined).
-    handle("kaona-flow:clipboard-regenerate-key", async () => {
-      if (syncKeyLocked) return { ...(await getState()), ok: false, error: "locked" };
-      syncKeyPlain = crypto.randomBytes(16).toString("hex");
-      await saveSettings();
-      await refreshHubDeps();
-      const state = await getState();
-      const pairingUrl = kaonaClipboard.PUBLIC_SHARE_DOMAIN
-        ? `${kaonaClipboard.PUBLIC_SHARE_DOMAIN}/clip#key=${encodeURIComponent(syncKeyPlain)}`
-        : "";
-      return {
-        ...state,
-        ok: true,
-        // The new pairing link as a QR code only. None in 100% Local mode (no relay pairing).
-        pairingQrSvg: state.strictLocal ? "" : kaonaClipboard.getQrForUrl(pairingUrl).svg,
-      };
-    });
-
-    handle("kaona-flow:clipboard-sync-cloud", async () => {
-      if (await isStrictLocal(true)) return { ok: false, strictLocal: true };
-      const res = await kaonaClipboard.syncCloudItems(await buildDeps());
-      if (res?.ok && res.importedCount > 0) {
-        notifyUpdated();
-        notifyReceived(null, res.importedCount);
-      }
-      return { ok: Boolean(res?.ok), importedCount: res?.importedCount || 0 };
-    });
-  }
-
-  // Sets the engine as the source of relay tokens again, which empties the token kept in memory.
-  function resetRelayTokenSource() {
-    if (typeof requestEngineRelayToken !== "function") return;
-    kaonaClipboard.setRelayTokenSource(engineRelayTokenSource({ requestEngine: requestEngineRelayToken, isStrictLocal }));
   }
 
   async function init() {
-    resetRelayTokenSource();
-    readyPromise = loadSettings().catch(() => {});
+    readyPromise = (async () => loadSettings())().catch(() => {});
     register();
     await readyPromise;
     if (settings.lanHubEnabled) {
@@ -607,9 +452,7 @@ function createClipboardHub({
 
 module.exports = {
   createClipboardHub,
-  engineRelayTokenSource,
   buildConfirmDialogOptions,
   toRendererItem,
-  syncKeyFingerprint,
   CONFIRM_I18N,
 };

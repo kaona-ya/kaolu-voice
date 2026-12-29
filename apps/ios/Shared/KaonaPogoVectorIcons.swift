@@ -1,7 +1,10 @@
 import Foundation
 #if canImport(SwiftUI)
 import SwiftUI
+import UIKit
 #endif
+
+#if !KAONA_APP_STORE
 
 public enum KaonaPogoIconKind: String, Codable, Equatable, Sendable {
     case interaction
@@ -22,6 +25,52 @@ public enum KaonaPogoIconKind: String, Codable, Equatable, Sendable {
     case candy
     case remoteTrade
     case friendLevel
+    // Drawn with a system symbol (`systemSymbol`).
+    case stars
+    case zero
+    case legendary
+    case mythical
+    case ultraBeast
+    case evolve
+    case costume
+    case background
+    case calendar
+    case distance
+    case cp
+    case attack
+    case defense
+    case hp
+    case raid
+    case egg
+    case research
+    case specialMove
+    case search
+
+    /// Symbol and colour of the kinds without their own drawing; nil for the drawn ones.
+    var systemSymbol: (name: String, red: Double, green: Double, blue: Double)? {
+        switch self {
+        case .stars: return ("star.leadinghalf.filled", 1.0, 0.72, 0.28)
+        case .zero: return ("circle.slash", 0.70, 0.74, 0.80)
+        case .legendary: return ("crown.fill", 1.0, 0.80, 0.26)
+        case .mythical: return ("moon.stars.fill", 0.80, 0.62, 1.0)
+        case .ultraBeast: return ("hurricane", 0.40, 0.70, 1.0)
+        case .evolve: return ("arrow.up.circle.fill", 0.36, 0.86, 0.62)
+        case .costume: return ("tshirt.fill", 1.0, 0.56, 0.72)
+        case .background: return ("photo.fill", 0.42, 0.78, 1.0)
+        case .calendar: return ("calendar", 0.98, 0.56, 0.44)
+        case .distance: return ("location.fill", 0.38, 0.80, 1.0)
+        case .cp: return ("gauge.with.needle.fill", 0.62, 0.66, 1.0)
+        case .attack: return ("burst.fill", 1.0, 0.45, 0.36)
+        case .defense: return ("shield.fill", 0.40, 0.68, 1.0)
+        case .hp: return ("cross.fill", 0.36, 0.86, 0.52)
+        case .raid: return ("flag.fill", 1.0, 0.42, 0.50)
+        case .egg: return ("oval.portrait.fill", 0.72, 0.94, 0.72)
+        case .research: return ("binoculars.fill", 0.98, 0.72, 0.40)
+        case .specialMove: return ("bolt.fill", 1.0, 0.82, 0.24)
+        case .search: return ("magnifyingglass", 0.56, 0.90, 0.84)
+        default: return nil
+        }
+    }
 }
 
 #if canImport(SwiftUI)
@@ -37,6 +86,50 @@ public struct KaonaPogoVectorIconView: View {
     }
 
     public var body: some View {
+        if let symbol = kind.systemSymbol {
+            Image(systemName: symbol.name)
+                .resizable()
+                .scaledToFit()
+                .foregroundColor(Color(red: symbol.red, green: symbol.green, blue: symbol.blue))
+                .frame(width: size, height: size)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        } else if let picture = Self.picture(of: kind, size: size) {
+            Image(uiImage: picture)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        } else {
+            drawing
+        }
+    }
+
+    private static let pictures = NSCache<NSString, UIImage>()
+
+    /// The drawing as an image, made once. A live `Canvas` is drawn again by the graphics
+    /// processor each time it shows, with nothing to show if that fails; Core Graphics draws this one in memory.
+    @MainActor
+    static func picture(of kind: KaonaPogoIconKind, size: CGFloat) -> UIImage? {
+        let key = "\(kind.rawValue) \(size)" as NSString
+        if let known = pictures.object(forKey: key) { return known }
+        let renderer = ImageRenderer(content: KaonaPogoVectorIconView(kind: kind, size: size).drawing)
+        var picture: UIImage?
+        renderer.render { area, draw in
+            guard area.width > 0, area.height > 0 else { return }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 3
+            format.opaque = false
+            picture = UIGraphicsImageRenderer(size: area, format: format).image { context in
+                // SwiftUI draws from the bottom up.
+                context.cgContext.translateBy(x: 0, y: area.height)
+                context.cgContext.scaleBy(x: 1, y: -1)
+                draw(context.cgContext)
+            }
+        }
+        if let picture = picture { pictures.setObject(picture, forKey: key) }
+        return picture
+    }
+
+    private var drawing: some View {
         Canvas { ctx, sz in
             let w = sz.width
             let h = sz.height
@@ -395,6 +488,9 @@ public struct KaonaPogoVectorIconView: View {
                 let h2 = Self.heartPath(cx: w * 0.66, cy: h * 0.46, size: minDim * 0.48)
                 ctx.fill(h1, with: .color(Color(red: 1.0, green: 0.56, blue: 0.24).opacity(0.85)))
                 ctx.fill(h2, with: .color(Color(red: 1.0, green: 0.36, blue: 0.48)))
+
+            default:
+                break
             }
         }
         .frame(width: size, height: size)
@@ -530,4 +626,12 @@ public struct KaonaPogoVectorIconView: View {
         return p
     }
 }
+#endif
+#else
+#if canImport(SwiftUI)
+public struct KaonaPogoVectorIconView: View {
+    public init(kind: KaonaPogoIconKind, size: CGFloat = 15) {}
+    public var body: some View { EmptyView() }
+}
+#endif
 #endif

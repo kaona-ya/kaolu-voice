@@ -23,7 +23,7 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * Kaona Suite Secure Bug Report Modal -> Centralized Relay (`<relay>/api/kaona-os/bug-report`, relay of the build).
+ * Kaolu Suite Secure Bug Report Modal -> Centralized Relay (`<relay>/api/kaona-os/bug-report`, relay of the build).
  * Without a relay in the build, sending fails at once and nothing leaves the phone.
  * Never embeds any raw webhook URL in client code.
  */
@@ -61,7 +61,7 @@ object BugReportDialog {
         val titleView = TextView(activity).apply {
             text = KaonaI18n.t(activity, "bug_modal_title")
             setTextColor(0xFFF8FAFC.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.HEADER)
             paint.isFakeBoldText = true
         }
         root.addView(titleView)
@@ -69,7 +69,7 @@ object BugReportDialog {
         val subtitleView = TextView(activity).apply {
             text = KaonaI18n.t(activity, "bug_modal_subtitle")
             setTextColor(0xFF94A3B8.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             setPadding(0, dp(4), 0, dp(14))
         }
         root.addView(subtitleView)
@@ -77,7 +77,7 @@ object BugReportDialog {
         val catLabel = TextView(activity).apply {
             text = KaonaI18n.t(activity, "bug_category_label")
             setTextColor(0xFFCBD5E1.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             paint.isFakeBoldText = true
             setPadding(0, 0, 0, dp(8))
         }
@@ -86,6 +86,7 @@ object BugReportDialog {
         val chipRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
         }
+        val accent = KaonaConfigStore.getAppearance(activity).secondaryColorInt
         val chipViews = mutableMapOf<String, TextView>()
 
         fun refreshCategoryChips() {
@@ -93,9 +94,9 @@ object BugReportDialog {
                 val active = catId == selectedCategory
                 tv.setTextColor(if (active) 0xFF0B0C10.toInt() else 0xFFCBD5E1.toInt())
                 tv.background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(if (active) 0xFF5EEAD4.toInt() else 0xFF1E2332.toInt())
-                    setStroke(1, if (active) 0xFF5EEAD4.toInt() else 0xFF2E3548.toInt())
+                    cornerRadius = dp(20).toFloat()
+                    setColor(if (active) accent else 0xFF1E2332.toInt())
+                    setStroke(1, if (active) accent else 0xFF2E3548.toInt())
                 }
             }
         }
@@ -103,9 +104,11 @@ object BugReportDialog {
         for ((catId, catName) in categories) {
             val chip = TextView(activity).apply {
                 text = catName
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
                 paint.isFakeBoldText = true
-                setPadding(dp(12), dp(7), dp(12), dp(7))
+                gravity = Gravity.CENTER
+                minHeight = dp(KaonaUi.CHIP)
+                setPadding(dp(14), dp(6), dp(14), dp(6))
                 setOnClickListener {
                     selectedCategory = catId
                     refreshCategoryChips()
@@ -138,7 +141,7 @@ object BugReportDialog {
             hint = KaonaI18n.t(activity, "bug_msg_hint")
             setHintTextColor(0xFF64748B.toInt())
             setTextColor(0xFFF8FAFC.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
             minLines = 4
             maxLines = 7
             gravity = Gravity.TOP or Gravity.START
@@ -164,11 +167,12 @@ object BugReportDialog {
             hint = KaonaI18n.t(activity, "bug_contact_hint")
             setHintTextColor(0xFF64748B.toInt())
             setTextColor(0xFFF8FAFC.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
             setSingleLine(true)
             val savedEmail = KaonaConfigStore.getKaonaIdEmail(activity)
             if (savedEmail.isNotBlank()) setText(savedEmail)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            minimumHeight = dp(KaonaUi.CONTROL)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
                 setColor(0xFF0B0C10.toInt())
@@ -185,7 +189,7 @@ object BugReportDialog {
 
         val feedbackView = TextView(activity).apply {
             visibility = View.GONE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             setPadding(0, dp(2), 0, dp(8))
         }
         root.addView(feedbackView)
@@ -199,19 +203,23 @@ object BugReportDialog {
         val cancelBtn = TextView(activity).apply {
             text = KaonaI18n.t(activity, "bug_cancel_btn")
             setTextColor(0xFF94A3B8.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
+            gravity = Gravity.CENTER
+            minHeight = dp(KaonaUi.CONTROL)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
         }
 
         val sendBtn = TextView(activity).apply {
             text = KaonaI18n.t(activity, "bug_send_btn")
             setTextColor(0xFF0B0C10.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.BODY)
             paint.isFakeBoldText = true
-            setPadding(dp(20), dp(10), dp(20), dp(10))
+            gravity = Gravity.CENTER
+            minHeight = dp(KaonaUi.CONTROL)
+            setPadding(dp(20), dp(8), dp(20), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(0xFF8B7CFF.toInt())
+                setColor(KaonaConfigStore.getAppearance(activity).secondaryColorInt)
             }
         }
 

@@ -27,7 +27,7 @@ export function InlineIcon({
 export function LangBadge({ code, className = "" }: { code: string; className?: string }) {
   return (
     <span
-      className={`inline-flex items-center justify-center shrink-0 px-1.5 py-0.5 rounded-md border border-current text-[10px] font-semibold tracking-wide leading-none opacity-70 ${className}`}
+      className={`inline-flex items-center justify-center shrink-0 px-1.5 py-0.5 rounded-md border border-current text-note font-semibold tracking-wide leading-none opacity-70 ${className}`}
     >
       {code.toUpperCase()}
     </span>

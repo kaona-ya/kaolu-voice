@@ -1,1 +1,1 @@
-"""Storage and SQLite persistence layer for Kaona Speech."""
+"""Storage and SQLite persistence layer for Kaolu Voice."""

@@ -343,9 +343,7 @@ public final class KaonaCalendarRemindersBridge: ObservableObject {
         }
 
         guard granted else {
-            let msg = lang == .fr
-                ? "Autorise « Rappels » dans Réglages iOS → Kaona Flow."
-                : "Please allow Reminders access in iOS Settings → Kaona Flow."
+            let msg = KaonaL10n.tr("assistant.reminders_perm", lang)
             showTemporaryBanner(msg, ok: false)
             return (false, msg)
         }
@@ -367,9 +365,7 @@ public final class KaonaCalendarRemindersBridge: ObservableObject {
         do {
             try eventStore.save(reminder, commit: true)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            let msg = lang == .fr
-                ? "☑️ Ajouté dans Rappels iOS : « \(item.title) »"
-                : "☑️ Added to iOS Reminders: “\(item.title)”"
+            let msg = KaonaL10n.tr("assistant.reminder_added", lang, with: [item.title])
             showTemporaryBanner(msg, ok: true)
             return (true, msg)
         } catch {
@@ -396,9 +392,7 @@ public final class KaonaCalendarRemindersBridge: ObservableObject {
         }
 
         guard granted else {
-            let msg = lang == .fr
-                ? "Autorise « Calendrier » dans Réglages iOS → Kaona Flow."
-                : "Please allow Calendar access in iOS Settings → Kaona Flow."
+            let msg = KaonaL10n.tr("assistant.calendar_perm", lang)
             showTemporaryBanner(msg, ok: false)
             return (false, msg)
         }
@@ -420,13 +414,11 @@ public final class KaonaCalendarRemindersBridge: ObservableObject {
             try eventStore.save(event, span: .thisEvent)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             let df = DateFormatter()
-            df.locale = Locale(identifier: lang == .fr ? "fr_FR" : "en_US")
+            df.locale = Locale(identifier: lang.primarySpeechLocale)
             df.dateStyle = .short
             df.timeStyle = .short
             let stamp = df.string(from: item.startDate)
-            let msg = lang == .fr
-                ? "📆 Ajouté au Calendrier iOS : « \(item.title) » (\(stamp))"
-                : "📆 Added to iOS Calendar: “\(item.title)” (\(stamp))"
+            let msg = KaonaL10n.tr("assistant.event_added", lang, with: [item.title, stamp])
             showTemporaryBanner(msg, ok: true)
             return (true, msg)
         } catch {
@@ -477,15 +469,13 @@ public final class KaonaCalendarRemindersBridge: ObservableObject {
         }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         UIApplication.shared.open(url, options: [:], completionHandler: nil)
-        let msg = lang == .fr
-            ? "📅 Ouvert dans Google Calendar : « \(item.title) »"
-            : "📅 Opened in Google Calendar: “\(item.title)”"
+        let msg = KaonaL10n.tr("calendar.opened_google", lang, with: [item.title])
         showTemporaryBanner(msg, ok: true)
         return (true, msg)
     }
 }
 
-// MARK: - Reusable 1-Tap Native Bridge Bar (`☑️ Rappel iOS` · `📆 Calendrier` · `📅 Google Calendar`)
+// MARK: - Reusable 1-Tap Native Bridge Bar (`Rappel iOS` · `Calendrier` · `Google Calendar`)
 public struct KaonaQuickScheduleStripView: View {
     public let sourceText: String
     public let lang: KaonaUILanguage
@@ -507,7 +497,7 @@ public struct KaonaQuickScheduleStripView: View {
 
     private func formattedStart(_ date: Date) -> String {
         let df = DateFormatter()
-        df.locale = Locale(identifier: lang == .fr ? "fr_FR" : "en_US")
+        df.locale = Locale(identifier: lang.primarySpeechLocale)
         df.doesRelativeDateFormatting = true
         df.dateStyle = .short
         df.timeStyle = .short
@@ -566,7 +556,7 @@ public struct KaonaQuickScheduleStripView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "checklist")
                                     .font(.system(size: 10.5, weight: .bold))
-                                Text(lang == .fr ? "Rappel iOS" : "iOS Reminder")
+                                Text(KaonaL10n.tr("calendar.reminder", lang))
                                     .font(.system(size: 11, weight: .semibold))
                             }
                             .foregroundColor(.white)
@@ -591,7 +581,7 @@ public struct KaonaQuickScheduleStripView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "calendar.badge.plus")
                                     .font(.system(size: 10.5, weight: .bold))
-                                Text(lang == .fr ? "Calendrier iOS" : "iOS Calendar")
+                                Text(KaonaL10n.tr("calendar.calendar", lang))
                                     .font(.system(size: 11, weight: .semibold))
                             }
                             .foregroundColor(.white)
@@ -694,18 +684,18 @@ private struct KaonaScheduleEditSheetView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(lang == .fr ? "Titre & Lieu" : "Title & Location") {
-                    TextField(lang == .fr ? "Titre" : "Title", text: $title)
-                    TextField(lang == .fr ? "Lieu (optionnel)" : "Location (optional)", text: $location)
+                Section(KaonaL10n.tr("calendar.what", lang)) {
+                    TextField(KaonaL10n.tr("calendar.title", lang), text: $title)
+                    TextField(KaonaL10n.tr("calendar.place", lang), text: $location)
                 }
 
-                Section(lang == .fr ? "Date & Durée" : "Date & Duration") {
+                Section(KaonaL10n.tr("calendar.when", lang)) {
                     DatePicker(
-                        lang == .fr ? "Début" : "Starts",
+                        KaonaL10n.tr("calendar.starts", lang),
                         selection: $startDate,
                         displayedComponents: [.date, .hourAndMinute]
                     )
-                    Picker(lang == .fr ? "Durée" : "Duration", selection: $durationMinutes) {
+                    Picker(KaonaL10n.tr("calendar.length", lang), selection: $durationMinutes) {
                         Text("15 min").tag(15)
                         Text("30 min").tag(30)
                         Text("45 min").tag(45)
@@ -715,12 +705,12 @@ private struct KaonaScheduleEditSheetView: View {
                     }
                 }
 
-                Section(lang == .fr ? "Notes" : "Notes") {
+                Section(KaonaL10n.tr("tab.notes", lang)) {
                     TextEditor(text: $notes)
                         .frame(minHeight: 72)
                 }
 
-                Section(lang == .fr ? "Envoyer vers…" : "Send to…") {
+                Section(KaonaL10n.tr("calendar.add_to", lang)) {
                     Button(action: {
                         let item = currentBuiltItem
                         Task {
@@ -729,7 +719,7 @@ private struct KaonaScheduleEditSheetView: View {
                             dismiss()
                         }
                     }) {
-                        Label(lang == .fr ? "Ajouter dans Rappels iOS" : "Add to iOS Reminders", systemImage: "checklist")
+                        Label(KaonaL10n.tr("calendar.to_reminders", lang), systemImage: "checklist")
                     }
 
                     Button(action: {
@@ -740,7 +730,7 @@ private struct KaonaScheduleEditSheetView: View {
                             dismiss()
                         }
                     }) {
-                        Label(lang == .fr ? "Ajouter dans Calendrier iOS" : "Add to iOS Calendar", systemImage: "calendar.badge.plus")
+                        Label(KaonaL10n.tr("calendar.to_calendar", lang), systemImage: "calendar.badge.plus")
                     }
 
                     Button(action: {
@@ -749,15 +739,15 @@ private struct KaonaScheduleEditSheetView: View {
                         onActionFinished(res)
                         dismiss()
                     }) {
-                        Label(lang == .fr ? "Ouvrir dans Google Calendar" : "Open in Google Calendar", systemImage: "globe.europe.africa.fill")
+                        Label(KaonaL10n.tr("calendar.to_google", lang), systemImage: "globe.europe.africa.fill")
                     }
                 }
             }
-            .navigationTitle(lang == .fr ? "Planifier / Rappel" : "Schedule / Reminder")
+            .navigationTitle(KaonaL10n.tr("calendar.sheet", lang))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(lang == .fr ? "Fermer" : "Close") { dismiss() }
+                    Button(KaonaL10n.tr("common.close", lang)) { dismiss() }
                 }
             }
         }

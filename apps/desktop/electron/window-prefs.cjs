@@ -1,7 +1,7 @@
 // Window behaviour chosen in Settings > Appearance > Startup & System Tray, kept by the main process
 // itself: it needs them at once (a close, a minimize, the launch) and before the engine answers.
 //
-//   closeToBackground          closing the dashboard hides it, Kaona Flow keeps running (the tray /
+//   closeToBackground          closing the dashboard hides it, Kaolu Voice keeps running (the tray /
 //                              menu bar icon opens it again). false: closing quits.
 //   hideFromDockWhenMinimized  minimizing (or closing to the background) hides the window instead, and
 //                              on macOS the Dock icon too (app.dock.hide()); on Windows and Linux the

@@ -1,6 +1,11 @@
-"""Kaona ID for Kaona Speech: sign in with the account (in the browser, or a code by e-mail) and keep the
-dictionary, snippets, styles, notes, dictation history (text only) and the LLM keys the
-same on every computer signed in to it.
+"""Kaolu Account for Kaolu Voice: sign in with the account (in the browser, or a code by e-mail) and keep the
+dictionary, snippets, styles and app settings the same on every computer signed in to it.
+
+Three things travel only after a yes: meetings and notes (asked once per account, choose_meetings_notes),
+dictation history (text only) and the LLM keys (two switches, off by default and for each new account).
+When another account than the last one signs in, nothing is exchanged until the person says whether what this
+computer holds goes with it (choose_account_data). Voice measurements
+(voiceprints, pitch, embeddings) never leave this computer.
 
 Server side: kaona-api, /v1/me/speech and /v1/me/speech/keys (src/speech.js there).
 
@@ -8,6 +13,8 @@ Sync, every minute and on demand, pull first then push:
   - pull: items changed on the account since our cursor; newer than what we last saw → applied here;
   - push: what changed here since the last sync (a hash per item in kaona_sync_state),
     deletions as tombstones, sent first and on their own (a full account refuses only what grows it).
+The LLM keys are one vault, replaced as a whole at each send: it is read first, put together with the keys of
+this computer name by name (_merge_keys), and sent only if the account lacks something.
 Items are keyed by their natural key (the word, the trigger phrase, the id of a note…),
 hashed, since the local ids differ from one computer to the other.
 The session token stays on this computer, encrypted (DPAPI on Windows, the keyring's own entry
@@ -15,7 +22,7 @@ The session token stays on this computer, encrypted (DPAPI on Windows, the keyri
 nor a keyring it is kept in memory only: sign in again after a restart.
 
 Sign in with the browser: device code asked with app = kaona-flow
-(kaona-api gives the keys of Kaona Speech, /v1/me/speech/keys, only to that app), approval page
+(kaona-api gives the keys of Kaolu Voice, /v1/me/speech/keys, only to that app), approval page
 opened in the default browser by the dashboard, poll here until the person approves. The poll
 token stays in this process's memory: never written, never in a URL, never sent to the dashboard.
 """
@@ -31,7 +38,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 import httpx
 
@@ -66,6 +73,13 @@ CODE_TTL_SEC = 5 * 60
 # How often /v1/auth/me is asked again (is the account an administrator?), besides each sign-in and
 # each sync started by hand.
 ME_REFRESH_SEC = 6 * 3600
+# Sends of the keys vault in one round, when other devices write at the same time.
+KEYS_TRIES = 3
+# How kaona-api says (with a 500) that the vault of the account no longer opens: only new keys sent from a
+# device replace it.
+VAULT_UNREADABLE = "coffre illisible"
+# The date of such a vault is unknown. kaona-api brings a later date back to its own clock.
+VAULT_DATE_AHEAD_MS = 24 * 3600 * 1000
 SYNC_EVERY_SEC = 60
 # The first automatic round waits for the app to finish opening (after_startup.py);
 # signing in wakes the sync at once.
@@ -79,20 +93,28 @@ MAX_BATCH_BYTES = 3 * 1024 * 1024   # its body limit is 4 MB
 # fait grossir le compte, et n'en garde rien. Son message dit quoi supprimer ; celui-ci sert si un 413
 # arrive sans corps lisible.
 ACCOUNT_FULL_FALLBACK = (
-    "Le compte Kaona Speech est plein : supprime des conférences ou de l'historique de dictée, "
-    "ou décoche leur synchronisation Kaona ID, puis relance la synchro."
+    "Le compte Kaolu Voice est plein : supprime des conférences ou de l'historique de dictée, "
+    "ou décoche leur synchronisation avec le Compte Kaolu, puis relance la synchro."
 )
 
 
+class AccountRefusal(RuntimeError):
+    """An error status of kaona-api, with its message."""
+
+    def __init__(self, status: int, message: str = ""):
+        super().__init__(message or f"Compte Kaolu : erreur {status}")
+        self.status = status
+
+
 class SpeechAccountFull(RuntimeError):
-    """413 de kaona-api : le compte Kaona Speech est plein, rien de l'envoi n'a été gardé."""
+    """413 de kaona-api : le compte Kaolu Voice est plein, rien de l'envoi n'a été gardé."""
 
 
 SESSION_NOT_SAVED_CLOSED = (
     "La session n'a pas pu être enregistrée sur cet ordinateur : elle a été fermée. Réessaie."
 )
 SESSION_NOT_SAVED_OPEN = (
-    "La session n'a pas pu être enregistrée sur cet ordinateur, ni fermée sur Kaona ID : "
+    "La session n'a pas pu être enregistrée sur cet ordinateur, ni fermée sur le Compte Kaolu : "
     "retire-la de tes appareils connectés."
 )
 
@@ -109,7 +131,7 @@ class ApiError(Exception):
     """An answer of kaona-api with an error status, for the calls that must not touch the stored session."""
 
     def __init__(self, status: int, message: str = ""):
-        super().__init__(message or f"Kaona ID : erreur {status}")
+        super().__init__(message or f"Compte Kaolu : erreur {status}")
         self.status = status
 
 
@@ -118,7 +140,7 @@ def _send(
 ) -> Tuple[int, Any]:
     """One request to kaona-api: (status, JSON body or None). Network errors are raised (httpx.HTTPError)."""
     if not API:
-        raise ServiceNotConfigured("Kaona ID : service non configuré.")
+        raise ServiceNotConfigured("Compte Kaolu : service non configuré.")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     with httpx.Client(timeout=timeout) as c:
         r = c.request(method, API + path, json=body, headers=headers)
@@ -130,11 +152,11 @@ def _send(
 
 
 def approval_url(code: str, locale: Optional[str]) -> str:
-    """Kaona ID's approval page, in English or French only. The code stays in the fragment, out of server logs."""
+    """Kaolu Account's approval page, in English or French only. The link carries no code: the person types it."""
     if not APPROVE_PAGE:
         return ""
     lang = "?lang=fr" if (locale or "").lower().startswith("fr") else ""
-    return f"https://{APPROVE_PAGE}{lang}#code={code}"
+    return f"https://{APPROVE_PAGE}{lang}"
 
 
 def _is_admin(me: Any) -> bool:
@@ -186,14 +208,22 @@ CONFERENCE_COLS = (
     "compacted_data_json", "human_notes", "granola_summary", "duration_sec", "word_count", "status",
     "created_at", "updated_at", "timestamp_ms",
 )
-VOICEPRINT_COLS = ("speaker_name", "f0_hz", "centroid_hz", "low_ratio", "embedding_json", "model_kind", "sample_count")
+# Sent and received only after a yes given on this computer, for the account signed in.
+MEETINGS_NOTES_KINDS = frozenset({"note", "conference"})
+# The answers given for one account: another one starts without them.
+ACCOUNT_SWITCHES = ("kaona_id_sync_history", "kaona_id_sync_keys")
+# What stays here, and is not sent, after "start fresh" (kaona_local_only): kind -> table.
+SET_ASIDE_TABLES = {"history": "history", "note": "notes", "conference": "conferences"}
+# Voice measurements inside a meeting's segments: they stay on this computer.
+VOICE_SEGMENT_KEYS = ("voice_sig", "pitch_hz")
 
 # Settings that follow the account. The others belong to one computer: microphone, pill
-# position, open at login, Whisper model and device, audio ducking, and the push-to-talk
-# shortcuts (Right Ctrl on the PC, Right Option on a MacBook).
+# position, open at login, Whisper model and device, audio ducking, the push-to-talk
+# shortcuts (Right Ctrl on the PC, Right Option on a MacBook), and where the words are
+# corrected (COMPUTER_SETTINGS).
 SHARED_SETTINGS = frozenset({
-    "llm_provider", "gemini_model", "claude_model", "deepseek_model", "openai_model", "ollama_model",
-    "pipeline_mode", "whisper_language", "translate_dictation_to", "conference_live_translate_to",
+    "gemini_model", "claude_model", "deepseek_model", "openai_model", "ollama_model",
+    "whisper_language", "translate_dictation_to", "conference_live_translate_to",
     "remove_fillers", "merge_stutters", "resolve_backtracking", "detect_intonation", "whispering_mode",
     "auto_learn_dictionary", "style_detection_enabled", "voice_commands_config", "voice_translation_commands",
     "play_sound_cues", "ui_theme", "keyboard_layout", "streamer_discreet_mode",
@@ -205,14 +235,113 @@ SHARED_SETTINGS = frozenset({
     "shortcut_context_basket", "shortcut_conference_bookmark",
     "shortcut_paste_last", "shortcut_dismiss",
 })
+# Chosen on each computer. An earlier version shared them: what it noted about them is forgotten, or their
+# absence from the round would be sent as a deletion.
+COMPUTER_SETTINGS = ("llm_provider", "pipeline_mode")
 
 
 def _hash(data: Any) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def _already_seen(seen: Dict[str, Any], it: Dict[str, Any]) -> bool:
+    """The version this computer last sent or received. The account may have dated it earlier than this computer
+    did: never more than a minute after its own clock."""
+    if int(seen["at"]) == int(it["at"]):
+        return True
+    if it.get("deleted"):
+        return bool(seen["deleted"])
+    return not seen["deleted"] and seen["hash"] == _hash(it.get("data"))
+
+
+def _merge_keys(
+    here: Dict[str, str], account: Dict[str, str], seen: Dict[str, Any], removed: FrozenSet[str],
+    asked: FrozenSet[str] = frozenset(),
+) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """The keys of this computer and those of the account put together: what each side holds next.
+
+    seen: the fingerprints of the keys on both sides at the end of the last round, and `joined` after the first
+    one. A key typed or changed here is sent, a key changed there is taken, and a key removed here leaves the
+    account unless it was replaced there. The first time, the account's key stays when both have one of the same
+    name. Any other key the account does not have stays here, and only here: it may have been removed elsewhere.
+    It is sent when the person asks (asked: its name)."""
+    next_here, next_account = dict(here), dict(account)
+    for name in here.keys() | account.keys():
+        mine, theirs = here.get(name), account.get(name)
+        if mine == theirs:
+            continue
+        if mine is None:
+            if name in removed and _hash(theirs) in (seen["account"].get(name), seen["here"].get(name)):
+                del next_account[name]
+            else:
+                next_here[name] = theirs
+        elif _hash(mine) != seen["here"].get(name) and (seen["joined"] or name in seen["here"]):
+            next_account[name] = mine
+        elif theirs is not None:
+            next_here[name] = theirs
+        elif name in asked:
+            next_account[name] = mine
+    return next_here, next_account
+
+
 def _key_id(natural: str) -> str:
     return hashlib.sha1(natural.strip().lower().encode("utf-8")).hexdigest()
+
+
+def _json_or(text: Any, empty: Any) -> Any:
+    """The value of a JSON column, or `empty` when it cannot be read as the same type."""
+    try:
+        value = json.loads(text or "")
+    except (TypeError, ValueError):
+        return empty
+    return value if isinstance(value, type(empty)) else empty
+
+
+def _without_voice(data: Dict[str, Any]) -> Dict[str, Any]:
+    """A meeting as the account knows it: no voice measurement in its segments, no name suggested by a voice."""
+    out = dict(data)
+    if out.get("segments_json") is not None:
+        segments = [
+            {k: v for k, v in s.items() if k not in VOICE_SEGMENT_KEYS} if isinstance(s, dict) else s
+            for s in _json_or(out["segments_json"], [])
+        ]
+        out["segments_json"] = json.dumps(segments, ensure_ascii=False)
+    if out.get("compacted_data_json") is not None:
+        compacted = _json_or(out["compacted_data_json"], {})
+        suggestions = compacted.get("speaker_suggestions")
+        if isinstance(suggestions, list):
+            compacted["speaker_suggestions"] = [
+                s for s in suggestions if not (isinstance(s, dict) and s.get("source_type") == "voiceprint")
+            ]
+        out["compacted_data_json"] = json.dumps(compacted, ensure_ascii=False)
+    return out
+
+
+def _with_local_voice(segments_json: str, local_json: Optional[str]) -> str:
+    """The segments of a meeting from the account, with the measurements already made here for the same segments."""
+    measured = {
+        (s.get("id"), s.get("start_sec")): {k: s[k] for k in VOICE_SEGMENT_KEYS if k in s}
+        for s in _json_or(local_json, [])
+        if isinstance(s, dict) and s.get("id")
+    }
+    if not measured:
+        return segments_json
+    segments = [
+        {**s, **measured.get((s.get("id"), s.get("start_sec")), {})} if isinstance(s, dict) else s
+        for s in _json_or(segments_json, [])
+    ]
+    return json.dumps(segments, ensure_ascii=False)
+
+
+def _iso_ms(value: Any) -> int:
+    """An ISO date in milliseconds, 0 when there is none."""
+    try:
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return 0
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return int(when.timestamp() * 1000)
 
 
 def _device_name() -> str:
@@ -226,7 +355,7 @@ def _device_name() -> str:
             name = subprocess.run(["scutil", "--get", "ComputerName"], capture_output=True, text=True, timeout=3).stdout.strip() or name
         except Exception:
             pass
-    return f"Kaona Speech · {name} ({system})"[:120]
+    return f"Kaolu Voice · {name} ({system})"[:120]
 
 
 class KaonaIdSync:
@@ -241,6 +370,10 @@ class KaonaIdSync:
         # alors refusés. Tant qu'elle ne change pas, la synchro automatique ne les renvoie pas.
         self.account_full: Optional[str] = None
         self._blocked_push: Optional[str] = None
+        # Names of the keys the last round left on this computer only (_merge_keys).
+        self.keys_only_here: List[str] = []
+        # The vault of the account does not open any more: nothing replaces it until the person asks.
+        self.keys_vault_unreadable = False
         self._wake = threading.Event()
         self._settings_changed = False
         # Sign in with the browser: the attempt under way (or None) and the reason the last one ended
@@ -271,7 +404,16 @@ class KaonaIdSync:
                         at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
                         PRIMARY KEY (kind, id)
                     );
+                    CREATE TABLE IF NOT EXISTS kaona_local_only (
+                        kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (kind, id)
+                    );
+                    INSERT OR IGNORE INTO kaona_id (key, value)
+                        SELECT 'last_account_id', value FROM kaona_id WHERE key='user_id';
                     """
+                )
+                conn.executemany(
+                    "DELETE FROM kaona_sync_state WHERE kind='setting' AND id=?",
+                    [(_key_id(k),) for k in COMPUTER_SETTINGS],
                 )
                 conn.commit()
                 row = conn.execute("SELECT value FROM kaona_id WHERE key='format'").fetchone()
@@ -415,9 +557,76 @@ class KaonaIdSync:
         except Exception:
             return False
 
+    def _account_changed(self) -> bool:
+        """The account signed in is not the one this computer last exchanged with, and the person has not said yet
+        what becomes of the data here."""
+        last = self._get("last_account_id")
+        return last is not None and last != self._get("user_id")
+
+    def choose_account_data(self, keep: bool) -> Dict[str, Any]:
+        """The answer to "keep what this computer holds, or start fresh?" for the account signed in.
+        keep: it goes with this account. Otherwise the dictionary, snippets and styles go back to those of a new
+        installation, and the history, notes, meetings and AI keys stay here without being sent."""
+        with self._sync_lock:
+            if not self._get("token"):
+                raise ValueError("Pas connecté à ton Compte Kaolu")
+            if not self._account_changed():
+                return self.status()
+            # Again: a round of the previous account may have ended since the sign-in.
+            self._reset_sync_state()
+            if not keep:
+                self.db.reset_words_and_styles()
+                # The keys here count as already seen: they leave only with the button (send_keys).
+                local = self.db.read_api_keys()
+                here = {k: _hash(v) for k, v in local[0].items() if v} if local else {}
+                self._set(keys_seen=json.dumps({"here": here, "account": {}, "joined": True}))
+            with self.db._lock:
+                conn = self.db._connect()
+                try:
+                    conn.execute("DELETE FROM kaona_local_only")
+                    if not keep:
+                        for kind, table in SET_ASIDE_TABLES.items():
+                            conn.execute(f"INSERT INTO kaona_local_only (kind, id) SELECT ?, id FROM {table}", (kind,))
+                    conn.execute(
+                        "UPDATE kaona_id SET value=(SELECT value FROM kaona_id WHERE key='user_id') "
+                        "WHERE key='last_account_id'"
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+        self.wake()
+        return self.status()
+
+    def _meetings_notes_agreed(self) -> bool:
+        return self._get("meetings_notes") == "yes"
+
+    def choose_meetings_notes(self, agree: bool) -> Dict[str, Any]:
+        """The answer to "sync your meetings and notes?", for the account signed in. Nothing is deleted, here
+        or on the account: a no only stops the exchange."""
+        if not self._get("token"):
+            raise ValueError("Pas connecté à ton Compte Kaolu")
+        with self._lock:
+            if agree:
+                self._set(meetings_notes="yes")
+            else:
+                self._set(meetings_notes="no", meetings_notes_started=None)
+        self.wake()
+        return self.status()
+
+    def _open_kinds(self) -> FrozenSet[str]:
+        """The kinds this computer may exchange with the account now. Everything else is neither sent,
+        nor taken, nor reported as deleted."""
+        kinds = {"dictionary", "snippet", "style", "setting"}
+        if self._meetings_notes_agreed():
+            kinds |= MEETINGS_NOTES_KINDS
+        if self._is_opted_in("kaona_id_sync_history"):
+            kinds.add("history")
+        return frozenset(kinds)
+
     def status(self) -> Dict[str, Any]:
         token = self._get("token")
         strict_local = self._is_strict_local_only()
+        account_changed = bool(token) and self._account_changed()
         attempt = self._browser
         browser = None
         if attempt is not None and attempt.code:
@@ -448,10 +657,23 @@ class KaonaIdSync:
             "counts": self.last_counts,
             "api": API,
             "sync_keys": self._is_opted_in("kaona_id_sync_keys"),
+            "keys_only_here": self._keys_to_name() if self._is_opted_in("kaona_id_sync_keys") else [],
+            "keys_vault_unreadable": self.keys_vault_unreadable,
             "sync_history": self._is_opted_in("kaona_id_sync_history"),
-            "sync_conferences": self._is_opted_in("kaona_id_sync_conferences"),
-            "sync_voiceprints": self._is_opted_in("kaona_id_sync_voiceprints"),
+            "sync_meetings_notes": self._meetings_notes_agreed(),
+            # Another account than the last one: nothing is exchanged before the answer (choose_account_data).
+            "ask_account_data": account_changed and not strict_local,
+            # The question is open: signed in, no answer yet for this account.
+            "ask_meetings_notes": (
+                bool(token) and not strict_local and not account_changed and self._get("meetings_notes") is None
+            ),
         }
+
+    def _keys_to_name(self) -> List[str]:
+        """The keys the settings name next to the button. When the account's vault does not open, those of this
+        computer now: a key just typed is one of them."""
+        local = self.db.read_api_keys() if self.keys_vault_unreadable else None
+        return sorted(k for k, v in local[0].items() if v) if local else self.keys_only_here
 
     def _http(self, method: str, path: str, body: Any = None, token: Optional[str] = None) -> Any:
         status, data = _send(method, path, body, token)
@@ -460,12 +682,12 @@ class KaonaIdSync:
             # session replaced it while this request was on its way.
             if self._get("token") in (None, token):
                 self._set(token=None, is_admin=None, session_app=None)
-            raise RuntimeError("Session Kaona ID expirée : reconnecte-toi.")
+            raise RuntimeError("Session Compte Kaolu expirée : reconnecte-toi.")
         if status >= 400:
             msg = (data or {}).get("error") if isinstance(data, dict) else None
             if status == 413:
                 raise SpeechAccountFull(msg or ACCOUNT_FULL_FALLBACK)
-            raise RuntimeError(msg or f"Kaona ID : erreur {status}")
+            raise AccountRefusal(status, msg)
         return data
 
     def _raw(self, method: str, path: str, body: Any = None, token: Optional[str] = None) -> Any:
@@ -510,27 +732,36 @@ class KaonaIdSync:
         user = (data or {}).get("user") or {}
         email = user.get("email") or email_hint or ""
         token = data["token"]
-        previous = None
+        # An account that does not say who it is counts as another one.
+        user_id = str(user["id"]) if user.get("id") is not None else f"unknown-{uuid.uuid4().hex}"
+        previous = previous_id = None
         try:
-            previous = self._get("token")
+            previous, previous_id = self._get("token"), self._get("user_id")
             # A new account link starts a full sync: forget what another account left here.
-            if self._get("user_id") != str(user.get("id")):
+            if previous_id != user_id:
                 self._reset_sync_state()
+                # Before the token, so that no round starts with it while the account looks like the last one.
+                self._set(user_id=user_id)
             self._set(
                 token=token,
                 email=email or None,
                 name=user.get("name") or user.get("handle") or (email.split("@")[0] if email else None),
-                user_id=str(user.get("id")),
+                last_account_id=self._get("last_account_id") or user_id,
                 is_admin=None,
                 session_app=None,
             )
         except Exception as e:
             closed = self._discard_session(token, previous)
+            try:
+                self._set(user_id=previous_id)
+            except Exception:
+                pass
             raise SessionNotSaved(SESSION_NOT_SAVED_CLOSED if closed else SESSION_NOT_SAVED_OPEN) from e
         if previous and previous != token:
             self._revoke(previous)
         self.last_error = None
         self.account_full = self._blocked_push = None
+        self.keys_only_here, self.keys_vault_unreadable = [], False
         self._me_checked_at = None
         try:
             self._refresh_me(token)
@@ -564,7 +795,7 @@ class KaonaIdSync:
 
     def logout(self) -> Dict[str, Any]:
         """Closes the session on kaona-api, then here. server_signed_out is false when kaona-api could not
-        be reached: the session then stays open there until it expires or is removed from Kaona ID."""
+        be reached: the session then stays open there until it expires or is removed from Kaolu Account."""
         self.browser_cancel()
         token = self._get("token")
         server_ok = self._revoke(token) if token else True
@@ -703,11 +934,17 @@ class KaonaIdSync:
         return None
 
     def _reset_sync_state(self) -> None:
+        """Forgets what was exchanged with an account and the answers given for it."""
         with self.db._lock:
             conn = self.db._connect()
             try:
                 conn.execute("DELETE FROM kaona_sync_state")
-                conn.execute("DELETE FROM kaona_id WHERE key IN ('cursor', 'keys_hash', 'keys_at')")
+                conn.execute(
+                    "DELETE FROM kaona_id WHERE key IN "
+                    "('cursor', 'read_again', 'keys_seen', 'keys_hash', 'keys_at', 'meetings_notes', "
+                    "'meetings_notes_started')"
+                )
+                conn.executemany("DELETE FROM settings WHERE key=?", [(k,) for k in ACCOUNT_SWITCHES])
                 conn.commit()
             finally:
                 conn.close()
@@ -722,7 +959,15 @@ class KaonaIdSync:
             finally:
                 conn.close()
 
-    def _local_items(self) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    def _local_items(self, kinds: Optional[FrozenSet[str]] = None) -> Dict[Tuple[str, str], Dict[str, Any]]:
+        """What this computer holds of the kinds it may exchange (all of _open_kinds by default), without what was
+        set aside for another account."""
+        if kinds is None:
+            kinds = self._open_kinds()
+
+        def shared(kind: str) -> str:
+            return f"{SET_ASIDE_TABLES[kind]} WHERE id NOT IN (SELECT id FROM kaona_local_only WHERE kind='{kind}')"
+
         out: Dict[Tuple[str, str], Dict[str, Any]] = {}
         for r in self._rows(f"SELECT {', '.join(DICT_COLS)} FROM dictionary"):
             out[("dictionary", _key_id(r["word"]))] = r
@@ -730,19 +975,17 @@ class KaonaIdSync:
             out[("snippet", _key_id(r["trigger_phrase"]))] = r
         for r in self._rows(f"SELECT {', '.join(STYLE_COLS)} FROM style_profiles"):
             out[("style", _key_id(r["id"]))] = r
-        for r in self._rows(f"SELECT {', '.join(NOTE_COLS)} FROM notes"):
-            out[("note", _key_id(r["id"]))] = r
-        if self._is_opted_in("kaona_id_sync_history"):
+        if "note" in kinds:
+            for r in self._rows(f"SELECT {', '.join(NOTE_COLS)} FROM {shared('note')}"):
+                out[("note", _key_id(r["id"]))] = r
+        if "history" in kinds:
             for r in self._rows(
-                f"SELECT {', '.join(HISTORY_COLS)} FROM history ORDER BY timestamp_ms DESC LIMIT {HISTORY_LIMIT}"
+                f"SELECT {', '.join(HISTORY_COLS)} FROM {shared('history')} ORDER BY timestamp_ms DESC LIMIT {HISTORY_LIMIT}"
             ):
                 out[("history", _key_id(r["id"]))] = r
-        if self._is_opted_in("kaona_id_sync_conferences"):
-            for r in self._rows(f"SELECT {', '.join(CONFERENCE_COLS)} FROM conferences"):
+        if "conference" in kinds:
+            for r in self._rows(f"SELECT {', '.join(CONFERENCE_COLS)} FROM {shared('conference')}"):
                 out[("conference", _key_id(r["id"]))] = r
-        if self._is_opted_in("kaona_id_sync_voiceprints"):
-            for r in self._rows(f"SELECT {', '.join(VOICEPRINT_COLS)} FROM speaker_voiceprints"):
-                out[("voiceprint", _key_id(r["speaker_name"]))] = r
         for r in self._rows("SELECT key, value FROM settings"):
             if r["key"] in SHARED_SETTINGS:
                 try:
@@ -753,8 +996,13 @@ class KaonaIdSync:
 
         return out
 
-    def _apply(self, kind: str, data: Optional[Dict[str, Any]], deleted: bool, old: Optional[Dict[str, Any]]) -> None:
-        """Writes one item from the account into the local database."""
+    def _apply(
+        self, kind: str, data: Optional[Dict[str, Any]], deleted: bool, old: Optional[Dict[str, Any]]
+    ) -> Optional[bool]:
+        """Writes one item from the account into the local database. False when an answer given since the round
+        began no longer allows this kind: nothing is written."""
+        if kind in MEETINGS_NOTES_KINDS and not self._meetings_notes_agreed():
+            return False
         with self.db._lock:
             conn = self.db._connect()
             try:
@@ -869,7 +1117,7 @@ class KaonaIdSync:
                         )
                 elif kind == "history":
                     if not self._is_opted_in("kaona_id_sync_history"):
-                        return
+                        return False
                     hid = (data or old or {}).get("id")
                     if not hid:
                         return
@@ -882,16 +1130,17 @@ class KaonaIdSync:
                             tuple(data.get(c) for c in cols),
                         )
                 elif kind == "conference":
-                    if not self._is_opted_in("kaona_id_sync_conferences"):
-                        return
                     cid = (data or old or {}).get("id")
                     if not cid:
                         return
                     if deleted:
                         conn.execute("DELETE FROM conferences WHERE id=?", (cid,))
                     else:
-                        # Keep this computer's audio path if it recorded the conference.
-                        cur = conn.execute("SELECT audio_path FROM conferences WHERE id=?", (cid,)).fetchone()
+                        # Keep this computer's audio path and voice measurements if it recorded the conference.
+                        cur = conn.execute("SELECT audio_path, segments_json FROM conferences WHERE id=?", (cid,)).fetchone()
+                        data = _without_voice(data)
+                        if cur and data.get("segments_json") is not None:
+                            data["segments_json"] = _with_local_voice(data["segments_json"], cur["segments_json"])
                         cols = [c for c in CONFERENCE_COLS if data.get(c) is not None]
                         vals = [data.get(c) for c in cols]
                         if cur and cur["audio_path"]:
@@ -901,38 +1150,6 @@ class KaonaIdSync:
                             f"INSERT OR REPLACE INTO conferences ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
                             vals,
                         )
-                elif kind == "voiceprint":
-                    if not self._is_opted_in("kaona_id_sync_voiceprints"):
-                        return
-                    name = (data or old or {}).get("speaker_name")
-                    if not name:
-                        return
-                    if deleted:
-                        conn.execute("DELETE FROM speaker_voiceprints WHERE speaker_name=? COLLATE NOCASE", (name,))
-                    else:
-                        cur = conn.execute(
-                            "SELECT id FROM speaker_voiceprints WHERE speaker_name=? COLLATE NOCASE", (name,)
-                        ).fetchone()
-                        d = data or {}
-                        vals = (
-                            d.get("speaker_name") or name,
-                            float(d.get("f0_hz") or 140.0),
-                            float(d.get("centroid_hz") or 1400.0),
-                            float(d.get("low_ratio") or 0.55),
-                            str(d.get("embedding_json") or "[]"),
-                            str(d.get("model_kind") or "acoustic"),
-                            int(d.get("sample_count") or 1),
-                        )
-                        if cur:
-                            conn.execute(
-                                "UPDATE speaker_voiceprints SET speaker_name=?, f0_hz=?, centroid_hz=?, low_ratio=?, embedding_json=?, model_kind=?, sample_count=?, updated_at=? WHERE id=?",
-                                (*vals, now_iso, cur["id"]),
-                            )
-                        else:
-                            conn.execute(
-                                "INSERT INTO speaker_voiceprints (id, speaker_name, f0_hz, centroid_hz, low_ratio, embedding_json, model_kind, sample_count, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                                (str(uuid.uuid4()), *vals, now_iso),
-                            )
                 elif kind == "setting":
                     key = (data or old or {}).get("key")
                     if key not in SHARED_SETTINGS:
@@ -956,12 +1173,8 @@ class KaonaIdSync:
 
     def sync_now(self, manual: bool = False) -> Dict[str, Any]:
         """manual: asked from the settings (button), so additions refused for a full account go again."""
-        if self._is_strict_local_only():
-            raise RuntimeError("Mode 100 % Local Strict actif : synchronisation cloud Kaona ID en pause.")
-        token = self._get("token")
-        if not token:
-            raise RuntimeError("Pas connecté à Kaona ID")
         with self._sync_lock:
+            token = self._token_to_sync()
             try:
                 if manual or self._me_checked_at is None or time.monotonic() - self._me_checked_at > ME_REFRESH_SEC:
                     try:
@@ -971,7 +1184,7 @@ class KaonaIdSync:
                         self._me_checked_at = time.monotonic()
                         token = self._get("token")
                         if not token:
-                            raise RuntimeError("Session Kaona ID expirée : reconnecte-toi.")
+                            raise RuntimeError("Session Compte Kaolu expirée : reconnecte-toi.")
                 counts = self._sync_items(token, retry_blocked=manual)
                 counts["keys"] = self._sync_keys(token)
                 if self._settings_changed and self.on_settings_changed:
@@ -986,6 +1199,25 @@ class KaonaIdSync:
             except Exception as e:
                 self.last_error = str(e)
                 raise
+        return self.status()
+
+    def _token_to_sync(self) -> str:
+        if self._is_strict_local_only():
+            raise RuntimeError("Mode 100 % Local Strict actif : synchronisation cloud du Compte Kaolu en pause.")
+        # In this order: the account is written before its token.
+        token = self._get("token")
+        if not token:
+            raise RuntimeError("Pas connecté à ton Compte Kaolu")
+        if self._account_changed():
+            raise RuntimeError("Un autre compte est connecté : dis d'abord ce que deviennent les données de cet ordinateur.")
+        return token
+
+    def send_keys(self, names: List[str]) -> Dict[str, Any]:
+        """The button of the settings: the keys the person saw listed as only on this computer go to the account.
+        Valid for this round, never kept."""
+        with self._sync_lock:
+            token = self._token_to_sync()
+            self._sync_keys(token, frozenset(names))
         return self.status()
 
     def _state(self) -> Dict[Tuple[str, str], Dict[str, Any]]:
@@ -1005,70 +1237,154 @@ class KaonaIdSync:
             finally:
                 conn.close()
 
+    def _start_round(self) -> FrozenSet[str]:
+        """The kinds of this round, read once so that an answer given meanwhile cannot make items look deleted.
+        On the first round after a yes, the account is read again from the start (the rounds before went past its
+        meetings and notes), and those no longer held here are forgotten: they are not deletions to send."""
+        with self._lock:
+            kinds = self._open_kinds()
+            if not MEETINGS_NOTES_KINDS <= kinds or self._get("meetings_notes_started") == "1":
+                return kinds
+            local = self._local_items(MEETINGS_NOTES_KINDS)
+            gone = [
+                k for k, seen in self._state().items()
+                if k[0] in MEETINGS_NOTES_KINDS and (seen["deleted"] or k not in local)
+            ]
+            with self.db._lock:
+                conn = self.db._connect()
+                try:
+                    conn.executemany("DELETE FROM kaona_sync_state WHERE kind=? AND id=?", gone)
+                    conn.execute("DELETE FROM kaona_id WHERE key='cursor'")
+                    conn.execute("INSERT OR REPLACE INTO kaona_id (key, value) VALUES ('meetings_notes_started', '1')")
+                    conn.commit()
+                finally:
+                    conn.close()
+            return kinds
+
+    def _newer_here(self, row: Optional[Dict[str, Any]], seen: Optional[Dict[str, Any]], it: Dict[str, Any]) -> bool:
+        """A meeting or a note changed here after the account's copy, and not sent yet. The account's copy was
+        changed at its own date, which is before it was sent (`at`); without a readable one, `at` counts."""
+        if it["kind"] not in MEETINGS_NOTES_KINDS or row is None or (seen and seen["hash"] == _hash(row)):
+            return False
+        sent = int(it["at"])
+        changed = 0 if it.get("deleted") else _iso_ms((it.get("data") or {}).get("updated_at"))
+        return _iso_ms(row.get("updated_at")) > min(changed or sent, sent)
+
+    def _other_versions(
+        self, token: str, kinds: FrozenSet[str], state: Dict[Tuple[str, str], Dict[str, Any]]
+    ) -> Dict[Tuple[str, str], int]:
+        """The whole account read again: the date of each item it holds in another version than the last one sent
+        or received here."""
+        found: Dict[Tuple[str, str], int] = {}
+        since = 0
+        while True:
+            page = self._http("GET", f"/v1/me/speech?since={since}", token=token)
+            for it in page.get("items", []):
+                k = (it["kind"], it["id"])
+                if k[0] in kinds and k in state and not _already_seen(state[k], it):
+                    found[k] = int(it["at"])
+            since = int(page.get("now") or since)
+            if not page.get("more"):
+                return found
+
     def _sync_items(self, token: str, retry_blocked: bool = True) -> Dict[str, int]:
         pulled = pushed = 0
+        kinds = self._start_round()
         state = self._state()
-        local = self._local_items()
+        # The account did not take everything at the last send. Read before the changes since our cursor, so
+        # that what is new there is told apart from a version this computer already had.
+        others = self._other_versions(token, kinds, state) if self._get("read_again") else {}
 
         # 1. Pull: the account's changes since our cursor.
         cursor = int(self._get("cursor") or 0)
         applied: Dict[Tuple[str, str], Tuple[int, bool]] = {}
+        kept: Dict[Tuple[str, str], int] = {}
+        dated: Dict[Tuple[str, str], int] = {}
+        answer_changed = False
+        new_state = []
         while True:
             page = self._http("GET", f"/v1/me/speech?since={cursor}", token=token)
+            # Read after the wait: what was changed here meanwhile counts.
+            local = self._local_items(kinds) if page.get("items") else {}
+            received: Dict[Tuple[str, str], Tuple[int, bool]] = {}
             for it in page.get("items", []):
                 k = (it["kind"], it["id"])
+                others.pop(k, None)
+                if k[0] not in kinds:
+                    continue
                 seen = state.get(k)
-                if seen and seen["at"] >= it["at"]:
+                if seen and _already_seen(seen, it):
+                    dated[k] = int(it["at"])
+                    continue
+                if self._newer_here(local.get(k), seen, it):
+                    kept[k] = int(it["at"])
                     continue
                 deleted = bool(it.get("deleted"))
-                self._apply(it["kind"], it.get("data"), deleted, local.get(k))
-                applied[k] = (int(it["at"]), deleted)
+                if self._apply(it["kind"], it.get("data"), deleted, local.get(k)) is False:
+                    answer_changed = True
+                    break
+                received[k] = (int(it["at"]), deleted)
                 pulled += 1
+            # Remember what was applied as it reads back here (SQLite types, defaults), so an
+            # item that comes back slightly different is not taken for a change made here.
+            local = self._local_items(kinds) if received else {}
+            for k, (at, deleted) in received.items():
+                if not deleted and k not in local:
+                    # Received but not applied here (a kind this version does not keep):
+                    # never record it as deleted, or it would be skipped for good.
+                    continue
+                h = "" if deleted else _hash(local[k])
+                new_state.append((k[0], k[1], h, at, 1 if deleted else 0))
+                state[k] = {"hash": h, "at": at, "deleted": 1 if deleted else 0}
+            applied.update(received)
+            if answer_changed:
+                break
             cursor = int(page.get("now") or cursor)
             if not page.get("more"):
                 break
 
-        # Remember what was applied as it reads back here (SQLite types, defaults), so an
-        # item that comes back slightly different is not taken for a change made here.
-        local = self._local_items()
-        new_state = []
-        for k, (at, deleted) in applied.items():
-            if not deleted and k not in local:
-                # Received but not applied here (a kind this version does not keep):
-                # never record it as deleted, or it would be skipped for good.
-                continue
-            h = "" if deleted else _hash(local[k])
-            new_state.append((k[0], k[1], h, at, 1 if deleted else 0))
-            state[k] = {"hash": h, "at": at, "deleted": 1 if deleted else 0}
+        # A version this computer had read before the change the account did not take: the change is sent again,
+        # dated after it.
+        kept.update(others)
+        # The account's own date of what this computer already has, and of what a change made here replaces.
+        for k, at in dated.items():
+            if k not in applied and k not in kept and state[k]["at"] != at:
+                state[k] = {**state[k], "at": at}
+                new_state.append((k[0], k[1], state[k]["hash"], at, state[k]["deleted"]))
+        for k, at in kept.items():
+            if k not in applied:
+                state[k] = {"hash": "", "at": at, "deleted": 0}
+                new_state.append((k[0], k[1], "", at, 0))
         self._save_state(new_state)
-        self._set(cursor=str(cursor))
+        self._set(cursor=str(cursor), read_again=None)
+        if answer_changed:
+            # The rest of this page is not written: the next round reads it again, with the new answer.
+            self.wake()
+            return {"pulled": pulled, "pushed": 0}
 
         # 2. Push: what changed here since the last sync.
+        local = self._local_items(kinds)
         now_ms = int(time.time() * 1000)
+
+        def after(seen: Optional[Dict[str, Any]]) -> int:
+            """The account keeps the latest date: after the last version seen, whatever the clocks say."""
+            return max(now_ms, int(seen["at"]) + 1) if seen else now_ms
+
         adds, dels, new_state = [], [], []
         for (kind, iid), data in local.items():
             h = _hash(data)
             seen = state.get((kind, iid))
             if seen and not seen["deleted"] and seen["hash"] == h:
                 continue
-            adds.append({"kind": kind, "id": iid, "data": data, "at": now_ms})
-            new_state.append((kind, iid, h, now_ms, 0))
-        # Types non synchronisés sur ce poste (cases Kaona ID décochées, ce qui est le réglage par
-        # défaut) : leur absence dans `local` n'est pas une suppression. Sans cela, la
-        # première synchro après la mise à jour enverrait la suppression de tout l'historique, des
-        # conférences et des empreintes vocales déjà synchronisés, puis les autres appareils
-        # l'appliqueraient.
-        excluded_kinds = {
-            kind
-            for kind, setting in (
-                ("history", "kaona_id_sync_history"),
-                ("conference", "kaona_id_sync_conferences"),
-                ("voiceprint", "kaona_id_sync_voiceprints"),
-            )
-            if not self._is_opted_in(setting)
-        }
+            at = after(seen)
+            adds.append({
+                "kind": kind, "id": iid, "data": _without_voice(data) if kind == "conference" else data, "at": at,
+            })
+            new_state.append((kind, iid, h, at, 0))
+        # Un type que ce poste n'échange pas est absent de `local` : ce n'est pas une suppression. Sans ce
+        # contrôle, les autres appareils effaceraient ce que le compte garde.
         for (kind, iid), seen in state.items():
-            if kind in excluded_kinds:
+            if kind not in kinds:
                 continue
             if not seen["deleted"] and (kind, iid) not in local:
                 # History beyond the last HISTORY_LIMIT entries is not a deletion.
@@ -1076,11 +1392,25 @@ class KaonaIdSync:
                     [k for k in local if k[0] == "history"]
                 ) >= HISTORY_LIMIT:
                     continue
-                dels.append({"kind": kind, "id": iid, "deleted": True, "at": now_ms})
-                new_state.append((kind, iid, "", now_ms, 1))
+                at = after(seen)
+                dels.append({"kind": kind, "id": iid, "deleted": True, "at": at})
+                new_state.append((kind, iid, "", at, 1))
         # Batches of at most 500 items and about 3 MB; an item over the account's limit
         # (256 KB, a whole conference) stays on this computer instead of blocking the rest.
         sent_ids: set = set()
+        read_again: set = set()
+
+        def put(batch: List[Dict[str, Any]]) -> None:
+            # Une réponse peut changer pendant la synchro : relue à chaque envoi.
+            open_now = self._open_kinds()
+            batch = [b for b in batch if b["kind"] in open_now]
+            if batch:
+                res = self._http("PUT", "/v1/me/speech", {"items": batch}, token)
+                ids = {(b["kind"], b["id"]) for b in batch}
+                sent_ids.update(ids)
+                # Another device wrote in between: what the account kept is read at the next round.
+                if int((res or {}).get("accepted", len(batch))) < len(batch):
+                    read_again.update(ids)
 
         def send(items: List[Dict[str, Any]]) -> None:
             batch, size = [], 0
@@ -1089,14 +1419,12 @@ class KaonaIdSync:
                 if n > MAX_ITEM_BYTES:
                     continue
                 if batch and (len(batch) >= 500 or size + n > MAX_BATCH_BYTES):
-                    self._http("PUT", "/v1/me/speech", {"items": batch}, token)
-                    sent_ids.update((b["kind"], b["id"]) for b in batch)
+                    put(batch)
                     batch, size = [], 0
                 batch.append(item)
                 size += n
             if batch:
-                self._http("PUT", "/v1/me/speech", {"items": batch}, token)
-                sent_ids.update((b["kind"], b["id"]) for b in batch)
+                put(batch)
 
         # Un envoi est gardé en entier ou pas du tout, et un compte plein refuse (413) tout
         # envoi qui le fait grossir. Les suppressions partent donc seules et d'abord : elles passent
@@ -1121,30 +1449,119 @@ class KaonaIdSync:
                     self.account_full = str(e)
                     self._blocked_push = pending_key(sent_ids)
         finally:
-            self._save_state([s for s in new_state if (s[0], s[1]) in sent_ids])
+            self._save_state([
+                (s[0], s[1], s[2], s[3] - ((s[0], s[1]) in read_again), s[4])
+                for s in new_state if (s[0], s[1]) in sent_ids
+            ])
+            if read_again:
+                self._set(read_again="1")
+                self.wake()
         pushed = len(sent_ids)
         return {"pulled": pulled, "pushed": pushed}
 
-    def _sync_keys(self, token: str) -> int:
+    def _send_vault(
+        self, token: str, seen: Dict[str, Any], keys: Dict[str, str], at: int, names: Iterable[str],
+        noted_at: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Replaces the account's vault and gives the answer. The keys that leave (names) are noted first: the
+        answer may not come. noted_at: the date noted with them, when it is not the one sent. None, and nothing
+        sent, when the switch was turned off."""
+        earlier = (seen.get("sent") or {}).get("keys") or {}
+        sent = {**earlier, **{k: _hash(keys[k]) for k in names if k in keys}}
+        self._set(keys_seen=json.dumps({**seen, "sent": {"at": at if noted_at is None else noted_at, "keys": sent}}))
+        if not self._is_opted_in("kaona_id_sync_keys"):
+            self._set(keys_seen=json.dumps(seen))
+            return None
+        return self._http("PUT", "/v1/me/speech/keys", {"keys": keys, "at": at}, token) or {}
+
+    def _read_vault(self, token: str, seen: Dict[str, Any], asked: FrozenSet[str]) -> Optional[Dict[str, Any]]:
+        """The account's vault. One that no longer opens is replaced by the keys the person asked to send, and the
+        others wait for another click; without any, None, and all the keys of this computer are listed."""
+        try:
+            remote = self._http("GET", "/v1/me/speech/keys", token=token)
+        except AccountRefusal as e:
+            if e.status != 500 or VAULT_UNREADABLE not in str(e):
+                raise
+            local = self.db.read_api_keys()
+            here = {k: v for k, v in local[0].items() if v} if local else {}
+            self.keys_only_here, self.keys_vault_unreadable = sorted(here), True
+            keys = {k: v for k, v in here.items() if k in asked}
+            for name in (here.keys() - keys.keys()) if keys else ():
+                seen["here"][name] = _hash(here[name])
+                (seen.get("sent") or {}).get("keys", {}).pop(name, None)
+            at = int(time.time() * 1000) + VAULT_DATE_AHEAD_MS
+            # kaona-api gives this send a date of its own: noted as 0, so that any vault read later comes after it.
+            remote = self._send_vault(token, seen, keys, at, keys, noted_at=0) if keys else None
+            if remote is None:
+                return None
+        self.keys_vault_unreadable = False
+        return remote or {}
+
+    def _sync_keys(self, token: str, asked: FrozenSet[str] = frozenset()) -> int:
+        """Reads the account's vault, puts it together with the keys of this computer, and sends the result if the
+        account lacks something. When the vault or the keys of this computer cannot be read, the round stops there:
+        nothing is sent, and what was seen stays noted."""
         if not self._is_opted_in("kaona_id_sync_keys"):
             return 0
-        local = {k: v for k, v in (self.db.get_api_keys() or {}).items() if v}
-        h = _hash(local)
-        changed_here = h != (self._get("keys_hash") or "")
-        if changed_here and local:
-            at = int(time.time() * 1000)
-            res = self._http("PUT", "/v1/me/speech/keys", {"keys": local, "at": at}, token)
-            if _hash(res.get("keys") or {}) == h:
-                self._set(keys_hash=h, keys_at=str(res.get("at") or at))
-                return len(local)
-        remote = self._http("GET", "/v1/me/speech/keys", token=token)
-        r_at = int(remote.get("at") or 0)
-        if r_at > int(self._get("keys_at") or 0) and remote.get("keys"):
-            self.db.save_api_keys(remote["keys"])
-            merged = {k: v for k, v in (self.db.get_api_keys() or {}).items() if v}
-            self._set(keys_hash=_hash(merged), keys_at=str(r_at))
-            return len(remote["keys"])
-        return 0
+        seen = {"here": {}, "account": {}, "joined": False, **_json_or(self._get("keys_seen"), {})}
+        remote = self._read_vault(token, seen, asked)
+        if remote is None:
+            return 0
+        moved: set = set()
+        for _ in range(KEYS_TRIES):
+            held = remote.get("keys") or {}
+            # Read after the wait: what was changed here meanwhile counts, the switch as well as the keys.
+            local = self.db.read_api_keys()
+            if local is None or not self._is_opted_in("kaona_id_sync_keys"):
+                return len(moved)
+            stored, removed = local
+            here = {k: v for k, v in stored.items() if v}
+            account = {k: v.strip() for k, v in held.items() if k in stored and v.strip()}
+            at = int(remote.get("at") or 0)
+            sent = seen.pop("sent", None)
+            for name, mark in sent["keys"].items() if sent else ():
+                # The answer to that send never came. The key was received when the account holds it, or when it was
+                # written since and holds something else than before the send: what it holds now is newer.
+                now = _hash(account.get(name))
+                if now == mark or (at > sent["at"] and now != seen["account"].get(name)):
+                    seen["here"][name] = mark
+            # What both sides already hold is seen, whatever happens to the send below.
+            for name in here.keys() & account.keys():
+                if here[name] == account[name]:
+                    seen["here"][name] = seen["account"][name] = _hash(here[name])
+            # An account that never had a vault receives every key.
+            everything = frozenset(here) if not at and not seen["joined"] else frozenset()
+            next_here, next_account = _merge_keys(here, account, seen, removed, asked | everything)
+            taken = {k: v for k, v in next_here.items() if here.get(k) != v}
+            if taken:
+                if not self.db.receive_api_keys(taken):
+                    return len(moved)
+                moved.update(taken)
+                # Noted at once: whatever happens to the send below, these are not keys typed here.
+                for side in ("here", "account"):
+                    seen[side].update({k: _hash(v) for k, v in taken.items()})
+                self._set(keys_seen=json.dumps(seen))
+            if next_account != account:
+                # The vault is replaced as a whole: the names this version does not know go back as they are.
+                keys = {**{k: v for k, v in held.items() if k not in stored}, **next_account}
+                changed = {k for k in account.keys() | next_account.keys() if account.get(k) != next_account.get(k)}
+                # Dated just after the vault read: refused if another device wrote since, and answered with its vault.
+                answer = self._send_vault(token, seen, keys, at + 1, changed)
+                if answer is None:
+                    return len(moved)
+                if (answer.get("keys") or {}) != keys:
+                    self._set(keys_seen=json.dumps(seen))
+                    remote = answer
+                    continue
+                moved.update(changed)
+            self._set(keys_seen=json.dumps({
+                "here": {k: _hash(v) for k, v in next_here.items()},
+                "account": {k: _hash(v) for k, v in next_account.items()},
+                "joined": True,
+            }))
+            self.keys_only_here = sorted(next_here.keys() - next_account.keys())
+            return len(moved)
+        return len(moved)
 
     def run_forever(self) -> None:
         first_wait = after_startup(ACCOUNT_SYNC_AFTER_SEC)
@@ -1152,7 +1569,7 @@ class KaonaIdSync:
             self._wake.wait(first_wait)
             first_wait = SYNC_EVERY_SEC
             self._wake.clear()
-            if self._is_strict_local_only() or not self._get("token"):
+            if self._is_strict_local_only() or not self._get("token") or self._account_changed():
                 continue
             try:
                 self.sync_now()
@@ -1189,13 +1606,22 @@ def install_kaona_id(app: Any, coordinator: Any) -> KaonaIdSync:
     class BrowserIn(BaseModel):
         locale: Optional[str] = None
 
+    class MeetingsNotesIn(BaseModel):
+        agree: bool
+
+    class AccountDataIn(BaseModel):
+        keep: bool
+
+    class KeyNamesIn(BaseModel):
+        names: List[str]
+
     def _guard(fn, *args):
         try:
             return fn(*args)
         except (RuntimeError, ValueError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         except httpx.HTTPError:
-            raise HTTPException(status_code=502, detail="Kaona ID injoignable : vérifie la connexion Internet.")
+            raise HTTPException(status_code=502, detail="Compte Kaolu injoignable : vérifie la connexion Internet.")
 
     @app.get("/api/kaona-id")
     async def api_kaona_id_status():
@@ -1220,6 +1646,25 @@ def install_kaona_id(app: Any, coordinator: Any) -> KaonaIdSync:
     async def api_kaona_id_browser_cancel():
         return sync.browser_cancel()
 
+    @app.post("/api/kaona-id/meetings-notes")
+    async def api_kaona_id_meetings_notes(body: MeetingsNotesIn):
+        import asyncio
+        return await asyncio.to_thread(_guard, sync.choose_meetings_notes, body.agree)
+
+    @app.post("/api/kaona-id/account-data")
+    async def api_kaona_id_account_data(body: AccountDataIn):
+        import asyncio
+        status = await asyncio.to_thread(_guard, sync.choose_account_data, body.keep)
+        if not body.keep:
+            # The windows read the words, snippets and styles again.
+            coordinator.ws_manager.broadcast_threadsafe({"type": "vault_restored", "mode": "account"})
+        return status
+
+    @app.post("/api/kaona-id/keys")
+    async def api_kaona_id_send_keys(body: KeyNamesIn):
+        import asyncio
+        return await asyncio.to_thread(_guard, sync.send_keys, body.names)
+
     @app.post("/api/kaona-id/sync")
     async def api_kaona_id_sync():
         import asyncio
@@ -1230,11 +1675,6 @@ def install_kaona_id(app: Any, coordinator: Any) -> KaonaIdSync:
     async def api_kaona_id_logout():
         import asyncio
         return await asyncio.to_thread(_guard, sync.logout)
-
-    # Kaona Clipboard's relay token (clipboard_relay.py): the session stays here, the desktop app gets the token.
-    from engine.sync.clipboard_relay import install_clipboard_relay
-
-    install_clipboard_relay(app, sync)
 
     # No sync.wake() here: an already signed-in session waits ACCOUNT_SYNC_AFTER_SEC (20 s) before its first request.
     threading.Thread(target=sync.run_forever, name="KaonaIdSync", daemon=True).start()

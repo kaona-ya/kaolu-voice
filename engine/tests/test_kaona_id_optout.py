@@ -1,4 +1,4 @@
-"""Une case Kaona ID décochée ne doit jamais envoyer de suppressions."""
+"""Une case Compte Kaolu décochée ne doit jamais envoyer de suppressions."""
 
 import tempfile
 import unittest
@@ -29,13 +29,13 @@ class OptOutIsNotDeletionTests(unittest.TestCase):
 
     def _synced_before_update(self):
         # Avant la mise à jour : tout était synchronisé.
-        for key in ("kaona_id_sync_history", "kaona_id_sync_conferences", "kaona_id_sync_voiceprints"):
-            self.db._settings[key] = True
+        self.db._settings["kaona_id_sync_history"] = True
+        self.sync._set(meetings_notes="yes")
         self.sync._sync_items("tok")
         self.sent.clear()
-        # Après la mise à jour : les cases valent False par défaut.
-        for key in ("kaona_id_sync_history", "kaona_id_sync_conferences", "kaona_id_sync_voiceprints"):
-            self.db._settings[key] = False
+        # Après la mise à jour : la case vaut False par défaut, et la question des réunions n'a pas de réponse.
+        self.db._settings["kaona_id_sync_history"] = False
+        self.sync._set(meetings_notes=None)
 
     def test_no_deletion_sent_for_opted_out_kinds(self):
         self._synced_before_update()

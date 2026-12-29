@@ -27,7 +27,7 @@
 		<string>zh</string>
 	</array>
 	<key>CFBundleDisplayName</key>
-	<string>Kaona Flow</string>
+	<string>Kaolu Voice</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -43,7 +43,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Kaona Flow uses the Apple Watch microphone to record and transcribe voice notes and dictations directly from your wrist.</string>
+	<string>Kaolu Voice uses the Apple Watch microphone to record and transcribe voice notes and dictations directly from your wrist.</string>
 	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>

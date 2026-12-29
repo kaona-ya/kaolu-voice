@@ -5,8 +5,8 @@ import threading
 from typing import Dict, Optional, Set
 
 SKIP_DUCK_EXES: Set[str] = {
-    "kaonaspeech.exe",
-    "kaona-speech",
+    "kaolu voice.exe",
+    "kaolu-voice",
     "python.exe",
     "python",
     "python3",

@@ -1,4 +1,4 @@
-// macOS updates for Kaona's Electron apps (Kaona Speech, Kaona Capture), from kaona-api:
+// macOS updates for Kaona's Electron apps (Kaolu Voice, Kaolu Capture), from kaona-api:
 //   GET /v1/updates/<app>/check?version=<current>&platform=darwin-aarch64
 //   → { updateAvailable, latestVersion, notes, url, signature: "sha256:<hex>" }
 // Before the archive (a zip of the .app made with ditto) replaces the app in place, in this
@@ -7,13 +7,16 @@
 //   2. it and its .sig come from https://<update server>/v1/updates/speech/files/ only,
 //      redirects refused;
 //   3. its SHA-256 matches the manifest;
-//   4. <zip>.v3.sig, when published, is the Ed25519 signature, by the Kaona suite key, of
+//   4. <zip>.v3.sig, when published, is the Ed25519 signature, by the Kaolu Suite key, of
 //      kaona-flow-update:v3:platform:darwin-aarch64:version:<x.y.z>:sha256:<computed sha-256>;
 //      otherwise (404) <zip>.sig, of kaona-flow-update:v2:version:<x.y.z>:sha256:<…>, while
 //      MIN_SIGNATURE_VERSION is 2 (update-signature.cjs);
 //   5. the single .app inside passes codesign --verify --deep --strict with a Developer ID
 //      Application certificate of team P5XGV7D886, and again once copied next to the app;
 //   6. it then replaces the app by two renames (swapBundle), never leaving two apps or none.
+// The .app inside carries one of the names the caller accepts (appNames). Whatever that name, the new
+// bundle takes the place of the running one: Electron starts its relauncher from the path of the
+// running app, which must still exist after the swap.
 // Started from kaona-capture/electron/mac-updater.cjs; steps 1, 2, 4 and the stricter 5 are Flow's.
 
 const fs = require("fs");
@@ -43,7 +46,7 @@ const UPDATE_PLATFORM = "darwin-aarch64";
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 
 function bundlePath() {
-  // …/Kaona Speech.app/Contents/MacOS/Electron → …/Kaona Speech.app
+  // …/Kaolu Voice.app/Contents/MacOS/Kaolu Voice → …/Kaolu Voice.app
   return path.resolve(path.dirname(process.execPath), "..", "..");
 }
 
@@ -67,10 +70,11 @@ function newerThan(candidate, current) {
   return false;
 }
 
+// The newer version, or null when the server has none. undefined: the server was not asked.
 async function check(appKey, version, isStrictLocal) {
-  if (await strictLocalBlocks(isStrictLocal)) return null;
+  if (await strictLocalBlocks(isStrictLocal)) return undefined;
   const api = apiBase();
-  if (!api) return null;
+  if (!api) return undefined;
   const url = `${api}/v1/updates/${appKey}/check?version=${encodeURIComponent(version)}&platform=darwin-aarch64`;
   const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`vérification : erreur ${res.status}`);
@@ -162,6 +166,29 @@ function teamOf(appDir) {
 }
 
 /**
+ * Checks what the archive holds: one single .app, with one of the accepted names. Returns its name.
+ */
+function pickBundle(entries, appNames) {
+  const names = entries.filter((n) => n !== "__MACOSX");
+  const accepted = appNames.map((n) => `${n}.app`);
+  if (names.length !== 1 || !accepted.includes(names[0])) {
+    throw new Error(`l'archive doit contenir seulement ${accepted.join(" ou ")}`);
+  }
+  return names[0];
+}
+
+/** Program of a bundle (CFBundleExecutable): its name may change with the name of the app. */
+function executableOf(bundle, exec = execFileSync) {
+  const name = String(
+    exec("/usr/bin/plutil", ["-extract", "CFBundleExecutable", "raw", "-o", "-", path.posix.join(bundle, "Contents", "Info.plist")], {
+      encoding: "utf8",
+    })
+  ).trim();
+  if (!name || name.includes("/") || name.startsWith(".")) throw new Error("programme de la nouvelle version introuvable");
+  return path.posix.join(bundle, "Contents", "MacOS", name);
+}
+
+/**
  * Puts `fresh` (an .app already checked) in place of `target`, the running bundle.
  *
  * Before, the running app was renamed, the new one copied with ditto, then the old one deleted:
@@ -228,10 +255,13 @@ function isPermissionError(e) {
   return code === "EACCES" || code === "EPERM" || /Permission denied|Operation not permitted/i.test(text);
 }
 
-/** Removes `<name>.app.old-*` and `.<name>.app.new-*` left next to the bundle by an interrupted update. */
-function sweepLeftovers(target, { fsx = fs, log = () => {} } = {}) {
+/**
+ * Removes `<name>.app.old-*` and `.<name>.app.new-*` left next to the bundle by an interrupted update,
+ * under its own name and the other names the app is known by.
+ */
+function sweepLeftovers(target, { fsx = fs, log = () => {}, appNames = [] } = {}) {
   const dir = path.posix.dirname(target);
-  const base = path.posix.basename(target);
+  const bases = [...new Set([path.posix.basename(target), ...appNames.map((n) => `${n}.app`)])];
   let names = [];
   try {
     names = fsx.readdirSync(dir);
@@ -240,7 +270,7 @@ function sweepLeftovers(target, { fsx = fs, log = () => {} } = {}) {
   }
   let removed = 0;
   for (const name of names) {
-    if (!(name.startsWith(`${base}.old-`) || name.startsWith(`.${base}.new-`))) continue;
+    if (!bases.some((base) => name.startsWith(`${base}.old-`) || name.startsWith(`.${base}.new-`))) continue;
     try {
       fsx.rmSync(path.posix.join(dir, name), { recursive: true, force: true });
       removed++;
@@ -255,8 +285,8 @@ function logFile(uiName) {
   return path.join(os.homedir(), "Library", "Logs", uiName, "updates.log");
 }
 
-/** Downloads, verifies and swaps the app; returns true when the new one is in place. */
-async function install(info, appName, log) {
+/** Downloads, verifies and swaps the app; returns the program to relaunch once the new one is in place. */
+async function install(info, appNames, log) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "kaona-update-"));
   try {
     const zip = path.join(work, "update.zip");
@@ -266,21 +296,22 @@ async function install(info, appName, log) {
     const out = path.join(work, "x");
     fs.mkdirSync(out);
     execFileSync("/usr/bin/ditto", ["-x", "-k", zip, out]);
-    const entries = fs.readdirSync(out).filter((n) => n !== "__MACOSX");
-    if (entries.length !== 1 || entries[0] !== `${appName}.app`) throw new Error(`l'archive doit contenir seulement ${appName}.app`);
-    const fresh = path.join(out, entries[0]);
+    const bundle = pickBundle(fs.readdirSync(out), appNames);
+    const fresh = path.join(out, bundle);
     const st = fs.lstatSync(fresh);
-    if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${appName}.app n'est pas un dossier`);
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${bundle} n'est pas un dossier`);
     const team = teamOf(fresh);
     if (team !== TEAM_ID) throw new Error(`signature inattendue (${team || "aucune"}) : mise à jour refusée`);
+    const target = bundlePath();
+    const execPath = path.posix.join(target, path.posix.relative(fresh, executableOf(fresh)));
     const res = swapBundle({
       fresh,
-      target: bundlePath(),
+      target,
       verify: (dir) => teamOf(dir) === TEAM_ID,
       log,
     });
     log(`installée : ${info.latestVersion}${res.oldRemoved ? "" : " (ancienne version supprimée au prochain lancement)"}`);
-    return true;
+    return execPath;
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
@@ -290,11 +321,13 @@ async function install(info, appName, log) {
  * Starts the checks: 10 seconds after launch (after-startup.cjs), then every 6 hours. When a version is
  * ready, asks once: « Installer et relancer » or « Plus tard » (asked again next time).
  */
-function start({ appKey, appName, displayName, version, beforeRelaunch, isStrictLocal, onAvailable }) {
+function start({ appKey, appName, otherNames = [], displayName, version, beforeRelaunch, isStrictLocal, onAvailable }) {
   const uiName = displayName || appName;
-  // Not app.isPackaged (decided by the binary's name, « Electron » in these apps): a bundle in /Applications.
+  // appName: the .app of this version; otherNames: the ones an update may bring, or left by an earlier one.
+  const appNames = [appName, ...otherNames];
+  // Not app.isPackaged (decided by the name of the binary): a bundle in /Applications.
   if (process.platform !== "darwin" || process.defaultApp || !process.execPath.startsWith("/Applications/")) return null;
-  // Also written to ~/Library/Logs/Kaona Flow/updates.log: an update that fails can be read.
+  // Also written to ~/Library/Logs/Kaolu Voice/updates.log: an update that fails can be read.
   const log = (msg) => {
     console.log(`[mises à jour] ${msg}`);
     try {
@@ -302,16 +335,17 @@ function start({ appKey, appName, displayName, version, beforeRelaunch, isStrict
       fs.appendFileSync(logFile(uiName), `${new Date().toISOString()} ${msg}\n`);
     } catch (e) {}
   };
-  sweepLeftovers(bundlePath(), { log });
+  sweepLeftovers(bundlePath(), { log, appNames });
   let busy = false;
-  // Returns what happened, for a manual check from the app: "up-to-date", "later", "installed", or an error.
+  // Returns what happened, for a manual check from the app: "up-to-date", "not-asked", "later", "installed", or an error.
   const run = async () => {
     if (busy) return "busy";
     busy = true;
     try {
       const info = await check(appKey, version, isStrictLocal);
+      if (info === undefined) return "not-asked";
       if (!info) return "up-to-date";
-      // The window shows its "update available" icon (Kaona Flow) until the update is installed.
+      // The window shows its "update available" icon (Kaolu Voice) until the update is installed.
       try {
         if (typeof onAvailable === "function") onAvailable({ version: String(info.latestVersion || "") });
       } catch (e) {}
@@ -326,9 +360,10 @@ function start({ appKey, appName, displayName, version, beforeRelaunch, isStrict
         detail: (info.notes || "").slice(0, 600) || `Tu as la version ${version}.`,
       });
       if (response !== 0) return "later";
-      if (await install(info, appName, log)) {
+      const execPath = await install(info, appNames, log);
+      if (execPath) {
         if (beforeRelaunch) await beforeRelaunch();
-        app.relaunch();
+        app.relaunch({ execPath });
         app.exit(0);
         return "installed";
       }
@@ -346,4 +381,4 @@ function start({ appKey, appName, displayName, version, beforeRelaunch, isStrict
   return run;
 }
 
-module.exports = { start, check, apiBase, devEnv, newerThan, isSafeUpdateUrl, checkPublisherSignature, swapBundle, sweepLeftovers, isPermissionError };
+module.exports = { start, check, apiBase, devEnv, newerThan, isSafeUpdateUrl, checkPublisherSignature, pickBundle, executableOf, swapBundle, sweepLeftovers, isPermissionError };

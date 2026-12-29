@@ -14,13 +14,13 @@ public enum KaonaMemoryFilterKind: String, CaseIterable, Identifiable, Codable {
     public func title(for lang: KaonaUILanguage) -> String {
         switch self {
         case .all:
-            return lang == .fr ? "Tout" : "All"
+            return KaonaL10n.tr("memory.filter_all", lang)
         case .history:
-            return lang == .fr ? "💻 PC & Dictées" : "💻 PC & Dictations"
+            return KaonaL10n.tr("memory.filter_dictations", lang)
         case .note:
-            return lang == .fr ? "📝 Notes" : "📝 Notes"
+            return KaonaL10n.tr("tab.notes", lang)
         case .conference:
-            return lang == .fr ? "👥 Réunions" : "👥 Meetings"
+            return KaonaL10n.tr("tab.conference", lang)
         }
     }
 }
@@ -61,36 +61,31 @@ public struct KaonaMemoryEntry: Codable, Identifiable, Equatable {
     public var sourceBadge: String {
         switch kind {
         case "conference":
-            return "👥 Réunion"
+            return KaonaL10n.tr("meeting.default_title")
         case "note":
-            return "📝 Note"
+            return KaonaL10n.tr("assistant.kind_note")
         default:
-            let lowerDev = device.lowercased()
-            let icon = lowerDev.contains("iphone") || lowerDev.contains("ios")
-                ? "📱"
-                : (lowerDev.contains("mac") ? "🖥️" : "💻")
+            let place = device.hasPrefix("iPhone") ? "iPhone" : device
             if !appName.isEmpty && !device.contains(appName) {
-                return "\(icon) \(device) • \(appName)"
+                return "\(place) • \(appName)"
             }
-            return "\(icon) \(device)"
+            return place
         }
     }
 
     public var formattedDateLabel: String {
         let date = Date(timeIntervalSince1970: Double(timestampMs) / 1000.0)
         let cal = Calendar.current
-        let tf = DateFormatter()
-        tf.dateFormat = "HH:mm"
-        if cal.isDateInToday(date) {
-            return "Aujourd’hui \(tf.string(from: date))"
-        } else if cal.isDateInYesterday(date) {
-            return "Hier \(tf.string(from: date))"
+        let df = DateFormatter()
+        df.locale = Locale(identifier: KaonaL10n.current.rawValue)
+        if cal.isDateInToday(date) || cal.isDateInYesterday(date) {
+            df.dateStyle = .medium
+            df.timeStyle = .short
+            df.doesRelativeDateFormatting = true
         } else {
-            let df = DateFormatter()
-            df.locale = Locale(identifier: "fr_FR")
-            df.dateFormat = "d MMM HH:mm"
-            return df.string(from: date)
+            df.setLocalizedDateFormatFromTemplate("dMMMHHmm")
         }
+        return df.string(from: date)
     }
 }
 
@@ -211,7 +206,7 @@ public final class KaonaMemoryEngine: ObservableObject {
                     kind: "note",
                     title: n.title,
                     content: trimmed,
-                    device: "Kaona ID",
+                    device: KaonaBrand.account,
                     appName: "Notes",
                     windowTitle: n.title,
                     createdAtISO: n.createdAt,
@@ -425,7 +420,7 @@ public final class KaonaMemoryEngine: ObservableObject {
         guard !trimmedQ.isEmpty else {
             return KaonaMemoryAnswer(
                 question: "",
-                answerText: lang == .fr ? "Pose une question sur tes dictées, notes ou réunions." : "Ask a question about your dictations, notes, or meetings.",
+                answerText: KaonaL10n.tr("memory.ask_first", lang),
                 sources: [],
                 engineUsed: "Local",
                 totalIndexedCount: totalCount
@@ -441,14 +436,12 @@ public final class KaonaMemoryEngine: ObservableObject {
 
         let matched = searchRelevant(query: trimmedQ, filterKind: filterKind, limit: 14)
         guard !matched.isEmpty else {
-            let emptyMsg = lang == .fr
-                ? "Aucun souvenir trouvé pour l’instant. Vérifie que la synchronisation Kaona ID est active dans Paramètres."
-                : "No matching memories found yet. Make sure Kaona ID sync is active in Settings."
+            let emptyMsg = KaonaL10n.tr("memory.nothing", lang)
             return KaonaMemoryAnswer(
                 question: trimmedQ,
                 answerText: emptyMsg,
                 sources: [],
-                engineUsed: "Kaona Memory",
+                engineUsed: "Kaolu Memory",
                 totalIndexedCount: totalCount
             )
         }
@@ -462,7 +455,7 @@ public final class KaonaMemoryEngine: ObservableObject {
         }.joined(separator: "\n\n")
 
         let sysPrompt = """
-        You are Kaona Memory, the user's private cross-device memory assistant across their Windows PC, Mac, and iPhone (dictations, voice notes, and meeting transcripts).
+        You are Kaolu Memory, the user's private cross-device memory assistant across their Windows PC, Mac, and iPhone (dictations, voice notes, and meeting transcripts).
         Answer the user's question accurately, concisely, and naturally in \(lang == .fr ? "French" : "the same language as the user's question"), grounded STRICTLY in the numbered memory excerpts below.
         - Cite concrete dates/times, devices (PC vs iPhone), apps, or meeting titles when helpful.
         - Use clean bullet points when summarizing multiple items.

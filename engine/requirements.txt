@@ -22,3 +22,4 @@ onnxruntime>=1.19.2
 huggingface-hub>=0.26.2
 av>=13.0.0
 qrcode>=7.4.2
+msvc-runtime>=14.40

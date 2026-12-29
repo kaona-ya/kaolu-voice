@@ -22,13 +22,17 @@ const PROTO = 'kaona-lan/1';
 
 const NODE_LIMITS = Object.freeze({
   pairingTtlMs: 5 * 60 * 1000,
-  pairingMaxFailures: 3,
+  // failed pairings of one address before it is refused for the rest of the window
+  pairingMaxFailuresPerIp: 2,
+  // attempts that saw a comparison code or proved the QR secret, all addresses together: past
+  // this the window closes, so a code can be tried this many times at most
+  pairingMaxTries: 3,
   pairingPerMinutePerIp: 5,
   decisionMs: 60 * 1000,
   firstMessageMs: 10 * 1000,
   // each pairing message before the dialogs (pair, pair-commit, pair-reveal) must arrive within
   // this, whatever trickles in meanwhile; a miss counts as a failure
-  pairingStepMs: 10 * 1000,
+  pairingStepMs: 3 * 1000,
   // share links
   shareTtlMs: 24 * 60 * 60 * 1000,
   shareMaxFetches: 5,
@@ -175,7 +179,7 @@ class LanNode extends EventEmitter {
     if (mode !== 'qr' && mode !== 'code') throw new LanError('bad-mode');
     const expiresAt = this.now() + this.L.pairingTtlMs;
     const secret = crypto.randomBytes(16); // 128 bits, CSPRNG
-    this.pairingWindow = { mode, secret, expiresAt, failures: 0, busy: false };
+    this.pairingWindow = { mode, secret, expiresAt, failures: new Map(), tries: 0, busy: false };
     this.emit('pairing-changed', this.info().pairing);
     const out = { mode, expiresAt };
     if (mode === 'qr') out.uri = pairing.buildPairUri({ id: this.id, addresses: this.addresses, secret, expiresAt });
@@ -189,11 +193,17 @@ class LanNode extends EventEmitter {
     this.emit('pairing-changed', null);
   }
 
-  pairingFailure() {
-    const w = this.pairingWindow;
-    if (!w) return;
-    w.failures += 1;
-    if (w.failures >= this.L.pairingMaxFailures) this.closePairing();
+  /**
+   * A pairing that did not go through, counted for its address: one device cannot use up the
+   * window of the others. A device that received the other side's nonce can work out the code this
+   * screen would show and leave without a question being asked, so `attempt.counts` is set from
+   * that point on, and those attempts are also counted for the whole window.
+   */
+  pairingFailure(w, attempt) {
+    if (this.pairingWindow !== w) return;
+    w.failures.set(attempt.ip, (w.failures.get(attempt.ip) || 0) + 1);
+    if (attempt.counts) w.tries += 1;
+    if (w.tries >= this.L.pairingMaxTries) this.closePairing();
   }
 
   /**
@@ -289,17 +299,19 @@ class LanNode extends EventEmitter {
       const w = this.pairingWindow;
       const mode = hello.op === 'pair-qr' ? 'qr' : 'code';
       if (!this.pairingOpen() || w.mode !== mode || w.busy) throw new LanError('no-pairing-window');
+      if ((w.failures.get(conn.remoteIp) || 0) >= this.L.pairingMaxFailuresPerIp) throw new LanError('too-many-failures');
       if (!this.pairingRateOk(conn.remoteIp)) throw new LanError('rate-limited');
+      const attempt = { ip: conn.remoteIp, counts: false };
       w.busy = true;
       try {
         await conn.send({ t: 'hello', proto: PROTO, caps: [] });
-        if (mode === 'qr') await this.acceptQrPairing(conn, w);
-        else await this.acceptCodePairing(conn, w);
+        if (mode === 'qr') await this.acceptQrPairing(conn, w, attempt);
+        else await this.acceptCodePairing(conn, w, attempt);
       } catch (err) {
-        // stalled, malformed, cut or out of time: one failure for this window, counted here only
-        // (three close it), and the connection goes at once so the window is free again
+        // stalled, malformed, cut or out of time: one failure, counted here only, and the
+        // connection goes at once so the window is free again
         conn.destroy(err instanceof LanError ? err : new LanError('pairing-error'));
-        if (this.pairingWindow === w) this.pairingFailure();
+        this.pairingFailure(w, attempt);
         throw err;
       } finally {
         if (this.pairingWindow === w) w.busy = false;
@@ -309,15 +321,16 @@ class LanNode extends EventEmitter {
     throw new LanError('bad-op');
   }
 
-  async acceptQrPairing(conn, w) {
+  async acceptQrPairing(conn, w, attempt) {
     const msg = await this.pairStep(conn, w, 'pair');
     const expected = pairing.pairMac(w.secret, this.id, conn.peerId);
     if (!pairing.hexEquals(msg.mac, expected)) {
-      this.pairingFailure();
+      this.pairingFailure(w, attempt);
       await conn.send({ t: 'pair-confirm', ok: false, reason: 'bad-secret' }).catch(() => {});
       conn.end();
       return;
     }
+    attempt.counts = true;
     await conn.send({ t: 'pair-ok', name: this.deviceName, platform: this.platform });
     const decision = this.decide(
       this.hooks.confirmPairing({
@@ -331,7 +344,7 @@ class LanNode extends EventEmitter {
     );
     const agreed = await this.finishPairing(conn, decision);
     if (!agreed) {
-      if (this.pairingWindow === w) this.pairingFailure();
+      this.pairingFailure(w, attempt);
       conn.end();
       return;
     }
@@ -340,10 +353,11 @@ class LanNode extends EventEmitter {
     conn.end();
   }
 
-  async acceptCodePairing(conn, w) {
+  async acceptCodePairing(conn, w, attempt) {
     const commit = await this.pairStep(conn, w, 'pair-commit');
     if (typeof commit.c !== 'string' || !/^[0-9a-f]{64}$/i.test(commit.c)) throw new LanError('bad-commit');
     const nr = crypto.randomBytes(32);
+    attempt.counts = true;
     await conn.send({ t: 'pair-nonce', nr: nr.toString('hex'), name: this.deviceName, platform: this.platform });
     const reveal = await this.pairStep(conn, w, 'pair-reveal');
     const ns = typeof reveal.ns === 'string' && /^[0-9a-f]{64}$/i.test(reveal.ns) ? Buffer.from(reveal.ns, 'hex') : null;
@@ -362,7 +376,7 @@ class LanNode extends EventEmitter {
     );
     const agreed = await this.finishPairing(conn, decision);
     if (!agreed) {
-      if (this.pairingWindow === w) this.pairingFailure();
+      this.pairingFailure(w, attempt);
       conn.end();
       return;
     }
@@ -502,9 +516,10 @@ class LanNode extends EventEmitter {
   }
 
   async consent(peer, summary) {
-    // Auto-accept only when the person enabled it for this peer and this folder
+    // Auto-accept only when the person enabled it for this peer and this folder; programs, scripts
+    // and other files a double-click runs are always asked
     const current = this.peers.get(peer.id);
-    if (current && current.autoAccept.enabled && current.autoAccept.dir) return { accept: true, destDir: current.autoAccept.dir };
+    if (current && current.autoAccept.enabled && current.autoAccept.dir && !summary.runs) return { accept: true, destDir: current.autoAccept.dir };
     if (this.consentBusy) return { accept: false, reason: 'busy' };
     this.consentBusy = true;
     try {

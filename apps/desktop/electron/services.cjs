@@ -1,11 +1,11 @@
-// Addresses of the online services (account and updates, share relay, public site).
+// Addresses of the online services (account and updates, bug-report relay, public site).
 //
 // The repository holds none: a build reads them from services.local.json next to this file (ignored
 // by git, packed with the app). A development run (`electron .`) also reads the environment variables
 // below; an installed app never does, so a program of the user's account cannot redirect updates.
 //
 //   api    KAONA_API         account and update server (https origin)
-//   relay  KAONA_RELAY_URL   share relay (https origin)
+//   relay  KAONA_RELAY_URL   bug-report relay (https origin)
 //   site   KAONA_SITE_URL    public site (https origin)
 //
 // A missing or invalid address is "": the feature reports "service not configured" and every trust
@@ -54,7 +54,6 @@ function read(proc = process) {
 }
 
 const apiBase = (proc) => read(proc).api;
-const relayBase = (proc) => read(proc).relay;
 const siteBase = (proc) => read(proc).site;
 /** The only host an installer may be downloaded from, or "" (nothing is trusted). */
 const apiHost = (proc) => {
@@ -62,4 +61,4 @@ const apiHost = (proc) => {
   return a ? new URL(a).hostname : "";
 };
 
-module.exports = { configure, apiBase, relayBase, siteBase, apiHost, origin };
+module.exports = { configure, apiBase, siteBase, apiHost, origin };

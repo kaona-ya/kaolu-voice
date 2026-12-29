@@ -27,9 +27,9 @@ def install(main_mod: Any) -> None:
             candidates.append(Path(res_env) / "bin" / "KaonaAudioTap")
         candidates.extend([
             root_dir.parent / "bin" / "KaonaAudioTap",
-            Path("/Applications/Kaona Speech.app/Contents/Resources/bin/KaonaAudioTap"),
-            Path.home() / "Applications" / "Kaona Speech.app" / "Contents" / "Resources" / "bin" / "KaonaAudioTap",
-            root_dir / "apps" / "macos" / "build" / "Kaona Speech.app" / "Contents" / "Resources" / "bin" / "KaonaAudioTap",
+            Path("/Applications/Kaolu Voice.app/Contents/Resources/bin/KaonaAudioTap"),
+            Path.home() / "Applications" / "Kaolu Voice.app" / "Contents" / "Resources" / "bin" / "KaonaAudioTap",
+            root_dir / "apps" / "macos" / "build" / "Kaolu Voice.app" / "Contents" / "Resources" / "bin" / "KaonaAudioTap",
             root_dir / "apps" / "macos" / "build" / "KaonaAudioTap",
         ])
         for c in candidates:

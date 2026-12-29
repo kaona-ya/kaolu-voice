@@ -1,5 +1,5 @@
 // Self-Contained ISO/IEC 18004 QR Code SVG Generator (Versions 1..8, Byte Mode, EC Level L)
-// Zero external dependencies — generates crisp vector QR codes offline for Kaona Clipboard LAN/Cloud sharing.
+// Zero external dependencies — generates crisp vector QR codes offline for Kaolu Clipboard LAN/Cloud sharing.
 
 const EXP = new Uint8Array(512);
 const LOG = new Uint8Array(256);

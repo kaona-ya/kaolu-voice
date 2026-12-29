@@ -1,4 +1,4 @@
-"""Kaona ID : connexion par le navigateur et jeton de session à part
+"""Compte Kaolu : connexion par le navigateur et jeton de session à part
 dans le trousseau (macOS, Linux).
 
 Sans réseau : kaona_id._send est remplacé par un faux kaona-api, et le sondage est appelé à la main
@@ -85,9 +85,9 @@ class BrowserSignInTests(unittest.TestCase):
         method, path, body, token = self.api.calls[0]
         self.assertEqual((method, path, token), ("POST", "/v1/auth/device-code", None))
         self.assertEqual(body["app"], "kaona-flow")
-        self.assertTrue(body["device"].startswith("Kaona Speech"))
+        self.assertTrue(body["device"].startswith("Kaolu Voice"))
         self.assertEqual(st["browser_sign_in"]["code"], "ABCD-EFGH")
-        self.assertEqual(st["browser_sign_in"]["url"], "https://site.example.com/id/approve?lang=fr#code=ABCD-EFGH")
+        self.assertEqual(st["browser_sign_in"]["url"], "https://site.example.com/id/approve?lang=fr")
         self.assertEqual(st["browser_sign_in"]["page"], "site.example.com/id/approve")
         self.assertGreater(st["browser_sign_in"]["expires_in"], 290)
 
@@ -95,7 +95,7 @@ class BrowserSignInTests(unittest.TestCase):
         self.api.start_answer = (200, {"code": "abcdefgh", "pollToken": POLL_TOKEN, "interval": 2})
         st, _ = self._start("de")
         self.assertEqual(st["browser_sign_in"]["code"], "ABCD-EFGH")
-        self.assertEqual(st["browser_sign_in"]["url"], "https://site.example.com/id/approve#code=ABCD-EFGH")
+        self.assertEqual(st["browser_sign_in"]["url"], "https://site.example.com/id/approve")
 
     def test_poll_token_never_leaves_the_engine(self):
         st, attempt = self._start()
@@ -295,17 +295,17 @@ class SessionKeyringEntryTests(unittest.TestCase):
         self.assertEqual(self.sync._get("token"), SESSION)
 
     def test_old_token_file_moves_to_its_own_entry(self):
-        self.store[("Kaona Speech", "api-keys")] = SESSION
+        self.store[("Kaolu Voice", "api-keys")] = SESSION
         kaona_id.SESSION_TOKEN_PATH.write_bytes(b"keyring:v1")
         self.assertEqual(self.sync._get("token"), SESSION)
         self.assertEqual(kaona_id.SESSION_TOKEN_PATH.read_bytes(), b"keyring:v1:kaona-id-session")
-        self.assertEqual(self.store[("Kaona Speech", "kaona-id-session")], SESSION)
+        self.assertEqual(self.store[("Kaolu Voice", "kaona-id-session")], SESSION)
 
     def test_old_token_file_pointing_at_the_keys_is_no_session(self):
-        self.store[("Kaona Speech", "api-keys")] = '{"GEMINI_API_KEY": "AIza-x"}'
+        self.store[("Kaolu Voice", "api-keys")] = '{"GEMINI_API_KEY": "AIza-x"}'
         kaona_id.SESSION_TOKEN_PATH.write_bytes(b"keyring:v1")
         self.assertIsNone(self.sync._get("token"))
-        self.assertEqual(self.store[("Kaona Speech", "api-keys")], '{"GEMINI_API_KEY": "AIza-x"}')
+        self.assertEqual(self.store[("Kaolu Voice", "api-keys")], '{"GEMINI_API_KEY": "AIza-x"}')
 
 
 

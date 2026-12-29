@@ -170,14 +170,14 @@ export const VisionOverlay: React.FC = () => {
           display: "flex",
           alignItems: "center",
           gap: 8,
-          fontSize: 11.5,
+          fontSize: 12,
           fontWeight: 700,
           color: "#f8fafc",
           whiteSpace: "nowrap",
           boxShadow: "0 4px 14px rgba(0,0,0,0.45)",
         }}
       >
-        <span style={{ color: accent }}><InlineIcon icon={Eye} size={12} />VISION-AWARE (Alt+!)</span>
+        <span style={{ color: accent }}><InlineIcon icon={Eye} size={12} />{t("vis.title")} (Alt+!)</span>
         <span style={{ color: "#94a3b8" }}>•</span>
         <span style={{ fontFamily: "monospace", color: "#fde68a" }}>
           {dims.width} × {dims.height} px
@@ -188,7 +188,7 @@ export const VisionOverlay: React.FC = () => {
             color: accent,
             padding: "1px 7px",
             borderRadius: 999,
-            fontSize: 10.5,
+            fontSize: 11,
           }}
         >
           {locked ? t("vision.locked", { shortcut: "Alt+!" }) : t("vision.follow")}
@@ -222,16 +222,18 @@ export const VisionOverlay: React.FC = () => {
           transform: "translateX(-50%)",
           background: "rgba(12, 14, 20, 0.9)",
           border: "1px solid rgba(148, 163, 184, 0.28)",
-          borderRadius: 999,
+          borderRadius: 12,
           padding: "3px 12px",
-          fontSize: 10.5,
+          fontSize: 11,
           color: "#cbd5e1",
-          whiteSpace: "nowrap",
+          width: "max-content",
+          maxWidth: "calc(100% - 24px)",
+          boxSizing: "border-box",
+          textAlign: "center",
           boxShadow: "0 4px 12px rgba(0,0,0,0.4)",
         }}
       >
-        <InlineIcon icon={Mouse} size={12} /><b>Molette Haut/Bas</b> : Agrandir/Rétrécir • <b>Shift/Ctrl+Molette</b> : Largeur/Hauteur •{" "}
-        <b>Clic</b> : Figer • <b>Fin de dictée</b> = Génère & colle un prompt structuré
+        <InlineIcon icon={Mouse} size={12} />{t("vis.help")}
       </div>
     </div>
   );

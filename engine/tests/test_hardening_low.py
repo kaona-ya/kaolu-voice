@@ -54,7 +54,7 @@ class PackagingTests(unittest.TestCase):
         self.assertNotIn("dangerouslySetInnerHTML", src)
 
     def test_protocol_handlers_use_double_dash(self):
-        nsi = (ROOT / "installer/kaona-speech.nsi").read_text(encoding="utf-8")
+        nsi = (ROOT / "installer/kaolu-voice.nsi").read_text(encoding="utf-8")
         self.assertIn('-- "%1"', nsi)
         deb = (ROOT / "installer/build_linux_release.sh").read_text(encoding="utf-8")
         self.assertIn("-- %U", deb)
@@ -64,8 +64,8 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('process.argv.includes("--dev") && Boolean(process.defaultApp)', main)
 
     def test_uninstaller_does_not_blindly_wipe_install_dir(self):
-        nsi = (ROOT / "installer/kaona-speech.nsi").read_text(encoding="utf-8")
-        guard = nsi.index('StrCmp $0 "\\Kaona Speech" 0 partial_remove')
+        nsi = (ROOT / "installer/kaolu-voice.nsi").read_text(encoding="utf-8")
+        guard = nsi.index('StrCmp $0 "\\Kaolu Voice" 0 partial_remove')
         self.assertLess(guard, nsi.index('RMDir /r "$INSTDIR"'))
 
 

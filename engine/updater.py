@@ -1,15 +1,15 @@
 """
-Kaona Speech — OTA Updater (update server, release manifest + GitHub Releases)
+Kaolu Voice — OTA Updater (update server, release manifest + GitHub Releases)
 
 Besides the SHA-256 of the manifest, every installer must
-carry an Ed25519 signature made offline with the Kaona suite key (engine/update_signature.py), so a
+carry an Ed25519 signature made offline with the Kaolu Suite key (engine/update_signature.py), so a
 compromised manifest server can no longer serve an update of its choice.
 
 Features:
   - Queries the release manifest of the configured relay (engine/services_config.py)
     (`KAONA_UPDATE_URL` override in a development checkout only; GitHub Releases fallback).
   - Real semantic version comparison (`1.0.0` vs `1.1.0`, etc.).
-  - Streaming background download to `%LOCALAPPDATA%\\KaonaSpeech\\updates\\` with progress events.
+  - Streaming background download to `%LOCALAPPDATA%\\KaoluVoice\\updates\\` with progress events.
   - Mandatory verification BEFORE any execution, in this order:
       1. Version strictly newer than the running one (no downgrade).
       2. Installer and `.sig` only from https://<update server>/v1/updates/speech/files/,
@@ -84,7 +84,7 @@ if os.name == "posix":
 # pkexec starts this root helper, shipped by the .deb, which copies the file into a root-only
 # folder and checks SHA-256, Ed25519 signature, package name, version and architecture again on
 # that copy before dpkg reads it (installer/linux/install-update.py).
-LINUX_INSTALL_HELPER = "/usr/lib/kaona-speech/install-update"
+LINUX_INSTALL_HELPER = "/usr/lib/kaolu-voice/install-update"
 
 def is_safe_update_url(url: str) -> bool:
     """Installers come from kaona-api only: no other host, no GitHub."""
@@ -250,7 +250,7 @@ def verify_os_code_signature(file_path: Path) -> Dict[str, Any]:
             "checked": False,
             "valid": True,
             "status": "No OS package signature on Linux (Ed25519 publisher signature checked)",
-            "signer": "Kaona Ed25519",
+            "signer": "Kaolu Suite Ed25519",
         }
     return {"checked": False, "valid": False, "status": "UnsupportedOS", "signer": ""}
 
@@ -358,7 +358,7 @@ class SignedOTAUpdater:
         kaona_plat = self._kaona_platform()
         headers = {
             "Accept": "application/json",
-            "User-Agent": f"KaonaSpeech/{self.current_version} ({plat}; {arch})",
+            "User-Agent": f"KaoluVoice/{self.current_version} ({plat}; {arch})",
         }
         remote_manifest: Optional[Dict[str, Any]] = None
         source_url = PRIMARY_MANIFEST_URL
@@ -491,7 +491,7 @@ class SignedOTAUpdater:
         else:
             ext = ".exe"
         safe_ver = re.sub(r"[^a-zA-Z0-9._-]", "", str(manifest["latest_version"]))
-        dest_path = UPDATES_DIR / f"KaonaSpeech-Setup-{safe_ver}{ext}"
+        dest_path = UPDATES_DIR / f"KaoluVoice-Setup-{safe_ver}{ext}"
         tmp_path = dest_path.with_suffix(ext + ".part")
 
         self.download_state = {
@@ -599,7 +599,7 @@ class SignedOTAUpdater:
     def _remove_old_installers(keep: Path) -> None:
         """The installer just verified replaces the ones kept from earlier updates (about 125 MB each)."""
         try:
-            for old in UPDATES_DIR.glob("KaonaSpeech-Setup-*"):
+            for old in UPDATES_DIR.glob("KaoluVoice-Setup-*"):
                 if old.resolve() != keep.resolve():
                     old.unlink(missing_ok=True)
         except Exception:
@@ -690,6 +690,16 @@ class SignedOTAUpdater:
             return {"ok": False, "error": "Chemin d'installation non autorisé (hors du dossier updates)."}
         if not p.exists():
             return {"ok": False, "error": "Le fichier d'installation vérifié n'existe plus."}
+        # Windows and macOS: the file must still be the one checked at download time (the Linux .deb
+        # branch does the same in _launch_linux_deb).
+        if sys.platform in ("win32", "darwin"):
+            expected = str(self.download_state.get("sha256") or "")
+            try:
+                ok_hash, _ = verify_file_digest(p, expected_sha256=expected or None)
+            except OSError:
+                ok_hash = False
+            if not expected or not ok_hash:
+                return {"ok": False, "error": "Le fichier de mise à jour a changé depuis sa vérification : installation refusée."}
         try:
             if sys.platform == "win32":
                 args = [str(p), "/S", "/RELAUNCH"] if silent else [str(p)]

@@ -6,6 +6,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Module, { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
 // Addresses of the tests: example.com only, never those of a build.
@@ -32,7 +34,7 @@ const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
 const testKeyHex = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
 const sha = crypto.createHash("sha256").update("installer").digest("hex");
 const sign = (v, s, key = privateKey) => crypto.sign(null, sig.signedMessage(v, s), key).toString("hex");
-const URL_OK = "https://api.example.com/v1/updates/speech/files/Kaona-Flow-2.4.3-darwin-aarch64.zip";
+const URL_OK = "https://api.example.com/v1/updates/speech/files/Kaolu-Voice-2.4.3-darwin-aarch64.zip";
 
 await test("format: kaona-flow-update:v2, suite key, kaona-api speech files", () => {
   assert.equal(
@@ -207,7 +209,7 @@ await test("sign-update.mjs writes <installer>.v3.sig next to <installer>.sig (i
   const signer = await import("./sign-update.mjs");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kaona-sig-test-"));
   try {
-    const file = path.join(tmp, "Kaona-Flow-2.4.3-linux-x86_64.deb");
+    const file = path.join(tmp, "Kaolu-Voice-2.4.3-linux-x86_64.deb");
     fs.writeFileSync(file, "installer");
     assert.equal(signer.signInstaller(file, privateKey, "2.4.3"), `${file}.sig`);
     assert.equal(signer.signInstallerV3(file, privateKey, "2.4.3", "linux-x86_64"), `${file}.v3.sig`);
@@ -281,7 +283,7 @@ await test("publish-update.mjs refuses a macOS archive without a stapled notariz
     eocd.writeUInt32LE(offset, 16);
     return Buffer.concat([...locals, cd, eocd]);
   };
-  const A = "Kaona Speech.app";
+  const A = "Kaolu Voice.app";
   const signed = [
     [`${A}/`, ""],
     [`${A}/Contents/Info.plist`, "<plist/>"],
@@ -289,12 +291,12 @@ await test("publish-update.mjs refuses a macOS archive without a stapled notariz
     [`__MACOSX/${A}/._Info.plist`, "x"],
   ];
   const stapled = [...signed, [`${A}/Contents/CodeResources`, "ticket"]];
-  const NAME = "Kaona-Flow-2.6.1-darwin-aarch64.zip";
+  const NAME = "Kaolu-Voice-2.6.1-darwin-aarch64.zip";
   assert.deepEqual(zipEntries(makeZip(stapled)).map((e) => e.name), stapled.map(([n]) => n));
   assert.equal(assertNotarizedMacArchive(makeZip(stapled), NAME), A);
   assert.throws(() => assertNotarizedMacArchive(makeZip(signed), NAME), /aucun ticket de notarisation/);
   assert.throws(
-    () => assertNotarizedMacArchive(makeZip(stapled), "Kaona-Flow-2.6.1-darwin-aarch64-ARCHIVE-DE-TEST-NE-PAS-PUBLIER.zip"),
+    () => assertNotarizedMacArchive(makeZip(stapled), "Kaolu-Voice-2.6.1-darwin-aarch64-ARCHIVE-DE-TEST-NE-PAS-PUBLIER.zip"),
     /archive de test/
   );
   assert.throws(() => assertNotarizedMacArchive(makeZip(stapled.filter(([n]) => !n.includes("_CodeSignature"))), NAME), /pas signée/);
@@ -324,6 +326,7 @@ await test("mac-updater: the app is replaced by two renames, never two apps or n
     const files = new Map(Object.entries(entries));
     return {
       files,
+      existsSync: (q) => files.has(q),
       renameSync: (from, to) => {
         if (!files.has(from)) throw Object.assign(new Error(`ENOENT ${from}`), { code: "ENOENT" });
         files.set(to, files.get(from));
@@ -380,6 +383,41 @@ await test("mac-updater: the app is replaced by two renames, never two apps or n
   assert.equal(f1.files.get(T), "2.6.0", "rolled back");
   assert.deepEqual(leftovers(f1), []);
 
+  // An archive under the other name takes the place of the running app, whose path stays valid.
+  const N = "/Applications/Kaolu Voice.app";
+  const FN = "/tmp/kaona-update-x/x/Kaolu Voice.app";
+  const seen = [];
+  f1 = fakeFs({ [T]: "2.6.0", [FN]: "3.0.0" });
+  r = mac.swapBundle({ fresh: FN, target: T, now: 12, fsx: f1, exec: ditto(f1), verify: (dir) => (seen.push(dir), true) });
+  assert.deepEqual([f1.files.get(T), f1.files.has(N), r.oldRemoved], ["3.0.0", false, true]);
+  assert.deepEqual(seen, ["/Applications/.Kaona Speech.app.new-12/Kaona Speech.app"]);
+  // Left by an update under the former name: the renamed app removes it; another app stays as it was.
+  f1 = fakeFs({ [T]: "2.6.0", [N]: "stray", [FN]: "3.0.0" }, [`${T}.old-13`]);
+  r = mac.swapBundle({ fresh: FN, target: T, now: 13, fsx: f1, exec: ditto(f1), verify: () => true });
+  assert.equal(r.oldRemoved, false);
+  assert.equal(mac.sweepLeftovers(N, { appNames: ["Kaolu Voice", "Kaona Speech"], fsx: { ...f1, rmSync: (q) => f1.files.delete(q) } }), 1);
+  assert.deepEqual([...f1.files.keys()].filter((q) => q.startsWith("/Applications/")).sort(), [N, T].sort());
+  assert.equal(f1.files.get(N), "stray");
+  // Last rename refused: both apps back as they were.
+  f1 = fakeFs({ [T]: "2.6.0", [N]: "stray", [FN]: "3.0.0" });
+  const rename2 = f1.renameSync;
+  f1.renameSync = (from, to) => {
+    if (from.includes(".new-")) throw new Error("EIO");
+    rename2(from, to);
+  };
+  assert.throws(() => mac.swapBundle({ fresh: FN, target: T, now: 14, fsx: f1, exec: ditto(f1), verify: () => true }), /EIO/);
+  assert.deepEqual([f1.files.get(T), f1.files.get(N)], ["2.6.0", "stray"]);
+  assert.deepEqual(leftovers(f1), [N]);
+
+  // Only the accepted names, one app at a time; the program to relaunch is read from the bundle.
+  const NAMES = ["Kaolu Voice", "Kaona Speech"];
+  assert.equal(mac.pickBundle(["Kaolu Voice.app", "__MACOSX"], NAMES), "Kaolu Voice.app");
+  assert.equal(mac.pickBundle(["Kaona Speech.app"], NAMES), "Kaona Speech.app");
+  for (const bad of [[], ["Other.app"], ["Kaona Speech.app", "Kaolu Voice.app"], ["Kaolu Voice.app", "install.sh"]])
+    assert.throws(() => mac.pickBundle(bad, NAMES), /seulement/);
+  assert.equal(mac.executableOf(N, () => "Kaolu Voice\n"), `${N}/Contents/MacOS/Kaolu Voice`);
+  for (const bad of ["", "../../evil", ".hidden"]) assert.throws(() => mac.executableOf(N, () => bad), /introuvable/);
+
   // Protected folder: nothing touched, the reason goes to the log, no elevation.
   f1 = fakeFs({ [T]: "2.6.0", [F]: "2.6.1" });
   const lines = [];
@@ -392,14 +430,14 @@ await test("mac-updater: the app is replaced by two renames, never two apps or n
 
   const updSrc = fs.readFileSync(new URL("../electron/mac-updater.cjs", import.meta.url), "utf8");
   assert.doesNotMatch(updSrc, /administrator privileges|osascript/, "no privilege elevation");
-  assert.match(updSrc, /sweepLeftovers\(bundlePath\(\), \{ log \}\)/, "leftovers swept at start");
+  assert.match(updSrc, /sweepLeftovers\(bundlePath\(\), \{ log, appNames \}\)/, "leftovers swept at start");
   assert.match(updSrc, /verify: \(dir\) => teamOf\(dir\) === TEAM_ID/, "the staged copy is checked with the Team ID");
 });
 
 await test("automatic network work starts after the app opens, within 30 seconds", () => {
   const s = require("../electron/after-startup.cjs");
   assert.equal(s.STARTUP_SETTLE_MAX_MS, 30 * 1000);
-  for (const ms of [s.UPDATE_CHECK_AFTER_MS, s.ACCOUNT_SYNC_AFTER_MS, s.CLIPBOARD_POLL_AFTER_MS]) {
+  for (const ms of [s.UPDATE_CHECK_AFTER_MS, s.ACCOUNT_SYNC_AFTER_MS]) {
     assert.ok(ms > 0 && ms <= s.STARTUP_SETTLE_MAX_MS, String(ms));
   }
   // Never an immediate call, delay capped, cancel works.
@@ -412,21 +450,49 @@ await test("automatic network work starts after the app opens, within 30 seconds
   cancel();
   assert.equal(cleared, 7);
   const src = (f) => fs.readFileSync(new URL(`../electron/${f}`, import.meta.url), "utf8");
-  // The first automatic update check and the Clipboard cloud poll both go through afterStartup.
+  // The first automatic update check goes through afterStartup.
   assert.ok(src("mac-updater.cjs").includes("afterStartup(run, UPDATE_CHECK_AFTER_MS)"));
-  const clip = src("kaona-clipboard.cjs");
-  const at = clip.indexOf("function startCloudRelayPolling");
-  assert.ok(at > 0 && clip.slice(at, at + 900).includes("CLIPBOARD_POLL_AFTER_MS"));
   // The window's update check (Windows, Linux) too, with the same limits as the electron side.
   const dash = fs.readFileSync(new URL("../src/components/Dashboard.tsx", import.meta.url), "utf8");
   assert.ok(dash.includes("afterStartup(run, UPDATE_CHECK_AFTER_MS)"));
   const ts = fs.readFileSync(new URL("../src/afterStartup.ts", import.meta.url), "utf8");
   assert.ok(ts.includes("STARTUP_SETTLE_MAX_MS = " + s.STARTUP_SETTLE_MAX_MS / 1000 + " * 1000"));
   assert.ok(ts.includes("UPDATE_CHECK_AFTER_MS = " + s.UPDATE_CHECK_AFTER_MS / 1000 + " * 1000"));
-  // The engine's Kaona ID sync has the same limits (engine/sync/after_startup.py).
+  // The engine's Kaolu Account sync has the same limits (engine/sync/after_startup.py).
   const py = fs.readFileSync(new URL("../../../engine/sync/after_startup.py", import.meta.url), "utf8");
   assert.ok(py.includes("STARTUP_SETTLE_MAX_SEC = " + s.STARTUP_SETTLE_MAX_MS / 1000));
   assert.ok(py.includes("ACCOUNT_SYNC_AFTER_SEC = " + s.ACCOUNT_SYNC_AFTER_MS / 1000));
+});
+
+await test("sans la dictée installée : la vraie version, une mise à jour proposée", () => {
+  const read = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+  const dash = read("src/components/Dashboard.tsx");
+  assert.ok(dash.includes("window.kaonaElectron?.appVersion || PACKAGE_VERSION"));
+  for (const f of ["src/components/Dashboard.tsx", "src/components/SettingsAdvancedCards.tsx"])
+    assert.ok(!/version[^\n]{0,40}"\d+\.\d+\.\d+"/i.test(read(f)), `aucune version écrite en dur : ${f}`);
+  assert.ok(dash.includes("engineMissing ? handleOpenDownloadPage : handleInstallUpdateNow"));
+  // Sans réglages enregistrés seulement : un mode local strict laissé par une installation d'avant est respecté.
+  const main = read("electron/main.cjs");
+  const source = main.match(/^function engineNeverRan\(\) \{[\s\S]*?^\}/m)[0];
+  const neverRan = new Function("isPackagedEngineHost", "ENGINE_ROOT", "path", "require", `${source}\nreturn engineNeverRan();`);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kaona-flow-"));
+  try {
+    assert.equal(neverRan(() => true, root, path, require), true);
+    assert.equal(neverRan(() => false, root, path, require), false);
+    fs.mkdirSync(path.join(root, "data"));
+    fs.writeFileSync(path.join(root, "data", "kaona_flow.sqlite"), "");
+    assert.equal(neverRan(() => true, root, path, require), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  assert.ok(main.includes("if (engineNeverRan()) return false;"));
+  assert.ok(dash.includes("await window.kaonaElectron?.engineNeverRan?.()) === true"));
+  // Le moteur range ses réglages dans « data », à côté de son dossier de code.
+  const db = read("../../engine/storage/db.py");
+  assert.match(db, /^ROOT_DIR = Path\(__file__\)\.resolve\(\)\.parent\.parent\.parent$/m);
+  assert.match(db, /^DATA_DIR = ROOT_DIR \/ "data"$/m);
+  assert.match(db, /^DB_PATH = DATA_DIR \/ "kaona_flow\.sqlite"$/m);
+  assert.match(read("../../installer/build_linux_release.sh"), /^Depends: .*\bca-certificates\b/m);
 });
 
 await test("no address configured: no download is trusted and no update server is asked", async () => {
@@ -435,10 +501,90 @@ await test("no address configured: no download is trusted and no update server i
   try {
     assert.ok(!mac.isSafeUpdateUrl(URL_OK));
     assert.equal(mac.apiBase({}), "");
-    assert.equal(await mac.check("speech", "1.0.0", async () => false), null);
+    assert.equal(await mac.check("speech", "1.0.0", async () => false), undefined);
   } finally {
     services.configure({ api: "https://api.example.com", relay: "https://relay.example.com" });
   }
 });
 
-console.log(`\n${passed}/13 passed.`);
+await test("« up to date » is said only after an answer of the update server", async () => {
+  const src = (rel) => fs.readFileSync(new URL(`../src/${rel}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const out = await build({
+    entryPoints: [fileURLToPath(new URL("../src/updateAnswer.ts", import.meta.url))],
+    bundle: true, write: false, platform: "node", format: "cjs", logLevel: "silent",
+  });
+  const mod = { exports: {} };
+  new Function("module", "exports", out.outputFiles[0].text)(mod, mod.exports);
+  const answer = (server, engine) => mod.exports.updateAnswer(server, engine, "2.7.1");
+  // What the engine returns when it did not reach the server: up_to_date is true all the same.
+  const alone = { version: "2.7.1", latest_version: "2.7.1", up_to_date: true, update_available: false, remote_checked: false };
+  for (const [server, engine] of [
+    [null, null],
+    [null, alone],
+    [null, { ...alone, strict_local_only: true }],
+    [{}, alone],
+    [{ updateAvailable: true }, alone],
+  ]) assert.equal(answer(server, engine), null, JSON.stringify([server, engine]));
+  const upToDate = { available: false, version: "2.7.1", notes: "" };
+  assert.deepEqual(answer({ updateAvailable: false, latestVersion: "2.7.1" }, null), upToDate);
+  assert.deepEqual(answer({ updateAvailable: false }, alone), upToDate);
+  assert.deepEqual(answer(null, { ...alone, remote_checked: true }), upToDate);
+  const found = { available: true, version: "2.8.0", notes: "Notes" };
+  const url = "https://api.example.com/v1/updates/speech/files/a.exe";
+  assert.deepEqual(answer({ updateAvailable: true, latestVersion: "2.8.0", url, notes: "Notes" }, null), found);
+  assert.deepEqual(
+    answer(null, { ...alone, remote_checked: true, update_available: true, latest_version: "2.8.0", release_notes: "Notes" }),
+    found
+  );
+
+  // The « Check for updates » button.
+  const dash = src("components/Dashboard.tsx");
+  const button = dash.slice(dash.indexOf("const handleCheckUpdate = async"), dash.indexOf("onUpdateAvailable?.("));
+  assert.match(button, /const found = updateAnswer\(remoteData, res, versionInfo\.version\);\n\s*if \(!found\) \{\n\s*sayNoAnswer\(\);\n/);
+  assert.match(button, /\} catch \{\n\s*sayNoAnswer\(\);\n\s*\} finally/);
+  assert.match(button, /if \(r === "not-asked"\) return sayNoAnswer\(\);/);
+  assert.equal(button.split("updates.upToDate").length, 2);
+  // The « Advanced » card: the engine's sentence, in French only, is not shown.
+  const card = src("components/SettingsAdvancedCards.tsx");
+  assert.match(card, /\{otaInfo\?\.up_to_date && otaInfo\?\.remote_checked && \(/);
+  assert.match(card, /\{t\(otaInfo\.strict_local_only \? "upd\.strictLocal" : "upd\.noAnswer"\)\}/);
+  assert.ok(!/otaInfo\??\.message/.test(card));
+});
+
+await test("macOS: the app's own check tells « up to date » from « the server was not asked »", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "kaona-flow-"));
+  const own = { platform: "darwin", execPath: "/Applications/Kaolu Voice Test.app/Contents/MacOS/Kaolu Voice" };
+  const kept = Object.keys(own).map((k) => [k, Object.getOwnPropertyDescriptor(process, k)]);
+  const HOME = process.env.HOME, USERPROFILE = process.env.USERPROFILE;
+  const { fetch, setTimeout, setInterval } = globalThis;
+  const { log } = console;
+  try {
+    for (const [k, value] of Object.entries(own)) Object.defineProperty(process, k, { value, configurable: true });
+    process.env.HOME = process.env.USERPROFILE = home; // updates.log goes there
+    globalThis.setTimeout = globalThis.setInterval = () => 0;
+    console.log = () => {};
+    let strict;
+    const run = mac.start({ appKey: "speech", appName: "Kaolu Voice Test", version: "2.7.1", isStrictLocal: () => strict() });
+    const says = (isStrict, reply) => {
+      strict = isStrict;
+      globalThis.fetch = reply;
+      return run();
+    };
+    const off = async () => false;
+    const reply = (status, body) => async () => ({ ok: status === 200, status, json: async () => body });
+    assert.equal(await says(off, reply(200, { updateAvailable: false })), "up-to-date");
+    assert.match(await says(off, reply(500, {})), /^erreur : /);
+    assert.match(await says(off, async () => { throw new Error("offline"); }), /^erreur : /);
+    // Strict local mode, or an engine that does not say whether it is on.
+    for (const isStrict of [async () => true, async () => null, async () => { throw new Error("no engine"); }])
+      assert.equal(await says(isStrict, () => assert.fail("asked")), "not-asked");
+  } finally {
+    for (const [k, descriptor] of kept) Object.defineProperty(process, k, descriptor);
+    for (const [k, value] of Object.entries({ HOME, USERPROFILE })) value === undefined ? delete process.env[k] : (process.env[k] = value);
+    Object.assign(globalThis, { fetch, setTimeout, setInterval });
+    console.log = log;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+console.log(`\n${passed}/16 passed.`);

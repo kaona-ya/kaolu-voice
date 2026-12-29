@@ -3,22 +3,30 @@ const path = require("path");
 const { spawn } = require("child_process");
 const http = require("http");
 
-// Kaona Flow (ex-Kaona Speech): the internal name stays "Kaona Speech" on purpose. It names the
-// user data folder (%APPDATA%\Kaona Speech, ~/Library/Application Support/Kaona Speech), the
-// single-instance lock and the macOS bundle the updater replaces. Only the displayed name changed.
-app.setName("Kaona Speech");
+const { APP_NAME, BRAND, FORMER, candidates, formerFolders, formerKeyringName, resolvePaths } = require("./app-paths.cjs");
+// macOS: an update from the former app arrives under its bundle name (former-name.cjs).
+if (require("./former-name.cjs").takeCurrentName({ formerName: "Kaona Speech", currentName: APP_NAME })) {
+  app.exit(0);
+  return;
+}
+// Identity of the installed app for Windows (taskbar, notifications): published, it does not follow the name.
+const APP_ID = "com.kaona.speech";
+app.setName(APP_NAME);
 if (process.platform === "win32") {
-  app.setAppUserModelId("com.kaona.speech");
+  app.setAppUserModelId(APP_ID);
 }
 
 // Never let an automated/sandboxed run (e.g. ANTIGRAVITY_AGENT=1 inside exebox-* desktop)
-// acquire the user's interactive %APPDATA%\Kaona Speech single-instance lock!
+// acquire the instance lock of the user's own data folder!
 const IS_AGENT_SANDBOX =
   process.platform === "win32" && process.env.ANTIGRAVITY_AGENT === "1" && process.env.KAONA_ALLOW_REAL_LOCK !== "1";
+const PATH_OPTIONS = { home: app.getPath("home"), appData: app.getPath("appData") };
+let PATHS = resolvePaths(PATH_OPTIONS);
+app.setPath("userData", PATHS.userData);
 if (process.env.KAONA_USER_DATA_DIR) {
   app.setPath("userData", process.env.KAONA_USER_DATA_DIR);
 } else if (IS_AGENT_SANDBOX) {
-  app.setPath("userData", path.join(app.getPath("temp"), "KaonaSpeech-AgentSandbox"));
+  app.setPath("userData", path.join(app.getPath("temp"), `${BRAND.folder}-AgentSandbox`));
 }
 
 // `--dev` n'est lu qu'en développement (`electron . --dev`, où process.defaultApp
@@ -36,27 +44,37 @@ const IS_LINUX_PACKAGED =
   IS_LINUX &&
   !process.defaultApp &&
   require("fs").existsSync(path.join(process.resourcesPath || "", "engine-build.txt"));
-// macOS: the engine runs from ~/Library/Application Support/KaonaSpeech/runtime (installed by
-// apps/macos/build_full_app.sh), started through its macOS layer (engine/macos/run.py).
-// Packaged Windows (.exe): the engine runs from %LOCALAPPDATA%\KaonaSpeech\runtime.
-// Packaged Ubuntu/Linux (.deb / .tar.gz): the engine runs from ~/.local/share/kaona-speech/runtime.
-const WIN_RUNTIME_DIR = path.join(
-  process.env.LOCALAPPDATA || path.join(app.getPath("home"), "AppData", "Local"),
-  "KaonaSpeech",
-  "runtime"
-);
-const LINUX_RUNTIME_DIR = path.join(
-  process.env.XDG_DATA_HOME || path.join(app.getPath("home"), ".local", "share"),
-  "kaona-speech",
-  "runtime"
-);
-const ENGINE_ROOT = IS_MAC
-  ? path.join(app.getPath("home"), "Library", "Application Support", "KaonaSpeech", "runtime")
-  : IS_WIN_PACKAGED
-  ? WIN_RUNTIME_DIR
-  : IS_LINUX_PACKAGED
-  ? LINUX_RUNTIME_DIR
-  : ROOT_DIR;
+const IS_PACKAGED = IS_WIN_PACKAGED || IS_LINUX_PACKAGED || (IS_MAC && !process.defaultApp && process.execPath.includes(".app/Contents/MacOS/"));
+
+// Data kept under a former name (legacy-migration.cjs): copied at the first start of an installed
+// app, before anything reads it. A development or test build uses the folders as they are.
+if (IS_PACKAGED && !IS_AGENT_SANDBOX && !require("./engine-port.cjs").isTestInstance(process.env)) {
+  if (PATHS.former) {
+    // The former app has the same instance lock on its folder: still open, it must be closed first.
+    if (!app.requestSingleInstanceLock()) {
+      app.quit();
+      return;
+    }
+  }
+  const log = (m) => console.error(`[migration] ${m}`);
+  if (require("./legacy-migration.cjs").migrate(PATH_OPTIONS, log) !== "failed" && PATHS.former) {
+    app.releaseSingleInstanceLock();
+    PATHS = resolvePaths(PATH_OPTIONS);
+    app.setPath("userData", PATHS.userData);
+  }
+}
+// macOS and Linux: the key that seals the identity of this computer (electron/lan/store.cjs) is filed in
+// the system keyring under the name the app has at start. An identity sealed under a former name
+// keeps it, otherwise the paired computers would be lost. The visible name follows once Electron is ready.
+const KEYRING_NAME = IS_POSIX ? formerKeyringName(app.getPath("userData"), { former: PATHS.former, keyring: candidates(PATH_OPTIONS).keyring }) : null;
+if (KEYRING_NAME) {
+  app.setName(KEYRING_NAME);
+  app.whenReady().then(() => app.setName(APP_NAME));
+}
+
+// Installed app: the engine runs from the runtime folder of the user's data, where the app installs it
+// (macOS: through its macOS layer, engine/macos/run.py).
+const ENGINE_ROOT = IS_MAC || IS_PACKAGED ? path.join(PATHS.vault, "runtime") : ROOT_DIR;
 const ENGINE_PYTHON = IS_POSIX
   ? path.join(ENGINE_ROOT, "engine", ".venv", "bin", "python")
   : path.join(ENGINE_ROOT, "engine", ".venv", "Scripts", "python.exe");
@@ -66,18 +84,13 @@ const ENGINE_ARGS = IS_MAC
   : IS_LINUX
   ? ["-m", "engine.linux.run"]
   : [ENGINE_MAIN];
-const ENGINE_PORT = 18765;
+const ENGINE_PORT = require("./engine-port.cjs").resolveEnginePort(process.env);
+const PILL_WINDOW_TITLE = require("./engine-port.cjs").pillWindowTitle(ENGINE_PORT);
 
 // The engine requires its local token (X-Kaona-Token) on every request and on /ws.
 // It writes it at each launch to a file of the user's profile (engine/security.py); it is read
 // here, again when it changes (engine restarted), and never put in a URL.
-const ENGINE_TOKEN_FILE = process.env.KAONA_TOKEN_FILE
-  ? process.env.KAONA_TOKEN_FILE
-  : process.platform === "win32"
-  ? path.join(process.env.LOCALAPPDATA || path.join(app.getPath("home"), "AppData", "Local"), "KaonaSpeech", "engine-token")
-  : IS_MAC
-  ? path.join(app.getPath("home"), "Library", "Application Support", "KaonaSpeech", "engine-token")
-  : path.join(app.getPath("home"), ".config", "kaona-speech", "engine-token");
+const ENGINE_TOKEN_FILE = process.env.KAONA_TOKEN_FILE || path.join(PATHS.token, "engine-token");
 let engineTokenCache = { value: "", readAt: 0 };
 function invalidateEngineTokenCache() {
   engineTokenCache = { value: "", readAt: 0 };
@@ -119,7 +132,7 @@ function installEngineTokenHeader() {
 }
 
 // Verrouillage commun de la suite (window-security.cjs 1.1.0, copié
-// sans modification depuis Kaona Wheel). L'interface de l'app = le serveur Vite en développement,
+// sans modification depuis Kaolu Ring). L'interface de l'app = le serveur Vite en développement,
 // sinon exactement dist/index.html (toutes les fenêtres le chargent, avec ?window=…).
 const windowSecurity = require("./window-security.cjs");
 const isAppUrl = windowSecurity.createAppPageMatcher({
@@ -150,6 +163,9 @@ app.on("web-contents-created", (_event, contents) => {
 ipcMain.on("engine-token", (event) => {
   event.returnValue = readEngineToken();
 });
+ipcMain.on("engine-port", (event) => {
+  event.returnValue = ENGINE_PORT;
+});
 
 // macOS: the app carries its engine (Resources/engine, with uv in Resources/bin) so that an
 // update of the app updates the engine too. At launch, a new build is copied into the
@@ -177,8 +193,7 @@ const IS_WINDOWS_STORE =
 // present) is updated as before, without asking again.
 const ENGINE_CONSENT_FILE = path.join(ENGINE_ROOT, "engine-consent.txt");
 function isPackagedEngineHost() {
-  if (IS_WIN_PACKAGED || IS_LINUX_PACKAGED) return true;
-  return IS_MAC && !process.defaultApp && process.execPath.includes(".app/Contents/MacOS/");
+  return IS_PACKAGED;
 }
 function engineNeedsConsent() {
   if (!isPackagedEngineHost()) return false;
@@ -189,12 +204,17 @@ function engineNeedsConsent() {
     !fs.existsSync(ENGINE_PYTHON)
   );
 }
+// No settings database (engine/storage/db.py): the engine has never run here, so 100 % Strict Local
+// was never turned on.
+function engineNeverRan() {
+  return isPackagedEngineHost() && !require("fs").existsSync(path.join(ENGINE_ROOT, "data", "kaona_flow.sqlite"));
+}
 // After a failed install, wait before trying again (the engine watchdog calls us often).
 const ENGINE_RETRY_MS = 5 * 60 * 1000;
 let engineInstalling = null;
 let macEngineFailedAt = 0;
 function prepareMacEngine() {
-  // Not app.isPackaged: Electron decides it by the binary's name, still « Electron » here.
+  // Not app.isPackaged: Electron decides it by the name of the binary.
   if (!IS_MAC || process.defaultApp || !process.execPath.includes(".app/Contents/MacOS/")) return Promise.resolve();
   if (engineInstalling) return engineInstalling;
   if (macEngineFailedAt && Date.now() - macEngineFailedAt < ENGINE_RETRY_MS) return Promise.resolve();
@@ -266,7 +286,7 @@ function prepareMacEngine() {
 // user's uv folder (%APPDATA%\uv\python): `uv python install` rewrites the shared
 // cpython-3.12 link there, and when another program runs from that link Windows refuses, uv
 // leaves an empty folder, and every uv venv on the machine loses its Python (2.4.3, 27/11).
-const WIN_ENGINE_PYTHON_DIR = path.join(WIN_RUNTIME_DIR, "python");
+const WIN_ENGINE_PYTHON_DIR = path.join(PATHS.vault, "runtime", "python");
 let winEngineInstalling = null;
 // After a failed install, wait before trying again (the engine watchdog calls us often).
 let winEngineFailedAt = 0;
@@ -412,6 +432,9 @@ const windowPrefs = require("./window-prefs.cjs").createWindowPrefs(app.getPath(
 // macOS: true while the Dock icon is hidden by hideDashboardToBackground().
 let dockHiddenByUs = false;
 let pythonProc = null;
+// Relances du moteur espacées après des arrêts rapides (engine-launch.cjs).
+const engineLaunch = require("./engine-launch.cjs");
+const engineRelaunch = engineLaunch.createRelaunchPolicy();
 let isQuitting = false;
 let userMovedPill = false;
 let pillIsActiveOverlay = false;
@@ -536,7 +559,7 @@ function syncPillWin32Clickable(focusableForKeyboard = false, clickThrough = fal
 
 // macOS: a pill with nothing on screen is hidden for real. A shown transparent panel, even
 // click-through, is still a window of the app: Mission Control and "Show All Windows" list it as
-// an empty Kaona Speech overlay window.
+// an empty Kaolu Voice overlay window.
 let pillMacHideTimer = null;
 // macOS: an overlay (pill, Vision frame) is never a window of its own in Mission Control or App Exposé.
 // Set at creation (hiddenInMissionControl), and again after any call that rewrites the collection
@@ -565,7 +588,7 @@ function elevatePillToTopmost(recenterOnActiveDisplay = false, forceShow = false
   if (!pillWindow || pillWindow.isDestroyed()) return;
   if (pillDragging) return;
   try {
-    pillWindow.setTitle("KaonaSpeechPillOverlay");
+    pillWindow.setTitle(PILL_WINDOW_TITLE);
     if (IS_POSIX && recenterOnActiveDisplay && !userMovedPill) {
       pillWindow.setBounds(getIdealPillBounds(), false);
     }
@@ -661,7 +684,7 @@ function bringDashboardToFront() {
 let pendingForceShowDashboard = false;
 let engineBootInFlight = null;
 
-// Prevent multiple instances of Kaona Speech
+// Prevent multiple instances of Kaolu Voice
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
@@ -669,6 +692,8 @@ if (!gotTheLock) {
   app.on("second-instance", () => {
     pendingForceShowDashboard = true;
     bringDashboardToFront();
+    // Kaolu Voice rouvert à la main : le moteur repart tout de suite, sans attendre.
+    engineRelaunch.reset();
     ensurePythonEngine();
   });
 }
@@ -707,13 +732,16 @@ function checkEngineRunning() {
   return checkEngineStatus().then((st) => st.running);
 }
 
-function requestRemoteEngineShutdown() {
+function requestRemoteEngineShutdown(token) {
   return new Promise((resolve) => {
     const req = http.request(
       `http://127.0.0.1:${ENGINE_PORT}/api/engine/shutdown`,
       {
         method: "POST",
-        headers: engineHeaders({ "Content-Type": "application/json", "Content-Length": "2" }),
+        headers: {
+          ...engineHeaders({ "Content-Type": "application/json", "Content-Length": "2" }),
+          ...(token ? { "X-Kaona-Token": token } : {}),
+        },
       },
       (res) => {
         res.resume();
@@ -738,6 +766,8 @@ function ensurePythonEngine() {
     // dead engine. Spawning a second one here used to leave an orphan WH_KEYBOARD_LL hook behind
     // that froze all keyboard input system-wide.
     if (pythonProc && pythonProc.exitCode === null && pythonProc.signalCode === null) return;
+    // Arrêté peu après son départ : la prochaine tentative attend (4 s, 8 s… jusqu'à 2 min).
+    if (!engineRelaunch.canStart()) return;
     if (IS_WIN_PACKAGED) {
       await prepareWindowsEngine();
     } else if (IS_LINUX_PACKAGED) {
@@ -746,8 +776,22 @@ function ensurePythonEngine() {
       await prepareMacEngine();
     }
     let st = await checkEngineStatus();
+    if (st.statusCode === 401 || st.statusCode === 403) {
+      // The port is held by an engine left by the former app: its token is still in the former folder.
+      for (const { token: folder } of formerFolders(PATH_OPTIONS)) {
+        let token = "";
+        try {
+          token = require("fs").readFileSync(path.join(folder, "engine-token"), "ascii").trim();
+        } catch (e) {}
+        if (!token || !(await requestRemoteEngineShutdown(token))) continue;
+        for (let w = 0; w < 20 && st.statusCode; w++) {
+          await new Promise((r) => setTimeout(r, 150));
+          st = await checkEngineStatus();
+        }
+      }
+    }
     if (st.running) {
-      // If we are on the user's real interactive Windows desktop ("Default") and port 18765 is held
+      // If we are on the user's real interactive Windows desktop ("Default") and the engine port is held
       // by an orphaned sandbox engine (e.g. "exebox-*"), shut down that ghost engine so our new
       // engine binds WH_KEYBOARD_LL hotkeys and Pill HWNDs on the real "Default" desktop!
       if (
@@ -768,30 +812,14 @@ function ensurePythonEngine() {
         return;
       }
     }
-    let stdio = "ignore";
+    // Le journal est ouvert au lancement seulement, et refermé ici dès que l'enfant le tient.
+    let logFile = null;
     if (IS_MAC || IS_WIN_PACKAGED || IS_LINUX_PACKAGED) {
       // Keep the engine's output for troubleshooting in packaged builds.
-      try {
-        const fs = require("fs");
-        const logDir = IS_MAC
-          ? path.join(app.getPath("home"), "Library", "Logs", "KaonaSpeech")
-          : IS_LINUX
-          ? path.join(
-              process.env.XDG_DATA_HOME || path.join(app.getPath("home"), ".local", "share"),
-              "kaona-speech",
-              "logs"
-            )
-          : path.join(
-              process.env.LOCALAPPDATA || path.join(app.getPath("home"), "AppData", "Local"),
-              "KaonaSpeech",
-              "logs"
-            );
-        fs.mkdirSync(logDir, { recursive: true });
-        const fd = fs.openSync(path.join(logDir, "engine.log"), "a");
-        stdio = ["ignore", fd, fd];
-      } catch (e) {}
+      const logDir = IS_MAC ? path.join(app.getPath("home"), "Library", "Logs", BRAND.folder) : path.join(PATHS.vault, "logs");
+      logFile = path.join(logDir, "engine.log");
     }
-    const childEnv = { ...process.env };
+    const childEnv = { ...process.env, KAONA_PORT: String(ENGINE_PORT) };
     if (process.resourcesPath) {
       childEnv.KAONA_RESOURCES_DIR = process.resourcesPath;
     }
@@ -807,19 +835,28 @@ function ensurePythonEngine() {
       console.error(`[moteur] Python du moteur absent : ${ENGINE_PYTHON}`);
       return;
     }
-    pythonProc = spawn(ENGINE_PYTHON, ENGINE_ARGS, {
-      cwd: ENGINE_ROOT,
-      env: childEnv,
-      windowsHide: true,
-      stdio,
+    const child = engineLaunch.launchWithLog({
+      spawn,
+      fs: require("fs"),
+      cmd: ENGINE_PYTHON,
+      args: ENGINE_ARGS,
+      options: { cwd: ENGINE_ROOT, env: childEnv, windowsHide: true },
+      logFile,
     });
-    pythonProc.on("error", (e) => {
+    pythonProc = child;
+    engineRelaunch.started();
+    let ended = false;
+    const onEnd = () => {
+      if (ended) return;
+      ended = true;
+      engineRelaunch.exited();
+      if (pythonProc === child) pythonProc = null;
+    };
+    child.on("error", (e) => {
       console.error(`[moteur] lancement impossible : ${e.message}`);
-      pythonProc = null;
+      onEnd();
     });
-    pythonProc.on("exit", () => {
-      pythonProc = null;
-    });
+    child.on("exit", onEnd);
     for (let i = 0; i < 20; i++) {
       await new Promise((r) => setTimeout(r, 250));
       invalidateEngineTokenCache();
@@ -894,13 +931,13 @@ function createPillWindow() {
     type: IS_MAC ? "panel" : "toolbar",
     // macOS: an overlay, not a window of its own in Mission Control / App Exposé.
     hiddenInMissionControl: true,
-    title: "KaonaSpeechPillInit",
+    title: `${BRAND.folder}PillInit`,
     show: false,
     webPreferences: appWebPreferences({ backgroundThrottling: false }),
   });
 
   // Synchronously map the Chromium DirectComposition surface (WM_SHOWWINDOW -> compositor->SetVisible(true))
-  // BEFORE exposing the "KaonaSpeechPillOverlay" title to Python's Win32 guardian.
+  // BEFORE exposing the "KaoluVoicePillOverlay" title to Python's Win32 guardian.
   pillWindow.setIgnoreMouseEvents(true, { forward: true });
   if (IS_MAC) {
     // skipTransformProcessType keeps the app's Dock / menu-bar state as it is.
@@ -912,18 +949,18 @@ function createPillWindow() {
     pillWindow.showInactive();
   }
   pillWindow.setAlwaysOnTop(true, "screen-saver", 1);
-  pillWindow.setTitle("KaonaSpeechPillOverlay");
+  pillWindow.setTitle(PILL_WINDOW_TITLE);
 
   pillWindow.on("page-title-updated", (e) => {
     e.preventDefault();
     if (pillWindow && !pillWindow.isDestroyed()) {
-      pillWindow.setTitle("KaonaSpeechPillOverlay");
+      pillWindow.setTitle(PILL_WINDOW_TITLE);
     }
   });
 
   pillWindow.webContents.on("did-finish-load", () => {
     if (pillWindow && !pillWindow.isDestroyed()) {
-      pillWindow.setTitle("KaonaSpeechPillOverlay");
+      pillWindow.setTitle(PILL_WINDOW_TITLE);
       if (!IS_MAC || pillIsActiveOverlay) pillWindow.showInactive();
       pillWindow.setAlwaysOnTop(true, "screen-saver", 1);
     }
@@ -1003,7 +1040,7 @@ function createVisionWindow() {
     hasShadow: false,
     type: "toolbar",
     hiddenInMissionControl: true,
-    title: "KaonaSpeechVisionOverlay",
+    title: `${BRAND.folder}VisionOverlay`,
     show: false,
     webPreferences: appWebPreferences({ backgroundThrottling: false }),
   });
@@ -1037,7 +1074,7 @@ function createDashboardWindow() {
     ...(ROUND_WINDOW
       ? { transparent: true, backgroundColor: "#00000000", hasShadow: false }
       : { backgroundColor: "#0c0c0e" }),
-    title: "Kaona Flow",
+    title: APP_NAME,
     icon: path.join(__dirname, process.platform === "win32" ? "icon.ico" : "icon.png"),
     show: !isSilentStart,
     webPreferences: appWebPreferences(),
@@ -1046,15 +1083,15 @@ function createDashboardWindow() {
   if (process.platform === "win32") {
     try {
       dashboardWindow.setAppDetails({
-        appId: "com.kaona.speech",
+        appId: APP_ID,
         // Read by the Windows shell itself, which cannot look inside app.asar: the packed
         // build ships the icons in app.asar.unpacked (apps/desktop/scripts/pack-app.mjs).
         appIconPath: path.join(__dirname, "icon.ico").replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`),
         appIconIndex: 0,
         relaunchCommand: IS_WIN_PACKAGED
           ? `"${process.execPath}" --silent`
-          : `wscript.exe "${path.join(ROOT_DIR, "Lancer Kaona Speech (Silencieux).vbs")}"`,
-        relaunchDisplayName: "Kaona Flow",
+          : `wscript.exe "${path.join(ROOT_DIR, "Lancer Kaolu Voice (Silencieux).vbs")}"`,
+        relaunchDisplayName: APP_NAME,
       });
     } catch (e) {}
   }
@@ -1100,94 +1137,94 @@ function createDashboardWindow() {
 
 const TRAY_I18N = {
   en: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Open Kaona Flow",
+    tooltip: APP_NAME,
+    openDashboard: "Open Kaolu Voice",
     togglePill: "Show / Hide Floating Pill",
-    quit: "Quit Kaona Flow",
+    quit: "Quit Kaolu Voice",
   },
   fr: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Ouvrir Kaona Flow",
+    tooltip: APP_NAME,
+    openDashboard: "Ouvrir Kaolu Voice",
     togglePill: "Afficher / Masquer la Pilule flottante",
-    quit: "Quitter Kaona Flow",
+    quit: "Quitter Kaolu Voice",
   },
   es: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Abrir Kaona Flow",
+    tooltip: APP_NAME,
+    openDashboard: "Abrir Kaolu Voice",
     togglePill: "Mostrar / Ocultar píldora flotante",
-    quit: "Salir de Kaona Flow",
+    quit: "Salir de Kaolu Voice",
   },
   de: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Kaona Flow öffnen",
+    tooltip: APP_NAME,
+    openDashboard: "Kaolu Voice öffnen",
     togglePill: "Schwebende Pille ein-/ausblenden",
-    quit: "Kaona Flow beenden",
+    quit: "Kaolu Voice beenden",
   },
   it: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Apri Kaona Flow",
+    tooltip: APP_NAME,
+    openDashboard: "Apri Kaolu Voice",
     togglePill: "Mostra / Nascondi pillola mobile",
-    quit: "Esci da Kaona Flow",
+    quit: "Esci da Kaolu Voice",
   },
   pt: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Abrir Kaona Flow",
+    tooltip: APP_NAME,
+    openDashboard: "Abrir Kaolu Voice",
     togglePill: "Mostrar / Ocultar pílula flutuante",
-    quit: "Sair do Kaona Flow",
+    quit: "Sair do Kaolu Voice",
   },
   nl: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Kaona Flow openen",
+    tooltip: APP_NAME,
+    openDashboard: "Kaolu Voice openen",
     togglePill: "Zwevende pil tonen / verbergen",
-    quit: "Kaona Flow afsluiten",
+    quit: "Kaolu Voice afsluiten",
   },
   pl: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Otwórz Kaona Flow",
+    tooltip: APP_NAME,
+    openDashboard: "Otwórz Kaolu Voice",
     togglePill: "Pokaż / Ukryj pływającą kapsułę",
-    quit: "Zakończ Kaona Flow",
+    quit: "Zakończ Kaolu Voice",
   },
   tr: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Kaona Flow'i Aç",
+    tooltip: APP_NAME,
+    openDashboard: "Kaolu Voice'u Aç",
     togglePill: "Yüzen Kapsülü Göster / Gizle",
-    quit: "Kaona Flow'ten Çık",
+    quit: "Kaolu Voice'tan Çık",
   },
   ru: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Открыть Kaona Flow",
+    tooltip: APP_NAME,
+    openDashboard: "Открыть Kaolu Voice",
     togglePill: "Показать / Скрыть плавающую капсулу",
-    quit: "Выйти из Kaona Flow",
+    quit: "Выйти из Kaolu Voice",
   },
   ja: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Kaona Flow を開く",
+    tooltip: APP_NAME,
+    openDashboard: "Kaolu Voice を開く",
     togglePill: "フローティングピルを表示 / 非表示",
-    quit: "Kaona Flow を終了",
+    quit: "Kaolu Voice を終了",
   },
   zh: {
-    tooltip: "Kaona Flow",
-    openDashboard: "打开 Kaona Flow",
+    tooltip: APP_NAME,
+    openDashboard: "打开 Kaolu Voice",
     togglePill: "显示 / 隐藏悬浮胶囊",
-    quit: "退出 Kaona Flow",
+    quit: "退出 Kaolu Voice",
   },
   ko: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Kaona Flow 열기",
+    tooltip: APP_NAME,
+    openDashboard: "Kaolu Voice 열기",
     togglePill: "플로팅 캡슐 표시 / 숨기기",
-    quit: "Kaona Flow 종료",
+    quit: "Kaolu Voice 종료",
   },
   ar: {
-    tooltip: "Kaona Flow",
-    openDashboard: "فتح Kaona Flow",
+    tooltip: APP_NAME,
+    openDashboard: "فتح Kaolu Voice",
     togglePill: "إظهار / إخفاء الكبسولة العائمة",
-    quit: "إنهاء Kaona Flow",
+    quit: "إنهاء Kaolu Voice",
   },
   sv: {
-    tooltip: "Kaona Flow",
-    openDashboard: "Öppna Kaona Flow",
+    tooltip: APP_NAME,
+    openDashboard: "Öppna Kaolu Voice",
     togglePill: "Visa / Dölj flytande kapsel",
-    quit: "Avsluta Kaona Flow",
+    quit: "Avsluta Kaolu Voice",
   },
 };
 
@@ -1207,11 +1244,7 @@ function detectHostSystemLanguage() {
     return TRAY_I18N[code] ? code : null;
   };
   try {
-    const installFile = process.platform === "win32"
-      ? path.join(process.env.LOCALAPPDATA || path.join(app.getPath("home"), "AppData", "Local"), "KaonaSpeech", "install-language.txt")
-      : IS_MAC
-      ? path.join(app.getPath("home"), "Library", "Application Support", "KaonaSpeech", "install-language.txt")
-      : path.join(app.getPath("home"), ".config", "kaona-speech", "install-language.txt");
+    const installFile = path.join(PATHS.token, "install-language.txt");
     if (fs.existsSync(installFile)) {
       const m = normalize(fs.readFileSync(installFile, "utf8"));
       if (m) return m;
@@ -1767,7 +1800,15 @@ ipcMain.handle("mac-check-update", async () => (macUpdateNow ? macUpdateNow() : 
 // The renderer learns at preload time whether this is the Microsoft Store build (no flash of
 // the kaona-api update controls).
 ipcMain.on("kaona-flow:platform-info-sync", (e) => {
-  e.returnValue = { windowsStore: IS_WINDOWS_STORE };
+  e.returnValue = { windowsStore: IS_WINDOWS_STORE, version: app.getVersion() };
+});
+
+// Windows and Linux install updates through the engine: without it, the product page is opened instead.
+ipcMain.handle("kaona-flow:open-download-page", async () => {
+  const site = require("./services.cjs").siteBase();
+  if (!site) return false;
+  await shell.openExternal(`${site}/${BRAND.slug}`);
+  return true;
 });
 
 // Engine setup card: "needs-consent" until the user starts the first install.
@@ -1781,6 +1822,7 @@ function engineSetupState() {
   return "installing";
 }
 ipcMain.handle("engine-setup-state", async () => engineSetupState());
+ipcMain.handle("kaona-flow:engine-never-ran", async () => engineNeverRan());
 ipcMain.handle("engine-setup-start", async () => {
   if (!isPackagedEngineHost()) return "ready";
   const fs = require("fs");
@@ -1789,6 +1831,7 @@ ipcMain.handle("engine-setup-start", async () => {
   macEngineFailedAt = 0;
   winEngineFailedAt = 0;
   linuxEngineFailedAt = 0;
+  engineRelaunch.reset();
   ensurePythonEngine();
   return engineSetupState();
 });
@@ -1800,7 +1843,7 @@ function watchInstallerQuitRequest() {
   // The Store installs and removes the package itself: no NSIS setup ever writes this file.
   if (process.platform !== "win32" || IS_WINDOWS_STORE) return;
   const fs = require("fs");
-  const dir = path.join(process.env.LOCALAPPDATA || path.join(app.getPath("home"), "AppData", "Local"), "KaonaSpeech");
+  const dir = PATHS.vault; // the installer writes in the current folder and in the former one
   const file = path.join(dir, "quit-request");
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -1858,12 +1901,13 @@ app.whenReady().then(async () => {
   // macOS: updates from kaona-api (mac-updater.cjs); the engine stops before the relaunch.
   macUpdateNow = require("./mac-updater.cjs").start({
     appKey: "speech",
-    appName: "Kaona Speech",
-    displayName: "Kaona Flow",
+    appName: APP_NAME,
+    otherNames: FORMER.map((g) => g.name),
     version: app.getVersion(),
     // Le réglage vient du moteur. Sans réponse, on renvoie « inconnu » (exception)
     // et la vérification est reportée.
     isStrictLocal: async () => {
+      if (engineNeverRan()) return false;
       const res = await fetch(`http://127.0.0.1:${ENGINE_PORT}/api/settings`, {
         headers: engineHeaders(),
         signal: AbortSignal.timeout(4000),
@@ -1885,7 +1929,7 @@ app.whenReady().then(async () => {
     },
   });
 
-  // Kaona Clipboard (fiche 02): LAN transfer + share links, from Kaona Capture's module.
+  // Kaolu Clipboard: items between devices on the local network, from Kaolu Capture's module.
   // The LAN hub stays off until the user turns it on in the Clipboard tab.
   try {
     const electron = require("electron");
@@ -1900,29 +1944,13 @@ app.whenReady().then(async () => {
       getParentWindow: () =>
         dashboardWindow && !dashboardWindow.isDestroyed() && dashboardWindow.isVisible() ? dashboardWindow : undefined,
       getUiLanguage: () => activeUiLanguage,
-      fetchEngineSettings: async () => {
-        const res = await fetch(`http://127.0.0.1:${ENGINE_PORT}/api/settings`, {
-          headers: engineHeaders(),
-          signal: AbortSignal.timeout(4000),
-        });
-        if (!res.ok) throw new Error(`settings unavailable (${res.status})`);
-        return res.json();
-      },
-      // The relay's token, which the engine asks kaona-api for with its Kaona ID session (lot G2).
-      // 10 s at most (the engine gives kaona-api 8 s): a share waits for it before the local link.
-      requestEngineRelayToken: () =>
-        fetch(`http://127.0.0.1:${ENGINE_PORT}/api/kaona-id/relay-token`, {
-          method: "POST",
-          headers: engineHeaders(),
-          signal: AbortSignal.timeout(10000),
-        }),
       broadcast: (channel, payload) => {
         if (dashboardWindow && !dashboardWindow.isDestroyed()) dashboardWindow.webContents.send(channel, payload);
       },
     });
-    clipboardHub.init().catch((err) => console.warn("[Kaona Clipboard] init failed:", err && err.message));
+    clipboardHub.init().catch((err) => console.warn("[clipboard] init failed:", err && err.message));
   } catch (err) {
-    console.warn("[Kaona Clipboard] unavailable:", err && err.message);
+    console.warn("[clipboard] unavailable:", err && err.message);
   }
 
   const handleDisplayChange = () => {

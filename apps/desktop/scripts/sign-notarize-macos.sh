@@ -1,13 +1,13 @@
 #!/bin/bash
-# Signs Kaona Flow for macOS ("Kaona Speech.app") with the Developer ID, hardened runtime and a
+# Signs Kaolu Voice for macOS ("Kaolu Voice.app") with the Developer ID, hardened runtime and a
 # secure timestamp, has Apple notarize it, staples the ticket and writes the update archive.
 # Moves the Mac build from "developer-id" to "developer-id-notarized". Same walk and same
-# notarization key as kaona-wheel/scripts/sign-notarize-macos.sh (Wheel 2.5.9, 26/11).
+# notarization key as kaona-wheel/scripts/sign-notarize-macos.sh (kaona-wheel 2.5.9).
 #
 # Run on the Mac, in Terminal (the keychain refuses codesign over SSH), after
 # apps/macos/build_full_app.sh --no-install; apps/macos/release_mac.command calls it:
-#   bash apps/desktop/scripts/sign-notarize-macos.sh "apps/macos/build/Kaona Speech.app" \
-#        "apps/macos/build/Kaona-Flow-2.4.2-darwin-aarch64.zip"
+#   bash apps/desktop/scripts/sign-notarize-macos.sh "apps/macos/build/Kaolu Voice.app" \
+#        "apps/macos/build/Kaolu-Voice-2.4.2-darwin-aarch64.zip"
 # Notarization alone (no keychain needed, works over SSH), on an app already signed here:
 #   bash apps/desktop/scripts/sign-notarize-macos.sh "<app>" "<zip>" --notarize-only
 #
@@ -20,7 +20,7 @@ APP="${1:-}"
 ZIP="${2:-}"
 MODE="${3:-}"
 if [ -z "$APP" ] || [ ! -d "$APP/Contents/MacOS" ] || [ -z "$ZIP" ]; then
-  echo "Usage: bash apps/desktop/scripts/sign-notarize-macos.sh \"<chemin>/Kaona Speech.app\" <archive.zip> [--notarize-only]"
+  echo "Usage: bash apps/desktop/scripts/sign-notarize-macos.sh \"<chemin>/Kaolu Voice.app\" <archive.zip> [--notarize-only]"
   exit 2
 fi
 APP="$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")"
@@ -89,8 +89,15 @@ spctl -a -vv -t exec "$APP" 2>&1 | tee "$WORK/spctl.txt"
 grep -q "source=Notarized Developer ID" "$WORK/spctl.txt" || fail "Gatekeeper ne voit pas une app Developer ID notarisée"
 
 echo "4/4 Archive de mise à jour (faite après l'agrafage : son empreinte est celle publiée)…"
-mkdir -p "$(dirname "$ZIP")"
+# In the archive the app's folder has its former name, which the signature does not cover: the
+# former version can only reopen an app found at its own path. The app then takes its current name
+# at its first start (electron/former-name.cjs).
+mkdir -p "$(dirname "$ZIP")" "$WORK/archive"
 rm -f "$ZIP"
-ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+PACKED="$WORK/archive/Kaona Speech.app"
+ditto "$APP" "$PACKED"
+codesign --verify --deep --strict "$PACKED" || fail "signature invalide sous le nom de l'archive"
+xcrun stapler validate "$PACKED"
+ditto -c -k --sequesterRsrc --keepParent "$PACKED" "$ZIP"
 echo "✅ $ZIP (developer-id-notarized)"
 shasum -a 256 "$ZIP"

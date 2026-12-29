@@ -53,7 +53,7 @@ def _api(platforms):
     data = {
         "updateAvailable": True,
         "latestVersion": "9.9.9",
-        "url": "https://api.example.com/v1/updates/speech/files/Kaona-Flow-Setup-9.9.9.exe",
+        "url": "https://api.example.com/v1/updates/speech/files/Kaolu-Voice-Setup-9.9.9.exe",
         "signature": f"sha256:{SHA}",
         "notes": "",
     }
@@ -95,7 +95,7 @@ class UpdatePlatformTests(unittest.TestCase):
         self.assertTrue(res["update_available"])
 
 
-DEB_URL = "https://api.example.com/v1/updates/speech/files/Kaona-Flow-9.9.9-linux-x86_64.deb"
+DEB_URL = "https://api.example.com/v1/updates/speech/files/Kaolu-Voice-9.9.9-linux-x86_64.deb"
 
 
 class FallbackManifestPlatformTests(unittest.TestCase):

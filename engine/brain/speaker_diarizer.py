@@ -1,5 +1,5 @@
 """
-Kaona Speech — Neural CPU Speaker Diarization & Cross-Conference Voiceprint Engine (`0 MB` GPU VRAM)
+Kaolu Voice — Neural CPU Speaker Diarization & Cross-Conference Voiceprint Engine (`0 MB` GPU VRAM)
 
 Architecture:
   - Primary Neural Encoder (`wespeaker_onnx_256`):
@@ -306,7 +306,7 @@ class NeuralSpeakerDiarizer:
             last_err: Optional[Exception] = None
             for url in WESPEAKER_MODEL_URLS:
                 try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "KaonaSpeech/2.4"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "KaoluVoice/2.4"})
                     with urllib.request.urlopen(req, timeout=30) as resp:
                         total_bytes = int(resp.headers.get("Content-Length") or 26_500_000)
                         downloaded = 0

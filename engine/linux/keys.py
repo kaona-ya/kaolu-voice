@@ -140,7 +140,7 @@ def _get_uinput_keyboard() -> Any:
                     ecodes.KEY_LEFT,
                 ]
             }
-            _uinput_dev = evdev.UInput(cap, name="Kaona Speech Virtual Keyboard")
+            _uinput_dev = evdev.UInput(cap, name="Kaolu Voice Virtual Keyboard")
             time.sleep(0.04)  # Let compositor register the new libinput keyboard device
             return _uinput_dev
         except Exception:
@@ -867,7 +867,7 @@ class LinuxEventTap:
 
         if is_wayland_session():
             print(
-                "[linux] Session Wayland : raccourcis globaux indisponibles (Kaona Speech ne demande plus "
+                "[linux] Session Wayland : raccourcis globaux indisponibles (Kaolu Voice ne demande plus "
                 "l'accès à /dev/input, qui exposerait toutes les frappes à tout programme). Repli pynput : "
                 "seules les fenêtres XWayland reçoivent les raccourcis.",
                 flush=True,

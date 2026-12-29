@@ -9,8 +9,6 @@ export const PREVIEW_NON_ADMIN_KEY = "kaona:previewNonAdmin";
 const EVENT = "kaona:admin-mode";
 
 let isAdmin = false;
-// The Kaona ID account last seen ("" signed out); undefined before the first status read.
-let lastAccount: string | undefined;
 
 function readPreview(): boolean {
   try {
@@ -20,28 +18,12 @@ function readPreview(): boolean {
   }
 }
 
-/** Called with each Kaona ID status the dashboard reads (KaonaIdCard, the hook below). */
-export function reportKaonaIdStatus(
-  status: { is_admin?: unknown; connected?: unknown; email?: unknown } | null | undefined
-): void {
-  noteKaonaIdAccount(status);
+/** Called with each Kaolu Account status the dashboard reads (KaonaIdCard, the hook below). */
+export function reportKaonaIdStatus(status: { is_admin?: unknown } | null | undefined): void {
   const next = status?.is_admin === true;
   if (next === isAdmin) return;
   isAdmin = next;
   window.dispatchEvent(new Event(EVENT));
-}
-
-/**
- * Signed out, or signed in to another account, since the last read: the clipboard hub drops the relay
- * token it keeps (lot G2), so a share no longer links the vault to the old account. A sign-out the
- * dashboard does not see (kaona-api closing the session) keeps it until it expires, 15 minutes at most.
- */
-function noteKaonaIdAccount(status: { connected?: unknown; email?: unknown } | null | undefined): void {
-  if (!status || typeof status !== "object") return;
-  const account = status.connected === true ? `in:${typeof status.email === "string" ? status.email : ""}` : "";
-  const changed = lastAccount !== undefined && lastAccount !== account;
-  lastAccount = account;
-  if (changed) window.kaonaElectron?.clipboard?.resetRelayToken?.().catch(() => {});
 }
 
 export function setPreviewNonAdmin(on: boolean): void {
@@ -53,7 +35,7 @@ export function setPreviewNonAdmin(on: boolean): void {
 }
 
 export type AdminMode = {
-  /** The Kaona ID account is an administrator. */
+  /** The Kaolu Account is an administrator. */
   isAdmin: boolean;
   /** The administrator chose to see the app as a standard account. */
   previewNonAdmin: boolean;

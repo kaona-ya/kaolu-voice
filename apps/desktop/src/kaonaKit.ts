@@ -1,7 +1,10 @@
 import "../../../vendor/kaona-kit/1.3.0/kaona-sons.js";
 import "../../../vendor/kaona-kit/1.3.0/kaona-motion.js";
 import "../../../vendor/kaona-kit/1.3.0/kaona-motion.css";
+import "../../../vendor/kaona-kit/1.3.0/kaona-sons-collections.js";
+import "../../../vendor/kaona-kit/1.3.0/kaona-sons-textes.js";
 import "../../../vendor/kaona-kit/1.3.0/kaona-sons-reglages.js";
+import "../../../vendor/kaona-kit/1.3.0/kaona-sons-reglages.css";
 
 export type KaonaSoundId =
   | "hover"
@@ -18,7 +21,10 @@ export type KaonaSoundId =
   | "open"
   | "close"
   | "drop"
-  | "shutter";
+  | "shutter"
+  /** Flow's own sounds (its collections): a dictation starts, stops. */
+  | "start"
+  | "stop";
 
 export interface KaonaToastAction {
   label: string;
@@ -43,19 +49,24 @@ interface KaonaSonsApi {
   ecouter: (root?: Document | Element) => () => void;
   liste: () => Array<{ id: string; fr: string; famille: string; nom: string; pour: string; survol?: boolean; groupe?: string }>;
   etat: () => "aucun" | "running" | "suspended";
-  // Kaona Kit 1.3.0 (kaona-sons 1.1.0): the sound types, filtered inside jouer().
+  // Kaona Kit 1.3.0 (kaona-sons 1.2.0): the sound types, filtered inside jouer().
   groupes: () => Array<{ id: string; sons: string[]; coupe: boolean }>;
   groupeCoupe: (id: string) => boolean;
   couperGroupe: (id: string, coupe?: boolean) => boolean;
   groupeDe: (id: string) => string | null;
   jouerBrut: (id: string, opts?: { volume?: number; pan?: number }) => boolean;
   reglages?: (host: Element, opts: KaonaSoundSettingsOptions) => KaonaSoundSettingsApi | null;
+  // The app's collections (kaona-sons-collections): Flow's own sounds under the same ids.
+  collections?: (app?: string) => string;
 }
 
 export interface KaonaSoundSettingsOptions {
   labels: { title: string; desc?: string; types?: string; groups?: Record<string, string>; extras?: string };
   groupes?: string[];
-  extras?: Array<{ id: string; label: string; son?: string }>;
+  /** `action`: the sound of the collections this switch belongs to (its choice opens under the switch). */
+  extras?: Array<{ id: string; label: string; son?: string; action?: string }>;
+  /** Language of the texts the Kit writes itself (collections, one sound at a time). */
+  langue?: string;
   onChange?: (state: { coupe: boolean; groupes: string[] }) => void;
 }
 
@@ -188,12 +199,12 @@ export function setSoundsMuted(muted: boolean): boolean {
 // The sound types (hover, click, toggles, notify, feedback, windows) live in the Kit since 1.3.0:
 // KaonaSons.groupes() / groupeCoupe() / couperGroupe(), filtered inside jouer(), saved under the same key as before
 // (localStorage "kaona:sons:off", a JSON array of ids), so the settings users already had stay as they were.
-// The dictation cues (api.ts playSoundCue) are Flow's own ids in that same list, each on or off on its own. They reuse
-// sounds of the types (toggle-on / toggle-off / done...) but are played by jouerBrut, so muting "Switches" keeps the
-// start of a dictation.
-export const KAONA_DICTATION_SOUNDS: ReadonlyArray<{ id: string; cue: string; sound: KaonaSoundId }> = [
-  { id: "dict-start", cue: "start", sound: "toggle-on" },
-  { id: "dict-stop", cue: "stop", sound: "toggle-off" },
+// The dictation cues (api.ts playSoundCue) are Flow's own ids in that same list, each on or off on its own. Start and
+// stop have their own sounds in Flow's collections; done, cancel and error reuse those of the types. All are played by
+// jouerBrut, so muting "Done, copy, cancel, error" keeps the end of a dictation.
+export const KAONA_DICTATION_SOUNDS: ReadonlyArray<{ id: string; cue: string; sound: KaonaSoundId; action?: string }> = [
+  { id: "dict-start", cue: "start", sound: "start", action: "start" },
+  { id: "dict-stop", cue: "stop", sound: "stop", action: "stop" },
   { id: "dict-done", cue: "done", sound: "done" },
   { id: "dict-cancel", cue: "cancel", sound: "cancel" },
   { id: "dict-error", cue: "error", sound: "error" },
@@ -221,6 +232,13 @@ export function listenKaonaSounds(): void {
   if (stopSoundListener || typeof document === "undefined") return;
   try {
     stopSoundListener = getKaonaSons()?.ecouter(document) || null;
+  } catch {}
+}
+
+/** Flow's own sounds and the user's choices (collection, sounds one by one, imports), before anything plays. */
+export function activateFlowSounds(): void {
+  try {
+    getKaonaSons()?.collections?.("flow");
   } catch {}
 }
 
@@ -313,7 +331,7 @@ export function shakeKaonaElement(el: Element | null): void {
 
 /**
  * Gesture s9·g6 / s3·c3 (Kaona Kit 1.2.0 `flyTo`): a copy of the clicked element flies in an arc to
- * the Kaona Clipboard entry of the sidebar (`[data-kaona-clip-target]`), which bumps on arrival.
+ * the Kaolu Clipboard entry of the sidebar (`[data-kaona-clip-target]`), which bumps on arrival.
  * Nothing when that entry is not on screen or motion is reduced (the kit checks the guard-rails).
  */
 export function flyToClipboardChip(fromEl: Element | null): void {

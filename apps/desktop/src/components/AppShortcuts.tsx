@@ -85,9 +85,10 @@ function findAction(id: string): HTMLElement | null {
   );
 }
 
-function runAction(id: string) {
+function runAction(id: string, anywhere: Record<string, () => void>) {
   const el = findAction(id);
-  if (el && !(el as HTMLButtonElement).disabled) el.click();
+  if (!el) anywhere[id]?.();
+  else if (!(el as HTMLButtonElement).disabled) el.click();
 }
 
 // ── Host ──
@@ -96,7 +97,9 @@ export const AppShortcutsHost: React.FC<{
   /** The shortcuts of Settings (name + value): a combination used there is refused here. */
   builtin: ComboOwner[];
   azerty: boolean;
-}> = ({ builtin, azerty }) => {
+  /** Actions whose button is on one screen only, by shortcut id: their shortcut works on every screen. */
+  anywhere: Record<string, () => void>;
+}> = ({ builtin, azerty, anywhere }) => {
   const { t } = useI18n();
   const list = useSyncExternalStore(subscribe, () => current);
   const [menu, setMenu] = useState<{ x: number; y: number; target: Target } | null>(null);
@@ -105,6 +108,8 @@ export const AppShortcutsHost: React.FC<{
   editingRef.current = editing !== null;
   const listRef = useRef(list);
   listRef.current = list;
+  const anywhereRef = useRef(anywhere);
+  anywhereRef.current = anywhere;
 
   // Global ones: registered at start and after every change.
   useEffect(() => {
@@ -118,7 +123,7 @@ export const AppShortcutsHost: React.FC<{
       alive = false;
     };
   }, [list]);
-  useEffect(() => window.kaonaElectron?.appShortcuts?.onFire((id) => runAction(id)), []);
+  useEffect(() => window.kaonaElectron?.appShortcuts?.onFire((id) => runAction(id, anywhereRef.current)), []);
 
   // Right click.
   useEffect(() => {
@@ -173,7 +178,7 @@ export const AppShortcutsHost: React.FC<{
       if (typing && !(e.ctrlKey || e.altKey || e.metaKey)) return;
       e.preventDefault();
       e.stopPropagation();
-      runAction(hit.id);
+      runAction(hit.id, anywhereRef.current);
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);

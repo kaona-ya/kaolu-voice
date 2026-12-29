@@ -51,31 +51,22 @@
                 <data
                     android:scheme="kaonaspeech"
                     android:host="pair" />
-            </intent-filter>
-        </activity>
-
-        <!-- Kaona Clipboard v1: receives shares (text, images, videos, files) and pairing links. -->
-        <activity
-            android:name=".KaonaClipboardShareActivity"
-            android:exported="true"
-            android:label="@string/clipboard_share_label"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
+                <data
+                    android:scheme="kaoluvoice"
+                    android:host="pair" />
             </intent-filter>
         </activity>
 
         <service
             android:name=".KaonaOverlayBubbleService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Records a meeting from the Réunions tab, started by the user while the app is on
+             screen, with its notification and Stop button. Same microphone type and permissions
+             as the bubble: no new permission. -->
+        <service
+            android:name=".KaonaMeetingRecorderService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 

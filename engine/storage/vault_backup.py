@@ -1,9 +1,9 @@
 """
-Kaona Speech — Complete Local Vault `.kaona-backup` Export, Password Encryption & Restore
+Kaolu Voice — Complete Local Vault `.kaona-backup` Export, Password Encryption & Restore
 
 Features:
   - Atomic live SQLite hot-backup (`sqlite3.Connection.backup`) so exports are 100% consistent
-    even while Kaona Speech is running in the background.
+    even while Kaolu Voice is running in the background.
   - Packages SQLite (`dictionary`, `snippets`, `style_profiles`, `notes`, `history`, `conferences`,
     `speaker_voiceprints`, `settings`) + optional `audio/` (`.opus` / `.wav`).
   - Optional zero-dependency authenticated password encryption (`KAONABAK2` envelope; `KAONABAK1` still read):
@@ -11,7 +11,7 @@ Features:
       * Keyed `BLAKE2b-512` counter-mode keystream XORed at C speed via NumPy (`uint8`)
       * Encrypt-then-MAC `HMAC-SHA256` verified in constant time (`hmac.compare_digest`) prior to decryption.
   - Supports both non-destructive **Merge** (`mode="merge"`) and **Full Replace** (`mode="replace"`),
-    always saving an automatic pre-restore snapshot in `%LOCALAPPDATA%\\KaonaSpeech\\backups\\`.
+    always saving an automatic pre-restore snapshot in `%LOCALAPPDATA%\\KaoluVoice\\backups\\`.
 """
 
 from __future__ import annotations
@@ -167,7 +167,7 @@ def get_vault_summary(db: Any) -> Dict[str, Any]:
 
 def create_vault_backup(
     db: Any,
-    app_version: str = "2.6.1",
+    app_version: str = "2.12.0",
     include_audio: bool = False,
     password: Optional[str] = None,
 ) -> Tuple[bytes, str, Dict[str, Any]]:
@@ -193,12 +193,13 @@ def create_vault_backup(
                 dst_conn.close()
                 src_conn.close()
 
-        # Strip active Kaona ID session token from the exported SQLite copy so backups never leak live auth tokens!
+        # Strip active Kaolu Account session token from the exported SQLite copy so backups never leak live auth tokens!
+        # The fingerprints of the AI keys stay here too: the keys themselves are not in a backup.
         clean_conn = sqlite3.connect(str(snap_sqlite))
         try:
             tables = {r[0] for r in clean_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             if "kaona_id" in tables:
-                clean_conn.execute("DELETE FROM kaona_id WHERE key='token'")
+                clean_conn.execute("DELETE FROM kaona_id WHERE key IN ('token', 'keys_seen')")
                 clean_conn.commit()
         finally:
             clean_conn.close()
@@ -230,7 +231,7 @@ def create_vault_backup(
         raw_zip = zip_buf.getvalue()
         clean_pw = (password or "").strip()
         final_bytes = encrypt_backup_bytes(raw_zip, clean_pw) if clean_pw else raw_zip
-        filename = f"Kaona-Speech-Backup-{hostname}-{date_tag}.kaona-backup"
+        filename = f"Kaolu-Voice-Backup-{hostname}-{date_tag}.kaona-backup"
         return final_bytes, filename, manifest
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -252,8 +253,6 @@ PROTECTED_SETTINGS = frozenset({
     "suite_bridge_enabled",
     "kaona_id_sync_keys",
     "kaona_id_sync_history",
-    "kaona_id_sync_conferences",
-    "kaona_id_sync_voiceprints",
     "open_at_login",
 })
 

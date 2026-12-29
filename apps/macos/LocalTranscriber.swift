@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 import Speech
 
-// On-device transcription for Kaona Speech on macOS: no server, no network.
+// On-device transcription for Kaolu Voice on macOS: no server, no network.
 // macOS 26+: SpeechAnalyzer + SpeechTranscriber (Apple's long-form on-device model).
 // Older systems: SFSpeechRecognizer with requiresOnDeviceRecognition.
 
@@ -25,7 +25,7 @@ final class LocalTranscriber {
     var localeIdentifier: String
 
     static let vocabulary = [
-        "Kaona", "Kaona Speech", "Kaona Music", "Kaona Video", "Kaona Capture", "Kaona Connect",
+        "Kaona", "Kaolu Voice", "Kaolu Player", "Kaolu Player", "Kaolu Capture", "Kaona Connect",
         "Uppwind", "Tauri", "Claude",
     ]
 

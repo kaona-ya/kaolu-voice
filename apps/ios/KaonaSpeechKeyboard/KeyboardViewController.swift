@@ -51,15 +51,21 @@ public enum AppleKeyboardPage: Equatable {
     case numbers      // "123"
     case symbols      // "#+="
     case emoji        // Apple 5-Row Horizontal Emoji Keyboard
-    case aiAssistant  // ✨ In-Keyboard AI Rewrite & 1-Tap Smart Reply Drawer
-    case clipboard    // 📋 Smart Clipboard History (15 Text + Images) & Face ID Express Vault
-    case pogoKeywords // 🔴⚪ Pokémon GO Search Studio (PogoSphere)
+    case aiAssistant  // In-Keyboard AI Rewrite & 1-Tap Smart Reply Drawer
+    case clipboard    // Smart Clipboard History (15 Text + Images) & Face ID Express Vault
+    case pogoKeywords // Pokémon GO Search Studio (PogoSphere)
 }
 
 public enum AppleShiftMode: Equatable {
     case lower
     case shift
     case capsLock
+}
+
+/// The suggestions, apart from the rest: a key redraws the bar that shows them, not the whole keyboard.
+@MainActor
+final class KaonaQuickTypeModel: ObservableObject {
+    @Published var slots: [QuickTypeSlot] = []
 }
 
 // MARK: - Zero-Jank Session Coordinator (Isolates Top Bar State & Voice IPC From 120Hz Key Canvas)
@@ -87,7 +93,10 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     }
     @Published public var emojiSearchQuery: String = ""
     @Published public var emojiSearchCanvasPage: AppleKeyboardPage = .letters
-    @Published public var quickTypeSlots: [QuickTypeSlot] = []
+    let quickType = KaonaQuickTypeModel()
+    /// The field had text at the last suggestions: part of the top bar depends on it.
+    private var hadText = false
+    private var isSpellingLoaded = false
     @Published public var showPredictionsBar: Bool = true
     @Published public var smartReplyBarEnabled: Bool = true
     @Published public var isDark: Bool = true
@@ -110,7 +119,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     /// True in a password or one-time-code field (`isSecureTextEntry`, or
     /// `textContentType` .password / .newPassword / .oneTimeCode), see
     /// `KaonaSharedConfig.isSensitiveInputField`. No history, auto-learn, context or voice edit there.
-    public var currentIsSecureField: Bool = false
+    @Published public var currentIsSecureField: Bool = false
     /// Reads the host field's traits now, without waiting for the next `textDidChange`.
     public var proxyIsSensitiveField: (() -> Bool)?
     /// The cached value or the live one: true as soon as either says the field is sensitive.
@@ -148,7 +157,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         }
     }
 
-    // Pokémon GO (PogoSphere) App-Aware Search Mode State — off until a PogoSphere profile is chosen in Settings
+    // Pokémon GO (PogoSphere) App-Aware Search Mode State — Kaona administrator session only
     @Published public var isPogoAuthorized: Bool = KaonaSharedConfig.isPokemonGoAuthorizedUser
     @Published public var isSyncingPogoProfile: Bool = false
     @Published public var isPogoBarActive: Bool = false
@@ -168,7 +177,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     @Published public var directKeyboardMicBlockedByOS: Bool = false
     private let directMicEngine = KaonaDirectKeyboardDictationEngine()
 
-    // v3.4: Style Profile + Synced Kaona ID Styles + Direct Voice Edit Undo + In-Keyboard Memory Q&A
+    // v3.4: Style Profile + Synced Kaolu Account Styles + Direct Voice Edit Undo + In-Keyboard Memory Q&A
     @Published public var selectedStyleProfile: KaonaStyleProfile = KaonaSharedConfig.keyboardSettings.defaultStyleProfile
     @Published public var syncedStyleProfiles: [KaonaSyncedStyleProfile] = KaonaSharedConfig.syncedStyleProfiles
     @Published public var selectedCustomStyleId: String = KaonaSharedConfig.keyboardSettings.selectedCustomStyleId
@@ -182,20 +191,67 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     // v3.6 / v3.7: Real-Time Live Field Dictation (NFC LCP Diff) + Retroactive Time-Machine
     @Published public var liveFieldStreamingEnabled: Bool = KaonaSharedConfig.keyboardSettings.liveFieldStreamingDictation
     @Published public var daemonTimeMachineSeconds: Int = KaonaSharedConfig.timeMachineBufferedSecShared
-    private var isLiveFieldStreamActive: Bool = false
-    private var liveStreamLeadingSep: String = ""
-    private var liveStreamCapFirst: Bool = true
-    private var liveStreamedTextInField: String = ""
-    private var lastFinalizedLiveStreamAt: TimeInterval = 0
-    private var lastFinalizedLiveStreamText: String = ""
-    private var preDictationBeforeContext: String = ""
+    // iOS makes a new controller each time it shows the keyboard: these stay with the process.
+    private static let dictation = KaonaFieldDictation()
+    private static let kept: KaonaKeptDictation<KaonaDirectKeyboardDictationEngine.Recording> = {
+        let kept = KaonaKeptDictation<KaonaDirectKeyboardDictationEngine.Recording>()
+        kept.save = { keptWords.save($0) }
+        kept.onChange = { onScreen?.refreshDictationWaits() }
+        return kept
+    }()
+    private static let keptWords = KaonaKeptWordsFile(url: URL.applicationSupportDirectory.appendingPathComponent("kept-dictation.json"))
+    /// The dictation that waits in the app: its number, what its live words left in the field, all of them, and the field
+    /// as it was when it began. After a restart, the keyboard only knows what the app says of the live words: nil until then.
+    private static var keptInApp: (number: String, live: String?, words: String, began: KaonaDictatedField?)?
+    /// The dictation that waits in the app, and whose words were written without it.
+    private static var writtenWithoutApp: String?
+    private static var dictationOrder = 0
+    /// The keyboard on the screen. iOS may leave the previous one without a word: only this one talks with the app and
+    /// writes what was dictated.
+    private static weak var onScreen: KeyboardSessionCoordinator?
+    var isOnScreen: Bool { Self.onScreen === self }
+    static var isAnyOnScreen: Bool { onScreen != nil }
+    private(set) static var openings = 0
+    /// The field in front, and since when.
+    private static var frontFieldId: String?
+    private static var frontFieldSince: CFTimeInterval = 0
+    /// Since when iOS gives no identifier.
+    private static var noFieldSince: CFTimeInterval?
+    /// The keyboard closed during a dictation of the app, and is not back yet.
+    private static var closedWhileDictating = false
+    private static var liveText = (isActive: false, leadingSep: "", capFirst: true, before: "")
+    /// What the keyboard is transcribing itself.
+    private var transcribing: KaonaDirectKeyboardDictationEngine.Recording?
+    /// A dictation waits for « Send again », here or in the app.
+    @Published public private(set) var dictationWaits: Bool = false
+
+    private var isLiveFieldStreamActive: Bool {
+        get { Self.liveText.isActive }
+        set { Self.liveText.isActive = newValue }
+    }
+    private var liveStreamLeadingSep: String {
+        get { Self.liveText.leadingSep }
+        set { Self.liveText.leadingSep = newValue }
+    }
+    private var liveStreamCapFirst: Bool {
+        get { Self.liveText.capFirst }
+        set { Self.liveText.capFirst = newValue }
+    }
+    private var preDictationBeforeContext: String {
+        get { Self.liveText.before }
+        set { Self.liveText.before = newValue }
+    }
+    private var liveStreamedTextInField: String {
+        get { Self.dictation.written }
+        set { Self.dictation.writes(newValue) }
+    }
     private var isApplyingProgrammaticStreamDiff: Bool = false
     private var suppressStreamEchoUntil: CFTimeInterval = 0
     private var lastSeenCancelSeq: Int = KaonaSharedConfig.sharedDefaults.integer(forKey: "kaona_cancel_seq")
     private var cachedPogoHostActive: Bool = false
     private var quickTypeCoalesceWorkItem: DispatchWorkItem? = nil
 
-    // v3.7: 1-Tap Top-Bar Quick Rephrase Pill (`🔄 Reformuler` -> `#1/4`..`#4/4` + `↶` 0ms Undo)
+    // v3.7: 1-Tap Top-Bar Quick Rephrase Pill (`Reformuler` -> `#1/4`..`#4/4` + `↶` 0ms Undo)
     @Published public var quickRephraseVariants: [String] = []
     @Published public var quickRephraseIndex: Int = 0
     @Published public var isGeneratingQuickRephrase: Bool = false
@@ -225,6 +281,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     private var lastProcessedPasteboardImageChangeCount: Int = -1
     private var aiAsyncHydrateTask: Task<Void, Never>? = nil
     @Published public var agentToastBanner: String = ""
+    /// The account closed the Kaolu Account session: said above the keys until the person signs in or closes the message.
+    @Published public var showsSessionEnd: Bool = false
     @Published public var autoLearnCandidate: KaonaAutoLearnCandidate? = nil
     private var agentToastDismissTask: Task<Void, Never>? = nil
     private var preDictationPrefixLen: Int = 0
@@ -241,7 +299,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     private var autoLearnDismissTask: Task<Void, Never>? = nil
 
     public let typingEngine = KaonaFrenchTypingEngine()
-    public var settings: KaonaKeyboardSettings = KaonaSharedConfig.keyboardSettings
+    @Published public var settings: KaonaKeyboardSettings = KaonaSharedConfig.keyboardSettings
     public var currentAutocapType: UITextAutocapitalizationType = .sentences
     public var currentKeyboardType: UIKeyboardType = .default
 
@@ -249,9 +307,11 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     public var detectedLiveHostAppId: String? = nil
 
     public var coldStartDictationURL: URL {
+#if !KAONA_APP_STORE
         if isPogoBarActive || isLikelyPogoField {
             return URL(string: "kaonaspeech://start-flow-session?autohop=1&host=pokemongo")!
         }
+#endif
         if let liveHost = detectedLiveHostAppId, !liveHost.isEmpty,
            let encoded = liveHost.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
             return URL(string: "kaonaspeech://start-flow-session?autohop=1&host=\(encoded)")!
@@ -300,6 +360,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     public var proxyMoveCursor: ((Int) -> Void)?
     public var proxyReadContext: (() -> (String?, String?))?
     public var proxyReadSelectedText: (() -> String?)?
+    var proxyReadField: (() -> KaonaDictatedField)?
+    var proxyReadFieldId: (() -> String?)?
     // v3.9: Smart Clipboard History (15 Text + Images + Pinned) & Face ID Express Vault
     @Published public var clipboardItems: [KaonaClipboardItem] = []
     @Published public var clipboardThumbnails: [String: UIImage] = [:]
@@ -333,7 +395,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
 
     private var isPollingInFlight: Bool = false
     private var lastActionTimestamp: Date = .distantPast
-    private var lastDeliveredInjectionId: String = ""
+    private static var lastDeliveredInjectionId: String = ""
     private var pollTimer: Timer?
     private var currentPollInterval: TimeInterval = 0
     private var pasteboardObserver: NSObjectProtocol?
@@ -363,6 +425,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         }
         directMicEngine.onLivePartial = { [weak self] partial in
             guard let self = self, self.isDirectKeyboardDictationActive, self.voiceState == "listening" else { return }
+            // The words of a password are not shown: the bar keeps its prompt, without « Insert raw ».
+            guard !Self.dictation.isPrivate, !self.isSensitiveFieldNow else { return }
             if self.livePartial != partial {
                 self.livePartial = partial
             }
@@ -380,9 +444,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             guard let self = self, self.isDirectKeyboardDictationActive else { return }
             self.isDirectKeyboardDictationActive = false
             self.rollbackLiveFieldStreamIfNeeded()
-            self.voiceState = "idle"
-            self.livePartial = ""
-            self.bars = Array(repeating: 0.09, count: 16)
+            Self.dictation.ends()
+            self.showNoDictation()
             self.fallBackToAppDictation(reason: reason)
         }
         directMicEngine.onCaptureEndedUnexpectedly = { [weak self] reason in
@@ -447,15 +510,15 @@ public final class KeyboardSessionCoordinator: ObservableObject {
 
     public func hapticShortLabel(for lang: KaonaUILanguage) -> String {
         guard settings.hapticFeedbackEnabled else {
-            return lang == .fr ? "Vibrations : Off" : "Haptics: Off"
+            return KaonaL10n.tr("keyboard.vib_status_off", lang)
         }
         switch settings.hapticStrength {
         case "strong":
-            return lang == .fr ? "Vibrations : Franc" : "Haptics: Strong"
+            return KaonaL10n.tr("keyboard.vib_status_strong", lang)
         case "medium":
-            return lang == .fr ? "Vibrations : Moyen" : "Haptics: Medium"
+            return KaonaL10n.tr("keyboard.vib_status_medium", lang)
         default:
-            return lang == .fr ? "Vibrations : Léger" : "Haptics: Light"
+            return KaonaL10n.tr("keyboard.vib_status_light", lang)
         }
     }
 
@@ -519,14 +582,15 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         liveFieldStreamingEnabled = next.liveFieldStreamingDictation
         KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinSettingsChanged)
         fireSelectionHaptic()
-        if !next.liveFieldStreamingDictation {
-            finalizeLiveStreamAsCommittedIfNeeded()
-        } else if voiceState == "listening" && !livePartial.isEmpty {
+        // Turned off during a dictation: what is already in the field waits there for the final words.
+        if next.liveFieldStreamingDictation && voiceState == "listening" && !livePartial.isEmpty {
             applyLivePartialToHostField(livePartial)
         }
     }
 
     public func triggerTimeMachineFromKeyboard() {
+        // What was said before may go to an AI service, and is kept in the notes: not for a password.
+        guard !isSensitiveFieldNow else { return }
         fireMediumHaptic()
         guard let url = URL(string: "http://127.0.0.1:28765/capture_time_machine") else {
             KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinTimeMachineCapture)
@@ -536,9 +600,14 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         KaonaSharedConfig.configureLocalIPCRequest(&req)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !Self.dictation.listening {
+            Self.dictation.begins(UUID().uuidString, in: fieldInFront)
+            Self.dictation.stops()
+        }
         req.httpBody = try? JSONSerialization.data(withJSONObject: [
             "seconds": settings.timeMachineWindowSeconds,
-            "inject": true
+            "inject": true,
+            "dictation": Self.dictation.listening ? "" : (Self.dictation.number ?? "")
         ])
         KaonaNetworkGate.dataTask(with: req, session: Self.ipcSession) { [weak self] _, resp, err in
             Task { @MainActor in
@@ -575,11 +644,11 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     public func keyboardThemeShortLabel(for lang: KaonaUILanguage) -> String {
         switch settings.keyboardThemeMode {
         case "dark":
-            return lang == .fr ? "Thème : Sombre" : "Theme: Dark"
+            return KaonaL10n.tr("keyboard.theme_dark", lang)
         case "light":
-            return lang == .fr ? "Thème : Clair" : "Theme: Light"
+            return KaonaL10n.tr("keyboard.theme_light", lang)
         default:
-            return lang == .fr ? "Thème : Auto" : "Theme: Auto"
+            return KaonaL10n.tr("keyboard.theme_auto", lang)
         }
     }
 
@@ -682,6 +751,9 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             isDefaultIcon: isDefIcon
         )
 
+        let sessionEnd = KaonaIdClient.shared.showsSessionEndInKeyboard
+        if showsSessionEnd != sessionEnd { showsSessionEnd = sessionEnd }
+
         let pogoAuth = KaonaSharedConfig.isPokemonGoAuthorizedUser
         if isPogoAuthorized != pogoAuth {
             isPogoAuthorized = pogoAuth
@@ -713,6 +785,15 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     }
 
     public func startLifecycle() {
+        // iOS may show this keyboard before it closes the previous one, whose microphone stops here.
+        let previous = Self.onScreen
+        if previous !== self {
+            previous?.stopLifecycle()
+            Self.openings += 1
+        }
+        Self.onScreen = self
+        Self.kept.opens(Self.dictationOrder, saved: { Self.keptWords.read() })
+        refreshDictationWaits()
         reloadSettings()
         reshowRecentDirectFallbackReasonIfAny()
         if settings.smartClipboardEnabled {
@@ -754,9 +835,11 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         if isDaemonReadyForBackgroundStart != warmReady {
             isDaemonReadyForBackgroundStart = warmReady
         }
+        Self.frontFieldId = nil
+        noticeField()
         checkPendingKeychainInjection()
 
-        // Pull latest Kaona ID dictionary, snippets, styles & API keys directly in Keyboard Extension if stale!
+        // Pull latest Kaolu Account dictionary, snippets, styles & API keys directly in Keyboard Extension if stale!
         Task { @MainActor [weak self] in
             if await KaonaIdClient.shared.syncFromKeyboardExtensionIfStale(minIntervalSeconds: 35.0) {
                 self?.reloadSettings()
@@ -788,9 +871,32 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     }
 
     public func stopLifecycle() {
+        // Another one already took its place, or the app left the screen before.
+        guard isOnScreen else { return }
+        leaveDictation()
+        Self.onScreen = nil
+        rests()
+    }
+
+    /// The keyboard closes during a dictation.
+    private func leaveDictation() {
         if isDirectKeyboardDictationActive {
-            cancelDirectInKeyboardDictation()
+            // Once hidden, the keyboard can neither listen nor wait for an answer.
+            if Self.dictation.isPrivate {
+                cancelDirectInKeyboardDictation()
+            } else {
+                keepRecording(written: Self.dictation.written, began: Self.dictation.field, since: Self.dictation.waitedSince)
+                Self.dictation.forget()
+                showNoDictation()
+            }
+        } else if Self.dictation.closes() != nil {
+            // The app stops the microphone if the keyboard doesn't come back: iOS may suspend this process.
+            Self.closedWhileDictating = true
+            KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinKeyboardCloses)
         }
+    }
+
+    private func rests() {
         pollTimer?.invalidate()
         pollTimer = nil
         currentPollInterval = 0
@@ -801,6 +907,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     }
 
     private func configureAdaptivePolling(activeVoice: Bool) {
+        guard isOnScreen else { return }
         let desired: TimeInterval = activeVoice ? 0.065 : 2.4
         guard abs(desired - currentPollInterval) > 0.01 else { return }
         currentPollInterval = desired
@@ -817,7 +924,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         guard !isLiveFieldStreamActive,
               settings.liveFieldStreamingDictation,
               !isVoiceEditMode,
-              !currentIsSecureField else {
+              !currentIsSecureField,
+              Self.dictation.writesLive(in: fieldInFront) else {
             return
         }
         if let selected = proxyReadSelectedText?(), !selected.isEmpty {
@@ -828,11 +936,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         preDictationBeforeContext = before
         preDictationPrefixLen = before.count
 
-        if let lastCh = before.last, !lastCh.isWhitespace, !"\n\r([{'’\"/-".contains(lastCh) {
-            liveStreamLeadingSep = " "
-        } else {
-            liveStreamLeadingSep = ""
-        }
+        liveStreamLeadingSep = KaonaDictatedField.separator(after: before)
 
         if currentAutocapType == .none || isPogoBarActive {
             liveStreamCapFirst = false
@@ -855,7 +959,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         guard settings.liveFieldStreamingDictation,
               !isVoiceEditMode,
               !currentIsSecureField,
-              voiceState == "listening" else {
+              voiceState == "listening",
+              Self.dictation.listening else {
             return
         }
         let trimmed = rawPartial.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -880,6 +985,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             return
         }
 
+        Self.dictation.hears(target)
+        guard Self.dictation.writesLive(target, in: fieldInFront) else { return }
         applyLcpDiffInField(from: liveStreamedTextInField, to: target)
         liveStreamedTextInField = target
         if let lb = proxyReadContext?().0 {
@@ -917,14 +1024,14 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         }
     }
 
+    /// The app ended the dictation and sent no words: the live ones stay, and nothing more is written for it.
     private func finalizeLiveStreamAsCommittedIfNeeded() {
         guard isLiveFieldStreamActive else { return }
         let committed = liveStreamedTextInField
-        liveStreamedTextInField = ""
         isLiveFieldStreamActive = false
+        guard Self.dictation.isFor(fieldInFront) else { return }
+        Self.dictation.ends()
         if !committed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            lastFinalizedLiveStreamAt = Date().timeIntervalSince1970
-            lastFinalizedLiveStreamText = committed
             lastInjectedSnapshot = committed
             lastInjectedAt = Date()
             autoLearnCandidate = nil
@@ -939,31 +1046,19 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         }
     }
 
-    private static func isUnexpectedPostDictationReformulation(streamed: String, candidate: String) -> Bool {
-        let sTokens = streamed.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-        let cTokens = candidate.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-        guard sTokens.count >= 4 else { return false }
-        if cTokens.count <= 2 { return true }
-        if sTokens.count >= 6 && Double(cTokens.count) < Double(sTokens.count) * 0.45 { return true }
-        if Double(cTokens.count) > Double(sTokens.count) * 1.85 { return true }
-        let cSet = Set(cTokens)
-        let shared = sTokens.filter { cSet.contains($0) }.count
-        let overlap = Double(shared) / Double(max(1, sTokens.count))
-        return overlap < 0.52
-    }
-
     private func rollbackLiveFieldStreamIfNeeded() {
         guard isLiveFieldStreamActive else { return }
+        let field = fieldInFront
+        guard Self.dictation.isFor(field) else {
+            isLiveFieldStreamActive = false
+            return
+        }
         isApplyingProgrammaticStreamDiff = true
         defer {
             isApplyingProgrammaticStreamDiff = false
             suppressStreamEchoUntil = CACurrentMediaTime() + 0.14
         }
-        let charCount = Array(liveStreamedTextInField.precomposedStringWithCanonicalMapping).count
+        let charCount = Array(Self.dictation.takesBack(in: field).precomposedStringWithCanonicalMapping).count
         if charCount > 0 {
             for _ in 0..<charCount {
                 proxyDeleteBackward?()
@@ -1003,6 +1098,17 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         refreshQuickType()
     }
 
+    /// iOS loads its dictionaries at the first word it completes: done while nobody types yet, one language at a time.
+    func loadSpellingAhead() {
+        guard !isSpellingLoaded else { return }
+        isSpellingLoaded = true
+        for (rank, language) in typingEngine.completionLanguages.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 + 0.35 * Double(rank)) { [weak self] in
+                self?.typingEngine.loadCompletions(language)
+            }
+        }
+    }
+
     public func scheduleQuickTypeRefresh(immediate: Bool = false) {
         quickTypeCoalesceWorkItem?.cancel()
         if immediate {
@@ -1027,8 +1133,15 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             autoCorrectEnabled: autoCorr,
             isSecureField: currentIsSecureField
         )
-        if nextSlots != quickTypeSlots {
-            quickTypeSlots = nextSlots
+        if nextSlots != quickType.slots {
+            quickType.slots = nextSlots
+        }
+        // The drawers and the buttons of the top bar read the text itself: they are redrawn only when it matters to them.
+        let hasText = typingEngine.shadowBefore.contains { !$0.isWhitespace }
+        let showsKeys = page == .letters || page == .numbers || page == .symbols
+        if hasText != hadText || !showsKeys {
+            hadText = hasText
+            objectWillChange.send()
         }
 
         if isPogoAuthorized && settings.pokemonGoModeEnabled && !currentIsSecureField {
@@ -1123,7 +1236,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         autoLearnDismissTask?.cancel()
         autoLearnCandidate = nil
         lastInjectedSnapshot = lastInjectedSnapshot.replacingOccurrences(of: cand.original, with: cand.corrected)
-        agentToastBanner = "✓ \(cand.corrected)"
+        agentToastBanner = "\(cand.corrected)"
         agentToastDismissTask?.cancel()
         agentToastDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 2_200_000_000)
@@ -1337,7 +1450,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             guard isUpperStart, let f = raw.first else { return raw }
             return f.uppercased() + raw.dropFirst()
         }()
-        quickTypeSlots = [
+        quickType.slots = [
             QuickTypeSlot(id: 0, display: "« \(casedBest) »", replacement: casedBest, isVerbatimLiteral: true),
             QuickTypeSlot(id: 1, display: alt1, replacement: alt1, isPrimaryAutoCorrect: alt1 != casedBest),
             QuickTypeSlot(id: 2, display: alt2, replacement: alt2)
@@ -1345,8 +1458,11 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     }
 
     private func syncAIDraftAndConversationState() {
-        let (before, after) = proxyReadContext?() ?? (typingEngine.shadowBefore, nil)
-        let rawSelected = (proxyReadSelectedText?() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // The draft goes to the AI: nothing of a password field is read for it.
+        let isPassword = isSensitiveFieldNow
+        let (before, after) = isPassword ? ("", nil) : (proxyReadContext?() ?? (typingEngine.shadowBefore, nil))
+        let selected = isPassword ? "" : (proxyReadSelectedText?() ?? "")
+        let rawSelected = selected.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSelected = KaonaPogoSearchCatalog.isLikelyPogoSearchString(rawSelected) ? "" : rawSelected
         if aiSelectedText != cleanSelected {
             aiSelectedText = cleanSelected
@@ -1356,7 +1472,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         }
 
         // Reconstruct complete host field including any active `selectedText` (which UIKit excludes from before/after!)
-        let combinedRaw = ((before ?? typingEngine.shadowBefore) + (proxyReadSelectedText?() ?? "") + (after ?? ""))
+        let combinedRaw = ((before ?? typingEngine.shadowBefore) + selected + (after ?? ""))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanCombined = KaonaPogoSearchCatalog.isLikelyPogoSearchString(combinedRaw) ? "" : combinedRaw
 
@@ -1369,7 +1485,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             extractedMailQuote = split.quotedContext
         }
 
-        // If user explicitly toggled `💬 Y répondre` on a selected text block, treat `cleanSelected` as incoming conversation!
+        // If user explicitly toggled `Y répondre` on a selected text block, treat `cleanSelected` as incoming conversation!
         if !cleanSelected.isEmpty && aiTreatSelectionAsIncoming {
             if aiDraftPreview != "" { aiDraftPreview = "" }
             if aiConversationPreview != cleanSelected { aiConversationPreview = cleanSelected }
@@ -1560,7 +1676,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         fireKeyHaptic()
         if KaonaClipboardVaultStore.isSystemPasteboardConcealed() {
             flashClipboardStatusToast(
-                uiLanguage == .fr ? "🔒 Mot de passe ignoré (confidentialité)" : "🔒 Password skipped (privacy)"
+                KaonaL10n.tr("clips.password_skipped", uiLanguage)
             )
             return
         }
@@ -1569,13 +1685,13 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             refreshClipboardAndVault(captureSystem: false)
             flashClipboardStatusToast(
                 item.kind == .image
-                    ? (uiLanguage == .fr ? "✓ Image ajoutée (\(item.text))" : "✓ Image saved (\(item.text))")
-                    : (uiLanguage == .fr ? "✓ Copie capturée" : "✓ Clip captured")
+                    ? (KaonaL10n.tr("clips.image_saved", uiLanguage))
+                    : (KaonaL10n.tr("clips.text_saved", uiLanguage))
             )
         } else {
             refreshClipboardAndVault(captureSystem: false)
             flashClipboardStatusToast(
-                uiLanguage == .fr ? "Presse-papiers vide" : "System clipboard is empty"
+                KaonaL10n.tr("clips.empty_clipboard", uiLanguage)
             )
         }
     }
@@ -1587,9 +1703,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             if ok {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 hasPendingClipboardCaptureDot = false
-                let bannerMsg = uiLanguage == .fr
-                    ? "Image copiée ✓ Touche le champ → Coller"
-                    : "Image ready ✓ Tap field → Paste"
+                let bannerMsg = KaonaL10n.tr("clips.image_ready", uiLanguage)
                 agentToastBanner = bannerMsg
                 agentToastDismissTask?.cancel()
                 agentToastDismissTask = Task { @MainActor [weak self] in
@@ -1602,7 +1716,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                 closeClipboardDrawer()
             } else {
                 flashClipboardStatusToast(
-                    uiLanguage == .fr ? "Image introuvable" : "Image unavailable"
+                    KaonaL10n.tr("clips.image_missing", uiLanguage)
                 )
             }
             return
@@ -1649,7 +1763,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         proxyInsertText?(item.value)
         typingEngine.appendInserted(item.value)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        let msg = uiLanguage == .fr ? "✓ \(item.label) inséré" : "✓ Inserted \(item.label)"
+        let msg = KaonaL10n.tr("vault.inserted", uiLanguage, with: [item.label])
         agentToastBanner = msg
         agentToastDismissTask?.cancel()
         agentToastDismissTask = Task { @MainActor [weak self] in
@@ -1667,9 +1781,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     public func unlockVaultFromKeyboard() {
         guard !isAuthenticatingVaultInKB else { return }
         isAuthenticatingVaultInKB = true
-        let reason = uiLanguage == .fr
-            ? "Déverrouiller le Coffre Express Kaona"
-            : "Unlock Kaona Express Vault"
+        let reason = KaonaL10n.tr("vault.unlock_reason", uiLanguage)
         Task { @MainActor [weak self] in
             guard let self = self else { return }
             let result = await KaonaClipboardVaultStore.authenticateVaultWithBiometrics(reason: reason)
@@ -1678,7 +1790,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                 self.isVaultUnlockedInKB = true
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 self.flashClipboardStatusToast(
-                    self.uiLanguage == .fr ? "🔓 Coffre déverrouillé (10 min)" : "🔓 Vault unlocked (10 min)"
+                    KaonaL10n.tr("vault.open_10", self.uiLanguage)
                 )
             } else if result.needsAppFallback {
                 let url = self.vaultUnlockAppURL
@@ -1697,13 +1809,26 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         KaonaClipboardVaultStore.lockVaultImmediately()
         isVaultUnlockedInKB = false
         flashClipboardStatusToast(
-            uiLanguage == .fr ? "🔒 Coffre verrouillé" : "🔒 Vault locked"
+            KaonaL10n.tr("vault.closed", uiLanguage)
         )
     }
 
     public func openAppClipboardVaultManager() {
+        openApp(at: "clipboard-vault")
+    }
+
+    public func openAppKaonaId() {
+        openApp(at: "kaona-id")
+    }
+
+    public func closeSessionEndMessage() {
+        KaonaIdClient.shared.closeSessionEndMessage()
+        showsSessionEnd = false
+    }
+
+    private func openApp(at screen: String) {
         UIDevice.current.playInputClick()
-        if let url = URL(string: "kaonaspeech://clipboard-vault") {
+        if let url = URL(string: "kaonaspeech://\(screen)") {
             if let openCustom = proxyOpenCustomURL {
                 openCustom(url)
             } else if let openFn = swiftUIOpenURL {
@@ -1747,9 +1872,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 self.insertSmartReplyTemplate(out, replaceExistingDraft: false)
             } else {
-                self.aiStatusHint = lang == .fr
-                    ? "IA indisponible (ouvre Kaona Flow ou vérifie le réseau)"
-                    : "AI unavailable (open Kaona Flow or check network)"
+                self.aiStatusHint = KaonaL10n.tr("keyboard.ai_failed", lang)
             }
         }
     }
@@ -1781,6 +1904,10 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         UIDevice.current.playInputClick()
         canvasView?.fireLightKeyHaptic()
         syncAIDraftAndConversationState()
+        guard !isSensitiveFieldNow else {
+            aiStatusHint = KaonaL10n.tr("kb.ai.password", uiLanguage)
+            return
+        }
 
         let (before, after) = proxyReadContext?() ?? (typingEngine.shadowBefore, nil)
         let rawSel = proxyReadSelectedText?() ?? ""
@@ -1825,14 +1952,12 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                         )
                     }
                     self.aiDraftPreview = rewritten
-                    self.aiAppliedBadge = "✓ \(action.title(for: lang))"
+                    self.aiAppliedBadge = "\(action.title(for: lang))"
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     self.canvasView?.syncAutoShiftFromEngine()
                     self.refreshQuickType()
                 } else {
-                    self.aiStatusHint = lang == .fr
-                        ? "IA indisponible (ouvre Kaona Flow ou vérifie la connexion)"
-                        : "AI unavailable (open Kaona Flow or check connection)"
+                    self.aiStatusHint = KaonaL10n.tr("keyboard.ai_failed", lang)
                 }
             }
             return
@@ -1857,11 +1982,9 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                 if let transformed = transformed, !transformed.isEmpty {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     self.smartReplyItems = [transformed]
-                    self.aiAppliedBadge = "✓ \(action.title(for: lang))"
+                    self.aiAppliedBadge = "\(action.title(for: lang))"
                 } else {
-                    self.aiStatusHint = lang == .fr
-                        ? "IA indisponible (ouvre Kaona Flow ou vérifie la connexion)"
-                        : "AI unavailable (open Kaona Flow or check connection)"
+                    self.aiStatusHint = KaonaL10n.tr("keyboard.ai_failed", lang)
                 }
             }
             return
@@ -1995,6 +2118,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             textContentTypeRaw: kaonaContentTypeRaw(of: proxy)
         )
         if currentIsSecureField != isSecure {
+            objectWillChange.send()
             currentIsSecureField = isSecure
             if isSecure {
                 // Nothing typed or dictated before may be learned from this field.
@@ -2012,6 +2136,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         if isApplyingProgrammaticStreamDiff {
             return
         }
+        noticeField()
 
         // ZERO-STALL FAST PATH DURING RAPID TYPING:
         // Every `insertText` fires BOTH `textDidChange` AND `selectionDidChange`.
@@ -2163,7 +2288,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         refreshQuickType()
     }
 
-    // MARK: - v3.4 Style Profile, Direct Voice Edit (`🪄`) & Ask Kaona Memory (`🧠`)
+    // MARK: - v3.4 Style Profile, Direct Voice Edit (``) & Ask Kaolu Memory (``)
     public var hasEditableDraftInField: Bool {
         !currentIsSecureField
             && !isPogoBarActive
@@ -2198,10 +2323,10 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinSettingsChanged)
     }
 
-    // MARK: - v3.7 1-Tap Top-Bar Quick Rephrase (`🔄 Reformuler` `#1/4` + `↶` 0ms Undo)
+    // MARK: - v3.7 1-Tap Top-Bar Quick Rephrase (`Reformuler` `#1/4` + `↶` 0ms Undo)
     public func armQuickRephrase(for injectedText: String, durationSeconds: TimeInterval = 22.0) {
         let trimmed = injectedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !currentIsSecureField,
+        guard !isSensitiveFieldNow,
               !isPogoBarActive,
               trimmed.count >= 4,
               !KaonaPogoSearchCatalog.isLikelyPogoSearchString(trimmed) else {
@@ -2273,7 +2398,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     }
 
     public func triggerOrCycleQuickRephrase() {
-        guard !isGeneratingQuickRephrase, !currentIsSecureField else { return }
+        guard !isGeneratingQuickRephrase, !isSensitiveFieldNow else { return }
 
         // Instant 0ms RAM cycle when variants are already cached (`#1/4` -> `#2/4` -> `#3/4` -> `#4/4` -> `Original`)
         if quickRephraseVariants.count > 1 {
@@ -2407,7 +2532,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
 
     public func startDirectVoiceEdit() {
         // Same rule as prepareColdDirectVoiceEdit.
-        guard !isSensitiveFieldNow else { return }
+        guard !isSensitiveFieldNow, !showsDictationThatWaits() else { return }
         syncAIDraftAndConversationState()
         let (before, after) = proxyReadContext?() ?? (typingEngine.shadowBefore, nil)
         let sel = proxyReadSelectedText?() ?? ""
@@ -2422,6 +2547,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         }
         lastActionTimestamp = Date()
         isVoiceEditMode = true
+        isLiveFieldStreamActive = false
+        Self.dictation.begins(UUID().uuidString, in: fieldInFront)
         KaonaSharedConfig.persistCursorContextForCrossProcess(before: before ?? "", after: after ?? "", sensitive: isSensitiveFieldNow)
         KaonaSharedConfig.armPendingVoiceEdit(
             targetText: currentFieldText,
@@ -2441,7 +2568,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             "target_text": currentFieldText,
             "conversation_context": aiConversationPreview,
             "before_text": before ?? "",
-            "after_text": after ?? ""
+            "after_text": after ?? "",
+            "dictation": Self.dictation.number ?? ""
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         KaonaNetworkGate.dataTask(with: req, session: Self.ipcSession) { [weak self] data, resp, err in
@@ -2479,7 +2607,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         } else if !aiConversationPreview.isEmpty {
             q = aiConversationPreview
         } else {
-            q = uiLanguage == .fr ? "Qu’est-ce que j’ai dicté récemment sur mon PC et mon iPhone ?" : "What did I dictate recently across my PC and iPhone?"
+            q = KaonaL10n.tr("memory.default_question", uiLanguage)
         }
 
         isMemorySubmodeInAI = true
@@ -2496,28 +2624,349 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     // MARK: - Voice Dictation IPC & Idempotent Delivery
     public func checkPendingKeychainInjection() {
         guard let payload = KaonaSharedConfig.pendingInjection else { return }
-        deliverInjectedPayload(
-            id: payload.id,
-            text: payload.text,
-            isReplaceField: payload.isReplaceField,
-            badgeLabel: payload.badgeLabel
+        wordsCome(payload)
+    }
+
+    private static func pendingInjection(in json: [String: Any]) -> KaonaPendingInjection? {
+        guard let text = json["pending_text"] as? String, !text.isEmpty else { return nil }
+        return KaonaPendingInjection(
+            id: (json["pending_id"] as? String) ?? UUID().uuidString,
+            text: text,
+            isReplaceField: (json["pending_is_replace"] as? Bool) ?? false,
+            badgeLabel: json["pending_badge"] as? String,
+            dictation: json["pending_dictation"] as? String,
+            isPrivate: (json["pending_is_private"] as? Bool) ?? false,
+            live: json["pending_live"] as? String
         )
     }
 
-    private func deliverInjectedPayload(
-        id: String,
-        text: String,
+    /// The app sends words, once.
+    private func wordsCome(_ payload: KaonaPendingInjection) {
+        guard isOnScreen, !isBetweenFields else { return }
+        KaonaSharedConfig.acknowledgeInjection(id: payload.id)
+        guard !payload.text.isEmpty, payload.id != Self.lastDeliveredInjectionId else { return }
+        Self.lastDeliveredInjectionId = payload.id
+        acknowledgeDaemonInjection(id: payload.id)
+        wordsCome(
+            payload.text, of: payload.dictation, .stopped, isPrivate: payload.isPrivate,
+            inHistory: !payload.isReplaceField, fromApp: true, live: payload.live ?? "",
+            isReplaceField: payload.isReplaceField, badgeLabel: payload.badgeLabel
+        )
+    }
+
+    /// What was dictated goes through here only: written, kept for « Send again » or forgotten, as
+    /// `KaonaDictationRule` says for the field in front. `inHistory`: the app already has these words. `fromApp`: it
+    /// wrote them down itself. `live`: what it heard live.
+    private func wordsCome(
+        _ text: String,
+        of number: String?,
+        _ state: KaonaDictationRule.State,
+        isPrivate: Bool,
+        inHistory: Bool,
+        fromApp: Bool = false,
+        live: String = "",
         isReplaceField: Bool = false,
         badgeLabel: String? = nil
     ) {
-        guard !text.isEmpty, id != lastDeliveredInjectionId else {
-            KaonaSharedConfig.acknowledgeInjection(id: id)
+        let isCurrent = number != nil && number == Self.dictation.number
+        // Words that the app keeps out of the field are in its history: the live ones stay.
+        let fits = !Self.dictation.takes(text, fromApp: fromApp) || Self.dictation.fits(text, in: fieldInFront)
+        switch Self.dictation.wordsCome(number, state, isPrivate: isPrivate, in: fieldInFront) {
+        case .write where fits || isReplaceField:
+            writeDictatedText(text, fromApp: fromApp, isReplaceField: isReplaceField, badgeLabel: badgeLabel)
+        case .write, .keep:
+            let written = isCurrent && !Self.dictation.written.isEmpty ? Self.dictation.written : Self.asWrittenLive(live)
+            let began = isCurrent ? Self.dictation.field : nil
+            let since = isCurrent ? Self.dictation.waitedSince : nil
+            if inHistory {
+                Self.kept.keepWritten(Self.dictationOrder, text, written: written, began: began, since: since)
+            } else {
+                Self.kept.keepWords(Self.dictationOrder, text, written: written, began: began, since: since)
+            }
+            if since != nil && !fits { showPartlyHere() }
+        case .goOn, .forget:
+            break
+        }
+        guard isCurrent || Self.dictation.number == nil else { return }
+        if isCurrent {
+            Self.dictation.ends()
+            Self.keptInApp = nil
+            refreshDictationWaits()
+        }
+        showNoDictation()
+        canvasView?.syncAutoShiftFromEngine()
+        refreshQuickType()
+    }
+
+    /// What the keyboard writes in the field for the live words of the app, but for the capital.
+    private static func asWrittenLive(_ heard: String) -> String {
+        KaonaSharedConfig.formatLiveStreamingPartial(rawText: heard, shouldCapFirst: false)
+    }
+
+    /// « Send again » wrote nothing: a part of the dictation is there, with other words.
+    private func showPartlyHere() {
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        showDirectFallbackToast(KaonaL10n.tr("keyboard.partly_here", uiLanguage))
+    }
+
+    // MARK: - The field of the dictation
+    private var fieldInFront: KaonaDictatedField {
+        proxyReadField?() ?? KaonaDictatedField(id: nil)
+    }
+
+    /// iOS gives no identifier for a moment, until the field that takes the focus is known: its words can wait for it.
+    /// The identifier alone is read: iOS calls the keyboard several times for each key.
+    private var isBetweenFields: Bool {
+        guard proxyReadFieldId?() == nil else {
+            Self.noFieldSince = nil
+            return false
+        }
+        let since = Self.noFieldSince ?? CACurrentMediaTime()
+        Self.noFieldSince = since
+        return CACurrentMediaTime() - since < 1
+    }
+
+    /// What the main button of the top bar does.
+    var mainButton: KaonaDictationRule.Button {
+        let underWay = voiceState == "listening" || voiceState == "processing"
+        // The top bar asks at each redraw: without a dictation, the field changes nothing to the answer.
+        guard underWay || dictationWaits else { return .dictate }
+        return KaonaDictationRule.button(
+            underWay: underWay,
+            isPrivate: Self.dictation.isPrivate,
+            waits: dictationWaits,
+            inPassword: isSensitiveFieldNow
+        )
+    }
+
+    /// No ordinary dictation starts while another one waits: its button is in the top bar of the letters.
+    private func showsDictationThatWaits() -> Bool {
+        guard mainButton == .sendAgain else { return false }
+        if page != .letters {
+            page = .letters
+            canvasView?.page = .letters
+        }
+        return true
+    }
+
+    private func refreshDictationWaits() {
+        let waits = Self.kept.waits || Self.keptInApp != nil
+        if dictationWaits != waits { dictationWaits = waits }
+    }
+
+    private func showNoDictation() {
+        isVoiceEditMode = false
+        isLiveFieldStreamActive = false
+        voiceState = "idle"
+        livePartial = ""
+        bars = Array(repeating: 0.09, count: 16)
+        configureAdaptivePolling(activeVoice: false)
+    }
+
+    /// The field in front may have changed, or the keyboard has just opened. Called several times for each key: the
+    /// text around the cursor is read only for a new field, or for a dictation that depends on it.
+    private func noticeField() {
+        guard isOnScreen else { return }
+        if !Self.dictation.watchesField, !Self.closedWhileDictating, let id = proxyReadFieldId?(), id == Self.frontFieldId {
+            Self.noFieldSince = nil
             return
         }
-        lastDeliveredInjectionId = id
-        KaonaSharedConfig.acknowledgeInjection(id: id)
-        acknowledgeDaemonInjection(id: id)
+        guard !isBetweenFields else { return }
+        let field = fieldInFront
+        guard let id = field.id else { return }
+        let isNew = id != Self.frontFieldId
+        if isNew {
+            Self.frontFieldId = id
+            Self.frontFieldSince = CACurrentMediaTime()
+        }
+        defer { if isNew { checkPendingKeychainInjection() } }
+        if Self.closedWhileDictating {
+            Self.closedWhileDictating = false
+            if Self.dictation.opensAgain(in: field) {
+                KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinKeyboardOpens)
+            }
+        }
+        let number = Self.dictation.number ?? ""
+        let written = Self.dictation.written
+        let began = Self.dictation.field
+        switch Self.dictation.sees(field) {
+        case .goOn, .write:
+            return
+        case .keep where isDirectKeyboardDictationActive:
+            keepRecording(written: written, began: began)
+        case .keep where isVoiceEditMode:
+            tellApp("/cancel")
+        case .keep:
+            // Without the app, only the words that are known here can be sent again.
+            if !livePartial.isEmpty || KaonaSharedConfig.isFlowDaemonActive {
+                Self.keptInApp = (number, written.isEmpty ? nil : written, livePartial, began)
+                refreshDictationWaits()
+            }
+            tellApp("/keep")
+        case .forget where isDirectKeyboardDictationActive:
+            cancelDirectInKeyboardDictation()
+        case .forget:
+            // Said again: the flag of the app may already be the one of the field in front.
+            tellApp("/cancel", ["sensitive": "1"])
+        }
+        lastActionTimestamp = Date()
+        showNoDictation()
+    }
 
+    /// The person types in the field while dictating: it stays the field of the dictation, with its new text.
+    func editField(_ edit: () -> Void) {
+        let dictation = Self.dictation
+        guard dictation.listening || dictation.wordsAwaited, !isApplyingProgrammaticStreamDiff,
+              dictation.written.isEmpty, dictation.isFor(fieldInFront) else {
+            edit()
+            return
+        }
+        edit()
+        dictation.goesOn(in: fieldInFront)
+    }
+
+    /// The dictation that the app is making or keeping, as its answer says.
+    private func noticeAppDictation(_ json: [String: Any]) {
+        if let kept = json["kept"] as? String {
+            let words = (json["kept_words"] as? String) ?? ""
+            let live = Self.asWrittenLive((json["kept_live"] as? String) ?? "")
+            // An answer that left before the last action would undo it.
+            let isSettled = Date().timeIntervalSince(lastActionTimestamp) >= 1.5
+            if !kept.isEmpty && kept == Self.writtenWithoutApp {
+                Self.keptInApp = nil
+                tellApp("/forget_kept")
+            } else if kept == (Self.keptInApp?.number ?? "") {
+                if !words.isEmpty { Self.keptInApp?.words = words }
+                if Self.keptInApp?.live == nil { Self.keptInApp?.live = live }
+            } else if kept.isEmpty {
+                if isSettled { Self.keptInApp = nil }
+            } else if kept == Self.dictation.number {
+                Self.keptInApp = (kept, Self.dictation.written.isEmpty ? live : Self.dictation.written, words, Self.dictation.field)
+                Self.dictation.forget()
+                isLiveFieldStreamActive = false
+            } else if isSettled {
+                Self.keptInApp = (kept, live, words, nil)
+            }
+        }
+        refreshDictationWaits()
+
+        let field = fieldInFront
+        guard let number = json["dictation"] as? String, !number.isEmpty, number != Self.dictation.number, field.id != nil else { return }
+        let left = (json["dictation_from_keyboard"] as? Bool) == true
+            ? KaonaDictatedField(
+                id: nil,
+                before: KaonaSharedConfig.cursorBeforeText ?? "",
+                after: KaonaSharedConfig.cursorAfterText ?? "",
+                isPassword: KaonaSharedConfig.dictationTargetIsSensitiveField
+            )
+            : nil
+        let age = Double((json["dictation_ms"] as? Int) ?? .max) / 1000
+        isLiveFieldStreamActive = false
+        Self.dictation.meets(number, in: field, left: left, hereBefore: CACurrentMediaTime() - Self.frontFieldSince >= age)
+        guard Self.dictation.number == number else { return }
+        Self.dictationOrder += 1
+        if (json["state"] as? String) != "listening" { Self.dictation.stops() }
+        noticeField()
+    }
+
+    /// The microphone of the keyboard stops. What was heard waits here, sent nowhere.
+    private func keepRecording(written: String, began: KaonaDictatedField?, since: Date? = nil) {
+        let recording = transcribing ?? directMicEngine.stop()
+        transcribing = nil
+        directMicEngine.cancel()
+        isDirectKeyboardDictationActive = false
+        isDirectDictationFinalizing = false
+        if let recording = recording, !recording.isEmpty {
+            Self.kept.keepSound(Self.dictationOrder, recording, heard: recording.partial, written: written, began: began, since: since)
+        }
+    }
+
+    /// « Send again »: the dictation that waits goes in the field in front. What its live words left there is replaced,
+    /// as `KaonaFieldDictation.sendsAgain` says.
+    public func sendDictationAgain() {
+        guard mainButton == .sendAgain else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        invalidateQuickRephraseOnManualTyping()
+        let field = fieldInFront
+        let kept = Self.kept.kept
+        let live = kept?.written ?? Self.keptInApp.map {
+            $0.live ?? (settings.liveFieldStreamingDictation ? Self.asWrittenLive($0.words) : "")
+        } ?? ""
+        guard let before = Self.dictation.sendsAgain(
+            UUID().uuidString, in: field, live: live, began: kept == nil ? Self.keptInApp?.began : kept?.began, waitedSince: kept?.since ?? Date()
+        ) else {
+            showPartlyHere()
+            return
+        }
+        Self.kept.forget()
+        preDictationBeforeContext = before
+        liveStreamLeadingSep = KaonaDictatedField.separator(after: before)
+        isLiveFieldStreamActive = !Self.dictation.written.isEmpty
+
+        if let kept = kept, let recording = kept.sound {
+            transcribeInKeyboard(recording, before: before, after: field.after, insertRawOnly: false)
+        } else if let kept = kept {
+            sendWordsAgain(kept.words)
+        } else {
+            lastActionTimestamp = Date()
+            voiceState = "processing"
+            livePartial = ""
+            configureAdaptivePolling(activeVoice: true)
+            KaonaSharedConfig.persistCursorContextForCrossProcess(before: before, after: field.after, sensitive: isSensitiveFieldNow)
+            askApp("/send_again", before: before, after: field.after, sensitive: isSensitiveFieldNow)
+        }
+    }
+
+    private func sendWordsAgain(_ words: String) {
+        let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        wordsCome(liveStreamLeadingSep + words, of: Self.dictation.number, .kept, isPrivate: false, inHistory: false)
+    }
+
+    /// The app is closed, or no longer has the dictation, or is late: its live words are written. The app can still
+    /// recover its sound, but the keyboard does not offer it any more.
+    private func sendKeptAppWordsAgain() {
+        let (before, after) = proxyReadContext?() ?? (typingEngine.shadowBefore, nil)
+        let words = KaonaSharedConfig.applyLocalKaonaRules(
+            rawText: Self.keptInApp?.words ?? "",
+            beforeText: isLiveFieldStreamActive ? preDictationBeforeContext : before,
+            afterText: after
+        )
+        if words.isEmpty {
+            Self.keptInApp = nil
+            refreshDictationWaits()
+            Self.dictation.ends()
+            showNoDictation()
+        } else {
+            Self.writtenWithoutApp = Self.keptInApp?.number
+            sendWordsAgain(words)
+        }
+    }
+
+    /// The cross: the dictation that waits is taken away.
+    public func forgetKeptDictation() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if Self.kept.waits {
+            Self.kept.forget()
+        } else {
+            Self.keptInApp = nil
+            lastActionTimestamp = Date()
+            tellApp("/forget_kept")
+        }
+        refreshDictationWaits()
+    }
+
+    private func tellApp(_ endpoint: String, _ body: [String: String] = [:]) {
+        guard let url = URL(string: "http://127.0.0.1:28765" + endpoint) else { return }
+        var req = URLRequest(url: url)
+        KaonaSharedConfig.configureLocalIPCRequest(&req)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        KaonaNetworkGate.dataTask(with: req, session: Self.ipcSession) { _, _, _ in }
+    }
+
+    /// Only `wordsCome` calls it, when the rule says so.
+    private func writeDictatedText(_ text: String, fromApp: Bool, isReplaceField: Bool, badgeLabel: String?) {
         let (beforePre, afterPre) = proxyReadContext?() ?? (typingEngine.shadowBefore, nil)
         let currentFull = ((beforePre ?? typingEngine.shadowBefore) + (afterPre ?? ""))
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2544,7 +2993,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                 readHostContext: { [weak self] in self?.proxyReadContext?() ?? (nil, nil) }
             )
             aiDraftPreview = text
-            aiAppliedBadge = badgeLabel ?? "🪄"
+            aiAppliedBadge = badgeLabel ?? (KaonaL10n.tr("voice_edit.done", uiLanguage))
             autoLearnCandidate = nil
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } else if isLiveFieldStreamActive && !liveStreamedTextInField.isEmpty {
@@ -2557,13 +3006,11 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                 candidateFinal = text
             }
             let streamedWords = liveStreamedTextInField.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.count
-            // Anti-reformulation guard: NEVER let a late dictation payload paraphrase, truncate, or reply to what the user just dictated!
-            let isUnexpectedRewrite = Self.isUnexpectedPostDictationReformulation(
-                streamed: liveStreamedTextInField,
-                candidate: candidateFinal
-            )
-            let targetFinal = isUnexpectedRewrite ? liveStreamedTextInField : candidateFinal
-            if targetFinal != liveStreamedTextInField {
+            let change = Self.dictation.takes(candidateFinal, fromApp: fromApp)
+                ? Self.dictation.replaces(by: candidateFinal, in: fieldInFront)
+                : (old: liveStreamedTextInField, new: liveStreamedTextInField)
+            let targetFinal = change.new
+            if change.new != change.old {
                 let fullBeforeDiff = proxyReadContext?().0 ?? typingEngine.shadowBefore
                 if !fullBeforeDiff.isEmpty && streamedWords >= 4 {
                     aiUndoSnapshot = fullBeforeDiff
@@ -2574,12 +3021,10 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                         self?.showTopBarUndo = false
                     }
                 }
-                applyLcpDiffInField(from: liveStreamedTextInField, to: targetFinal)
+                applyLcpDiffInField(from: change.old, to: change.new)
             }
             liveStreamedTextInField = ""
             isLiveFieldStreamActive = false
-            lastFinalizedLiveStreamAt = Date().timeIntervalSince1970
-            lastFinalizedLiveStreamText = targetFinal
             lastInjectedSnapshot = targetFinal
             lastInjectedAt = Date()
             autoLearnCandidate = nil
@@ -2590,22 +3035,6 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             }
             armQuickRephrase(for: targetFinal)
         } else {
-            // Guard against late duplicate/reformulated post-dictation injections arriving seconds after the live stream already finalized in-field!
-            let recentlyFinalizedLive = (Date().timeIntervalSince1970 - lastFinalizedLiveStreamAt) < 12.0
-                && !lastFinalizedLiveStreamText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            if recentlyFinalizedLive {
-                let currentShadow = (beforePre ?? typingEngine.shadowBefore).precomposedStringWithCanonicalMapping
-                let finalizedNorm = lastFinalizedLiveStreamText.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
-                if currentShadow.contains(finalizedNorm) {
-                    isLiveFieldStreamActive = false
-                    liveStreamedTextInField = ""
-                    isVoiceEditMode = false
-                    voiceState = "idle"
-                    livePartial = ""
-                    configureAdaptivePolling(activeVoice: false)
-                    return
-                }
-            }
             isLiveFieldStreamActive = false
             liveStreamedTextInField = ""
             preDictationPrefixLen = (beforePre ?? typingEngine.shadowBefore).count
@@ -2616,13 +3045,6 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             typingEngine.appendInserted(text)
             armQuickRephrase(for: text)
         }
-
-        isVoiceEditMode = false
-        voiceState = "idle"
-        livePartial = ""
-        configureAdaptivePolling(activeVoice: false)
-        canvasView?.syncAutoShiftFromEngine()
-        refreshQuickType()
     }
 
     private func acknowledgeDaemonInjection(id: String) {
@@ -2637,7 +3059,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
 
     public func pollDaemonState() {
         if isDirectKeyboardDictationActive { return }
-        guard !isPollingInFlight, let url = URL(string: "http://127.0.0.1:28765/state") else { return }
+        guard isOnScreen, !isPollingInFlight, let url = URL(string: "http://127.0.0.1:28765/state") else { return }
         isPollingInFlight = true
         var req = URLRequest(url: url)
         KaonaSharedConfig.configureLocalIPCRequest(&req)
@@ -2645,15 +3067,13 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             Task { @MainActor in
                 guard let self = self else { return }
                 self.isPollingInFlight = false
-                // A reply that was already on its way when in-keyboard dictation started.
-                if self.isDirectKeyboardDictationActive { return }
+                // A reply that was already on its way when in-keyboard dictation started, or when the keyboard closed.
+                if self.isDirectKeyboardDictationActive || !self.isOnScreen { return }
                 guard err == nil,
                       let http = resp as? HTTPURLResponse, http.statusCode == 200,
                       let data = data,
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    if self.isDaemonReadyForBackgroundStart {
-                        self.isDaemonReadyForBackgroundStart = false
-                    }
+                    self.appIsSilent(isRefused: (err as? URLError)?.code == .cannotConnectToHost)
                     return
                 }
 
@@ -2693,11 +3113,9 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                     self.rollbackLiveFieldStreamIfNeeded()
                 }
 
-                if let pendingText = json["pending_text"] as? String, !pendingText.isEmpty {
-                    let pid = (json["pending_id"] as? String) ?? UUID().uuidString
-                    let isRep = (json["pending_is_replace"] as? Bool) ?? false
-                    let badge = json["pending_badge"] as? String
-                    self.deliverInjectedPayload(id: pid, text: pendingText, isReplaceField: isRep, badgeLabel: badge)
+                self.noticeAppDictation(json)
+                if let payload = Self.pendingInjection(in: json) {
+                    self.wordsCome(payload)
                 }
 
                 if Date().timeIntervalSince(self.lastActionTimestamp) >= 0.45 {
@@ -2711,6 +3129,10 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                                 self.finalizeLiveStreamAsCommittedIfNeeded()
                             }
                         }
+                    }
+                    // It ended in the app without words.
+                    if self.voiceState == "idle" && (Self.dictation.listening || Self.dictation.isPrivate) {
+                        Self.dictation.forget()
                     }
                 }
 
@@ -2730,8 +3152,47 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         }
     }
 
+    /// The app does not answer. Once it is gone, nothing more comes of the dictation that it was making: what it heard
+    /// is written, but for a password, and the next one can begin.
+    private func appIsSilent(isRefused: Bool) {
+        if isDaemonReadyForBackgroundStart {
+            isDaemonReadyForBackgroundStart = false
+        }
+        let isDictating = voiceState == "listening" || voiceState == "processing" || Self.dictation.listening
+        let keepsNoWords = Self.keptInApp?.words.isEmpty == true
+        guard isDictating || keepsNoWords, KaonaDictatingApp.isGone(
+            silence: KaonaSharedConfig.flowDaemonSilence,
+            isRefused: isRefused,
+            sinceAction: Date().timeIntervalSince(lastActionTimestamp)
+        ) else { return }
+        if keepsNoWords {
+            Self.keptInApp = nil
+            refreshDictationWaits()
+        }
+        guard isDictating else { return }
+        KaonaSharedConfig.recordingState = "idle"
+        KaonaSharedConfig.clearPendingVoiceEdit()
+        let isPrivate = Self.dictation.isPrivate || KaonaSharedConfig.dictationTargetIsSensitiveField
+        if !isPrivate, !isVoiceEditMode, !livePartial.isEmpty {
+            let (before, after) = proxyReadContext?() ?? (typingEngine.shadowBefore, nil)
+            let words = KaonaSharedConfig.applyLocalKaonaRules(
+                rawText: livePartial,
+                beforeText: isLiveFieldStreamActive ? preDictationBeforeContext : before,
+                afterText: after
+            )
+            if !words.isEmpty {
+                wordsCome(words, of: Self.dictation.number, .stopped, isPrivate: false, inHistory: false)
+            }
+        }
+        Self.dictation.forget()
+        showNoDictation()
+        showDirectFallbackToast(KaonaL10n.tr("keyboard.app_closed", uiLanguage))
+    }
+
     public func prepareColdStartFromKeyboard() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        // The app gives its own number to the dictation, which this keyboard meets when it opens again.
+        Self.dictation.forget()
         let (before, after) = proxyReadContext?() ?? (typingEngine.shadowBefore, nil)
         KaonaSharedConfig.persistCursorContextForCrossProcess(before: before ?? "", after: after ?? "", sensitive: isSensitiveFieldNow)
         if isPogoBarActive || isLikelyPogoField {
@@ -2752,6 +3213,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
 
     // MARK: - v3.10 Zero-App-Switch Direct In-Keyboard Dictation (hidden `WKWebView` getUserMedia capture, iOS 26+)
     public func startDirectInKeyboardDictation() {
+        guard !showsDictationThatWaits() else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         invalidateQuickRephraseOnManualTyping()
         isVoiceEditMode = false
@@ -2764,10 +3226,13 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             in: proxyDirectCaptureHostView?(),
             hasFullAccess: proxyHasFullAccess?() ?? false,
             language: uiLanguage,
-            useBluetoothHFP: settings.useBluetoothMicHFP
+            useBluetoothHFP: settings.useBluetoothMicHFP,
+            isPrivate: isSensitiveFieldNow
         )
         switch res {
         case .starting:
+            // The app does not make this one: its next dictation says itself what its field is.
+            KaonaSharedConfig.dictationTargetIsSensitiveField = false
             // The recording UI shows at once; the bars stay flat until `onCaptureStarted`.
             noteDirectDictationDiag("starting")
             isDirectKeyboardDictationActive = true
@@ -2776,6 +3241,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             livePartial = ""
             bars = Array(repeating: 0.09, count: 16)
             configureAdaptivePolling(activeVoice: false)
+            Self.dictationOrder += 1
+            Self.dictation.begins(UUID().uuidString, in: fieldInFront)
             beginLiveFieldStreamIfEligible()
         case .unavailable(let reason):
             fallBackToAppDictation(reason: reason)
@@ -2786,20 +3253,17 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     private func fallBackToAppDictation(reason: String) {
         directKeyboardMicBlockedByOS = true
         noteDirectDictationDiag("fallback_app: " + reason)
-        let fr = uiLanguage == .fr
         let message: String
         if reason == "no_full_access" {
-            message = fr ? "Dictée sans app : active « Accès complet » du clavier" : "In-keyboard dictation needs Full Access"
+            message = KaonaL10n.tr("keyboard.need_full_access")
         } else if reason == "mic_permission_denied" || reason.contains("NotAllowedError") {
-            message = fr ? "Dictée sans app : micro refusé (" + reason + ")" : "In-keyboard dictation: microphone refused (" + reason + ")"
+            message = KaonaL10n.tr("keyboard.mic_refused")
         } else if reason == "ios_below_26" {
-            message = fr ? "Dictée sans app : iOS 26 minimum" : "In-keyboard dictation needs iOS 26"
+            message = KaonaL10n.tr("keyboard.need_ios26")
         } else if reason == "strict_offline_mode" {
-            message = fr
-                ? "Mode sans réseau strict : la dictée se fait dans l'app, sur l'iPhone"
-                : "Strict no-network mode: dictation runs in the app, on the iPhone"
+            message = KaonaL10n.tr("keyboard.strict_dictation")
         } else {
-            message = (fr ? "Dictée sans app indisponible : " : "In-keyboard dictation unavailable: ") + reason
+            message = (KaonaL10n.tr("keyboard.no_dictation")) + reason
         }
         lastDirectFallbackMessage = message
         lastDirectFallbackAt = Date()
@@ -2836,7 +3300,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
               let stamp = ISO8601DateFormatter().date(from: String(note[..<space])),
               Date().timeIntervalSince(stamp) < 90 else { return }
         let reason = String(status.dropFirst("fallback_app: ".count))
-        showDirectFallbackToast((uiLanguage == .fr ? "Dictée sans app indisponible : " : "In-keyboard dictation unavailable: ") + reason)
+        showDirectFallbackToast((KaonaL10n.tr("keyboard.no_dictation", uiLanguage)) + reason)
     }
 
     /// Last in-keyboard dictation outcome, kept where the app can read it (shared keychain).
@@ -2847,76 +3311,63 @@ public final class KeyboardSessionCoordinator: ObservableObject {
 
     public func stopDirectInKeyboardDictation(insertRawOnly: Bool = false) {
         guard isDirectKeyboardDictationActive, !isDirectDictationFinalizing else { return }
-        isDirectDictationFinalizing = true
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        voiceState = "processing"
         let (beforeNow, afterNow) = proxyReadContext?() ?? (typingEngine.shadowBefore, nil)
         let effectiveBefore = isLiveFieldStreamActive ? preDictationBeforeContext : (beforeNow ?? "")
+        Self.dictation.stops()
+        transcribeInKeyboard(directMicEngine.stop(), before: effectiveBefore, after: afterNow, insertRawOnly: insertRawOnly)
+    }
+
+    private func transcribeInKeyboard(
+        _ recording: KaonaDirectKeyboardDictationEngine.Recording?,
+        before: String,
+        after: String?,
+        insertRawOnly: Bool
+    ) {
+        isDirectKeyboardDictationActive = true
+        isDirectDictationFinalizing = true
+        voiceState = "processing"
+        transcribing = recording
+        let number = Self.dictation.number
         let lang = uiLanguage
+        let isPrivate = Self.dictation.isPrivate || isSensitiveFieldNow
         Task { @MainActor [weak self] in
             guard let self = self else { return }
-            let finalText = await self.directMicEngine.stopAndFinalize(
-                beforeText: effectiveBefore,
-                afterText: afterNow,
+            let finalText = await self.directMicEngine.transcribe(
+                recording,
+                beforeText: before,
+                afterText: after,
                 insertRawOnly: insertRawOnly,
-                language: lang
+                language: lang,
+                isPrivate: isPrivate
             )
-            // Cancelled (or the keyboard hid) while transcribing: nothing to insert.
-            guard self.isDirectKeyboardDictationActive, self.isDirectDictationFinalizing else { return }
+            // Cancelled, or kept because the keyboard closed.
+            guard self.isDirectKeyboardDictationActive, self.isDirectDictationFinalizing, number == Self.dictation.number else { return }
+            self.transcribing = nil
             self.isDirectKeyboardDictationActive = false
             self.isDirectDictationFinalizing = false
             let finalizeReport = self.directMicEngine.lastFinalizeReport
-            if finalText.isEmpty {
+            if finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 self.noteDirectDictationDiag("finished_empty " + finalizeReport)
-                self.showDirectFallbackToast((self.uiLanguage == .fr ? "Rien transcrit : " : "Nothing transcribed: ") + finalizeReport)
-            } else {
-                self.noteDirectDictationDiag("finished_ok chars=" + String(finalText.count) + " " + finalizeReport)
-            }
-
-            if !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if self.isLiveFieldStreamActive && !self.liveStreamedTextInField.isEmpty {
-                    let targetFinal: String
-                    if self.liveStreamLeadingSep == " " && !finalText.hasPrefix(" ") {
-                        targetFinal = " " + finalText
-                    } else if self.liveStreamLeadingSep.isEmpty && finalText.hasPrefix(" ") {
-                        targetFinal = String(finalText.dropFirst())
-                    } else {
-                        targetFinal = finalText
-                    }
-                    if targetFinal != self.liveStreamedTextInField {
-                        self.applyLcpDiffInField(from: self.liveStreamedTextInField, to: targetFinal)
-                    }
-                    self.liveStreamedTextInField = ""
-                    self.isLiveFieldStreamActive = false
-                    self.lastFinalizedLiveStreamAt = Date().timeIntervalSince1970
-                    self.lastFinalizedLiveStreamText = targetFinal
-                    self.lastInjectedSnapshot = targetFinal
-                    self.lastInjectedAt = Date()
-                    if let lb = self.proxyReadContext?().0 {
-                        self.typingEngine.shadowBefore = lb
-                    } else {
-                        self.typingEngine.shadowBefore = self.preDictationBeforeContext + targetFinal
-                    }
-                    self.armQuickRephrase(for: targetFinal)
+                self.showDirectFallbackToast(
+                    isPrivate && self.directMicEngine.lastHadNoEngine
+                        ? KaonaL10n.tr("err.password_engine", self.uiLanguage)
+                        : KaonaL10n.tr("keyboard.nothing_written", self.uiLanguage) + finalizeReport
+                )
+                if let recording = recording, self.directMicEngine.lastWasUnheard, !isPrivate {
+                    Self.kept.keepSound(Self.dictationOrder, recording, heard: recording.partial, written: self.liveStreamedTextInField, began: Self.dictation.field, since: Self.dictation.waitedSince)
                 } else {
-                    self.isLiveFieldStreamActive = false
-                    self.liveStreamedTextInField = ""
-                    self.lastInjectedSnapshot = finalText
-                    self.lastInjectedAt = Date()
-                    self.proxyInsertText?(finalText)
-                    self.typingEngine.appendInserted(finalText)
-                    self.armQuickRephrase(for: finalText)
+                    self.rollbackLiveFieldStreamIfNeeded()
                 }
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                Self.dictation.ends()
+                self.showNoDictation()
+                self.canvasView?.syncAutoShiftFromEngine()
+                self.refreshQuickType()
             } else {
-                self.rollbackLiveFieldStreamIfNeeded()
+                self.noteDirectDictationDiag("finished_ok " + (isPrivate ? "" : "chars=" + String(finalText.count) + " ") + finalizeReport)
+                self.wordsCome(finalText, of: number, .stopped, isPrivate: isPrivate, inHistory: false)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
-
-            self.voiceState = "idle"
-            self.livePartial = ""
-            self.bars = Array(repeating: 0.09, count: 16)
-            self.canvasView?.syncAutoShiftFromEngine()
-            self.refreshQuickType()
         }
     }
 
@@ -2927,12 +3378,12 @@ public final class KeyboardSessionCoordinator: ObservableObject {
 
     public func cancelDirectInKeyboardDictation() {
         directMicEngine.cancel()
+        transcribing = nil
         isDirectKeyboardDictationActive = false
         isDirectDictationFinalizing = false
         rollbackLiveFieldStreamIfNeeded()
-        voiceState = "idle"
-        livePartial = ""
-        bars = Array(repeating: 0.09, count: 16)
+        Self.dictation.ends()
+        showNoDictation()
     }
 
     public func triggerVoiceAction(endpoint: String) {
@@ -2951,12 +3402,15 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                 return
             }
         }
+        if endpoint == "/start" && showsDictationThatWaits() { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         lastActionTimestamp = Date()
 
         let (before, after) = proxyReadContext?() ?? (typingEngine.shadowBefore, nil)
         let effectiveBeforeForDaemon = isLiveFieldStreamActive ? preDictationBeforeContext : (before ?? "")
-        KaonaSharedConfig.persistCursorContextForCrossProcess(before: effectiveBeforeForDaemon, after: after ?? "", sensitive: isSensitiveFieldNow)
+        // What was begun in a password field ends as one, whatever field is in front.
+        let isPrivate = isSensitiveFieldNow || (endpoint != "/start" && Self.dictation.isPrivate)
+        KaonaSharedConfig.persistCursorContextForCrossProcess(before: effectiveBeforeForDaemon, after: after ?? "", sensitive: isPrivate)
 
         if endpoint == "/start" {
             invalidateQuickRephraseOnManualTyping()
@@ -2967,12 +3421,16 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             KaonaSharedConfig.clearPendingVoiceEdit()
             voiceState = "listening"
             livePartial = ""
+            Self.dictationOrder += 1
+            Self.dictation.begins(UUID().uuidString, in: fieldInFront)
             beginLiveFieldStreamIfEligible()
             configureAdaptivePolling(activeVoice: true)
         } else if endpoint == "/stop" {
+            Self.dictation.stops()
             voiceState = "processing"
             configureAdaptivePolling(activeVoice: true)
         } else if endpoint == "/insert_raw" {
+            Self.dictation.stops()
             if isVoiceEditMode {
                 voiceState = "processing"
                 configureAdaptivePolling(activeVoice: true)
@@ -2985,48 +3443,24 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                         afterText: after
                     )
                     if !fastFormatted.isEmpty {
-                        if isLiveFieldStreamActive && !liveStreamedTextInField.isEmpty {
-                            let targetFinal = (liveStreamLeadingSep == " " && !fastFormatted.hasPrefix(" "))
-                                ? (" " + fastFormatted)
-                                : ((liveStreamLeadingSep.isEmpty && fastFormatted.hasPrefix(" ")) ? String(fastFormatted.dropFirst()) : fastFormatted)
-                            applyLcpDiffInField(from: liveStreamedTextInField, to: targetFinal)
-                            liveStreamedTextInField = ""
-                            isLiveFieldStreamActive = false
-                            lastInjectedSnapshot = targetFinal
-                            lastInjectedAt = Date()
-                            autoLearnCandidate = nil
-                            if let lb = proxyReadContext?().0 {
-                                typingEngine.shadowBefore = lb
-                            }
-                            armQuickRephrase(for: targetFinal)
-                        } else {
-                            preDictationPrefixLen = (before ?? typingEngine.shadowBefore).count
-                            lastInjectedSnapshot = fastFormatted
-                            lastInjectedAt = Date()
-                            autoLearnCandidate = nil
-                            proxyInsertText?(fastFormatted)
-                            typingEngine.appendInserted(fastFormatted)
-                            armQuickRephrase(for: fastFormatted)
-                        }
-                        canvasView?.syncAutoShiftFromEngine()
-                        refreshQuickType()
+                        wordsCome(
+                            fastFormatted, of: Self.dictation.number, .stopped,
+                            isPrivate: isPrivate, inHistory: true
+                        )
                     }
                 }
-                isLiveFieldStreamActive = false
-                liveStreamedTextInField = ""
-                voiceState = "idle"
-                livePartial = ""
-                configureAdaptivePolling(activeVoice: false)
+                showNoDictation()
             }
         } else if endpoint == "/cancel" {
             rollbackLiveFieldStreamIfNeeded()
-            isVoiceEditMode = false
             KaonaSharedConfig.clearPendingVoiceEdit()
-            voiceState = "idle"
-            livePartial = ""
-            configureAdaptivePolling(activeVoice: false)
+            Self.dictation.ends()
+            showNoDictation()
         }
+        askApp(endpoint, before: effectiveBeforeForDaemon, after: after ?? "", sensitive: isPrivate)
+    }
 
+    private func askApp(_ endpoint: String, before: String, after: String, sensitive: Bool) {
         guard let url = URL(string: "http://127.0.0.1:28765\(endpoint)") else { return }
         var req = URLRequest(url: url)
         KaonaSharedConfig.configureLocalIPCRequest(&req)
@@ -3034,11 +3468,11 @@ public final class KeyboardSessionCoordinator: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         // From a password field, no context leaves the keyboard and the app is told to keep
         // the dictation out of history, memory, sync and clipboard.
-        let sensitiveTarget = isSensitiveFieldNow
         let payload: [String: String] = [
-            "before_text": sensitiveTarget ? "" : effectiveBeforeForDaemon,
-            "after_text": sensitiveTarget ? "" : (after ?? ""),
-            "sensitive": sensitiveTarget ? "1" : "0"
+            "before_text": sensitive ? "" : before,
+            "after_text": sensitive ? "" : after,
+            "sensitive": sensitive ? "1" : "0",
+            "dictation": Self.dictation.number ?? ""
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
 
@@ -3047,7 +3481,7 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                 guard let self = self else { return }
                 if err != nil || (resp as? HTTPURLResponse)?.statusCode != 200 {
                     if endpoint == "/start" {
-                        // Kaona Flow isn't running: dictate inside the keyboard, no app switch.
+                        // Kaolu Voice isn't running: dictate inside the keyboard, no app switch.
                         self.rollbackLiveFieldStreamIfNeeded()
                         self.isDaemonReadyForBackgroundStart = false
                         self.voiceState = "idle"
@@ -3055,6 +3489,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                         self.startDirectInKeyboardDictation()
                     } else if endpoint == "/stop" {
                         KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinStopRecord)
+                    } else if endpoint == "/send_again" {
+                        self.sendKeptAppWordsAgain()
                     } else if endpoint == "/cancel" || endpoint == "/insert_raw" {
                         KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinCancelRecord)
                     }
@@ -3062,15 +3498,15 @@ public final class KeyboardSessionCoordinator: ObservableObject {
                 }
                 if let data = data,
                    let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    if endpoint != "/insert_raw",
-                       let pendingText = json["pending_text"] as? String, !pendingText.isEmpty {
-                        let pid = (json["pending_id"] as? String) ?? UUID().uuidString
-                        let isRep = (json["pending_is_replace"] as? Bool) ?? false
-                        let badge = json["pending_badge"] as? String
-                        self.deliverInjectedPayload(id: pid, text: pendingText, isReplaceField: isRep, badgeLabel: badge)
+                    if endpoint == "/send_again", (json["ok"] as? Bool) != true {
+                        self.sendKeptAppWordsAgain()
+                        return
+                    }
+                    if endpoint != "/insert_raw", let payload = Self.pendingInjection(in: json) {
+                        self.wordsCome(payload)
                     } else if endpoint == "/insert_raw", let pid = json["pending_id"] as? String {
                         // Mark daemon's raw injection ID as already delivered locally so it doesn't double-insert!
-                        self.lastDeliveredInjectionId = pid
+                        Self.lastDeliveredInjectionId = pid
                         KaonaSharedConfig.acknowledgeInjection(id: pid)
                         self.acknowledgeDaemonInjection(id: pid)
                     }
@@ -3233,8 +3669,12 @@ public final class KeyboardViewController: UIInputViewController {
         coordinator.syncAppearanceOnly(textDocumentProxy, traitStyle: resolveHostInterfaceStyle())
     }
 
+    /// The keyboard was on the screen when its app left it.
+    private var opensAgainWithHost = false
+
     public override func viewDidLoad() {
         super.viewDidLoad()
+        followHostApp()
 
         coordinator.onApplyControllerOverrideStyle = { [weak self] style in
             guard let self = self else { return }
@@ -3250,13 +3690,23 @@ public final class KeyboardViewController: UIInputViewController {
         }
         coordinator.needsInputModeSwitchKey = self.needsInputModeSwitchKey
         coordinator.proxyInsertText = { [weak self] text in
-            self?.textDocumentProxy.insertText(text)
+            guard let self = self else { return }
+            self.coordinator.editField { self.textDocumentProxy.insertText(text) }
         }
         coordinator.proxyDeleteBackward = { [weak self] in
-            self?.textDocumentProxy.deleteBackward()
+            guard let self = self else { return }
+            self.coordinator.editField { self.textDocumentProxy.deleteBackward() }
         }
         coordinator.proxyMoveCursor = { [weak self] offset in
-            self?.textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+            guard let self = self else { return }
+            self.coordinator.editField { self.textDocumentProxy.adjustTextPosition(byCharacterOffset: offset) }
+        }
+        coordinator.proxyReadField = { [weak self] in
+            guard let proxy = self?.textDocumentProxy else { return KaonaDictatedField(id: nil) }
+            return kaonaDictatedField(of: proxy)
+        }
+        coordinator.proxyReadFieldId = { [weak self] in
+            (self?.textDocumentProxy).flatMap(kaonaFieldId(of:))
         }
         coordinator.proxyReadContext = { [weak self] in
             guard let self = self else { return (nil, nil) }
@@ -3305,7 +3755,6 @@ public final class KeyboardViewController: UIInputViewController {
 
         let targetHeight = Self.preferredKeyboardHeight(
             forWidth: UIScreen.main.bounds.width,
-            showBar: coordinator.showPredictionsBar,
             page: coordinator.page,
             aiExpanded: coordinator.isAIDrawerExpanded,
             emojiSearching: coordinator.isSearchingEmoji
@@ -3353,6 +3802,7 @@ public final class KeyboardViewController: UIInputViewController {
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        opensAgainWithHost = false
         coordinator.needsInputModeSwitchKey = self.needsInputModeSwitchKey
         refreshDetectedLiveHostApp()
         coordinator.startLifecycle()
@@ -3369,6 +3819,7 @@ public final class KeyboardViewController: UIInputViewController {
             self?.refreshDetectedLiveHostApp()
             self?.syncAppearanceAndProxy(allowShadowOverwrite: false)
         }
+        coordinator.loadSpellingAhead()
     }
 
     /// Safely detects the live host app hosting this keyboard extension (via zero-crash `responds(to:)` inspection)
@@ -3416,7 +3867,26 @@ public final class KeyboardViewController: UIInputViewController {
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        opensAgainWithHost = false
         coordinator.stopLifecycle()
+    }
+
+    /// iOS doesn't always close the keyboard when its app leaves the screen.
+    private func followHostApp() {
+        NotificationCenter.default.addObserver(self, selector: #selector(hostLeaves), name: .NSExtensionHostDidEnterBackground, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(hostComesBack), name: .NSExtensionHostWillEnterForeground, object: nil)
+    }
+
+    @objc private func hostLeaves() {
+        guard coordinator.isOnScreen else { return }
+        coordinator.stopLifecycle()
+        opensAgainWithHost = true
+    }
+
+    @objc private func hostComesBack() {
+        guard opensAgainWithHost else { return }
+        opensAgainWithHost = false
+        if !KeyboardSessionCoordinator.isAnyOnScreen { coordinator.startLifecycle() }
     }
 
     public override func didReceiveMemoryWarning() {
@@ -3477,7 +3947,6 @@ public final class KeyboardViewController: UIInputViewController {
         let activeEmojiSearching = overrideEmojiSearching ?? coordinator.isSearchingEmoji
         let h = Self.preferredKeyboardHeight(
             forWidth: w,
-            showBar: coordinator.showPredictionsBar,
             page: activePage,
             aiExpanded: activeExpanded,
             emojiSearching: activeEmojiSearching
@@ -3502,12 +3971,11 @@ public final class KeyboardViewController: UIInputViewController {
     }
 
     /// Sizes follow the iOS 18 system keyboards:
-    /// - Letters / 123 / #+= on Pro Max (`440 pt`): `barH = 45.0` + `227.0` = **`272.0 pt`**!
+    /// - Letters / 123 / #+= on Pro Max (`440 pt`): top bar `37.0` + `227.0` = **`264.0 pt`**
     /// - Emoji, AI & PogoSphere Drawer on Pro Max (`440 pt`): **`312.0 pt`** (`456.0 pt` when AI drawer is expanded for fullscreen reading)!
     /// - Emoji Search (`48 pt` horizontal emoji strip + `44 pt` search bar + `227 pt` full native Apple letter keyboard = **`319.0 pt`** on Pro Max)!
     fileprivate static func preferredKeyboardHeight(
         forWidth width: CGFloat,
-        showBar: Bool,
         page: AppleKeyboardPage = .letters,
         aiExpanded: Bool = false,
         emojiSearching: Bool = false
@@ -3543,20 +4011,17 @@ public final class KeyboardViewController: UIInputViewController {
             let keyH: CGFloat = 45.0
             let rowGap: CGFloat = 11.0
             let canvasH = 7.0 + keyH * 4.0 + rowGap * 3.0 + 7.0 // 227.0 pt
-            let barH: CGFloat = showBar ? 45.0 : 39.0
-            return barH + canvasH // 272.0 pt
+            return KaonaTopBarMetrics.height + canvasH // 264.0 pt
         } else if width >= 380 {
             let keyH: CGFloat = 43.0
             let rowGap: CGFloat = 11.0
             let canvasH = 7.0 + keyH * 4.0 + rowGap * 3.0 + 7.0 // 219.0 pt
-            let barH: CGFloat = showBar ? 44.0 : 38.0
-            return barH + canvasH
+            return KaonaTopBarMetrics.height + canvasH
         } else {
             let keyH: CGFloat = 41.0
             let rowGap: CGFloat = 10.5
             let canvasH = 6.5 + keyH * 4.0 + rowGap * 3.0 + 6.5
-            let barH: CGFloat = showBar ? 43.0 : 38.0
-            return barH + canvasH
+            return KaonaTopBarMetrics.height + canvasH
         }
     }
 
@@ -4061,9 +4526,9 @@ public final class AppleUIKitKeyboardCanvas: UIView {
             built.append(KeyDescriptor(id: "delete", kind: .delete, frame: CGRect(x: deleteX, y: yRow3, width: sideSpecialW, height: keyH)))
         }
 
-        // Row 4: [ 123/ABC (50pt) ] [ 😊 (46pt) ] [ (optional 🌐 on non-FaceID devices) ] [ espace (210.67pt) ] [ ⏎ / Envoyer (102pt) ]
-        let modeW: CGFloat = W >= 420 ? 50.0 : 44.0
-        let emojiW: CGFloat = W >= 420 ? 46.0 : 42.0
+        // Row 4: [ 123/ABC (50pt) ] [ (46pt) ] [ (optional on non-FaceID devices) ] [ espace (210.67pt) ] [ ⏎ / Envoyer (102pt) ]
+        let modeW: CGFloat = W >= 420 ? 48.0 : 43.0
+        let emojiW: CGFloat = W >= 420 ? 48.0 : 43.0
         let returnW: CGFloat = W >= 420 ? 102.0 : 90.0
 
         let modeLabel = (page == .letters) ? "123" : "ABC"
@@ -4177,7 +4642,7 @@ public final class AppleUIKitKeyboardCanvas: UIView {
                     // Only attract if the tap wasn't dead-center on a DIFFERENT key (inner 9pt core stays 100% deterministic)
                     let isDeadCenterOther = (item.key.id != closestGeomKeyId && closestGeomDist < 1.8)
                     if !isDeadCenterOther {
-                        effDist -= min(5.4, rawBoost)
+                        effDist -= min(2.2, rawBoost)
                     }
                 }
             }
@@ -4400,7 +4865,8 @@ public final class AppleUIKitKeyboardCanvas: UIView {
 
     // MARK: - Multitouch Rollover (Char + Spacebar!), Chords, Instant Touch-Down, 240ms Accent Popups & QuickPath Glide
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches {
+        // A Set has no order: handle simultaneous touch-downs in the order the fingers landed.
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let pt = touch.location(in: self)
 
             // 1. TWO-THUMB ROLLOVER (APPLE ORDER):
@@ -4683,7 +5149,11 @@ public final class AppleUIKitKeyboardCanvas: UIView {
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches {
+        // Lifted together: commit in the order the fingers landed so letters never swap.
+        let ordered = touches.sorted {
+            (activeTouches[$0]?.startTimestamp ?? $0.timestamp) < (activeTouches[$1]?.startTimestamp ?? $1.timestamp)
+        }
+        for touch in ordered {
             guard let track = activeTouches.removeValue(forKey: touch) else { continue }
             track.holdTimer?.invalidate()
 
@@ -5055,6 +5525,11 @@ public final class AppleUIKitKeyboardCanvas: UIView {
     }
 
     private func updateCalloutOverlay() {
+        // How much of the keyboard lies above the key rows (the suggestion bar): the popups must fit in it.
+        var root: UIView = self
+        while let up = root.superview, !(root is KeyboardInputView) { root = up }
+        let above = max(0, convert(CGPoint.zero, to: root).y)
+        overlayCalloutView.visibleTop = 76.0 - min(76.0, above) + 0.5
         if let swipingTrack = activeTouches.values.first(where: { $0.isSwipingWord }) {
             overlayCalloutView.configureSwipeTrail(points: swipingTrack.swipePoints, isDark: isDark)
             return
@@ -5109,6 +5584,8 @@ private final class AppleCalloutOverlayView: UIView {
     private var swipeTrailPoints: [CGPoint] = []
     private var onComputedAccentCells: (([CGRect]) -> Void)?
     private var clearLingerWorkItem: DispatchWorkItem? = nil
+    /// Top edge of what the keyboard can show, in this view's coordinates: anything above is clipped.
+    var visibleTop: CGFloat = 0
 
     func configure(
         keyFrame: CGRect,
@@ -5207,13 +5684,21 @@ private final class AppleCalloutOverlayView: UIView {
         let textColor = isDark ? UIColor.white : UIColor.black
 
         if isAccentMode && !accentOptions.isEmpty {
-            let pad: CGFloat = 4.0
+            var pad: CGFloat = 4.0
+            var gap: CGFloat = 6.0
             let count = accentOptions.count
             let hasMultiChar = accentOptions.contains { $0.count > 1 }
             let preferredCellW: CGFloat = hasMultiChar ? 48.0 : 38.0
             let maxAvailW = max(120.0, bounds.width - 8.0 - pad * 2.0)
             let cellW: CGFloat = min(preferredCellW, maxAvailW / CGFloat(max(1, count)))
-            let cellH: CGFloat = 46.0
+            var cellH: CGFloat = 46.0
+            // Top row: squeeze the bar into the room left above the keys instead of being clipped.
+            let roomAbove = kf.minY - visibleTop
+            if cellH + pad * 2.0 + gap > roomAbove {
+                pad = 3.0
+                gap = 2.0
+                cellH = max(26.0, roomAbove - gap - pad * 2.0)
+            }
             let totalW = CGFloat(count) * cellW + pad * 2.0
             let barH = cellH + pad * 2.0
 
@@ -5224,7 +5709,7 @@ private final class AppleCalloutOverlayView: UIView {
                 : (kf.midX - pad - cellW * 0.5)
             barX = max(3.0, min(bounds.width - totalW - 3.0, barX))
 
-            let barY = kf.minY - barH - 6.0
+            let barY = kf.minY - barH - gap
             let barRect = CGRect(x: barX, y: barY, width: totalW, height: barH)
             let neckRect = CGRect(
                 x: kf.minX,
@@ -5278,7 +5763,7 @@ private final class AppleCalloutOverlayView: UIView {
         } else {
             // Authentic Apple Key Paddle Magnifier
             let upperW: CGFloat = max(kf.width + 15.0, 50.0)
-            let upperH: CGFloat = 53.0
+            let upperH: CGFloat = max(36.0, min(53.0, kf.minY + 4.0 - visibleTop))
             var upperX = kf.midX - upperW * 0.5
             upperX = max(2.0, min(bounds.width - upperW - 2.0, upperX))
             let upperY = kf.minY - upperH + 4.0
@@ -5339,7 +5824,7 @@ private struct AppleUIKitKeyboardRepresentable: UIViewRepresentable {
             view.shiftMode = .lower
             view.page = page
             view.updateReturnAppearance(
-                label: uiLanguage == .fr ? "Terminé" : "Done",
+                label: KaonaL10n.tr("keyboard.done", uiLanguage),
                 isActionBlue: true,
                 isEnabled: true,
                 isDefaultIcon: false
@@ -5397,7 +5882,7 @@ private struct AppleUIKitKeyboardRepresentable: UIViewRepresentable {
                 uiView.page = page
             }
             uiView.updateReturnAppearance(
-                label: uiLanguage == .fr ? "Terminé" : "Done",
+                label: KaonaL10n.tr("keyboard.done", uiLanguage),
                 isActionBlue: true,
                 isEnabled: true,
                 isDefaultIcon: false
@@ -5431,6 +5916,72 @@ private struct EmojiSectionOffsetKey: PreferenceKey {
 }
 
 // MARK: - Root Keyboard View (Translucent Native Backdrop + 3-Slot QuickType/Voice Bar + 120Hz UIKit Key Plane)
+/// The three suggestions above the keys.
+private struct KaonaQuickTypeBar: View {
+    @ObservedObject var model: KaonaQuickTypeModel
+    let isDark: Bool
+    let keyTextColor: Color
+    let onSelect: (QuickTypeSlot) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(model.slots.prefix(3).enumerated()), id: \.element.id) { idx, slot in
+                if idx > 0 {
+                    Rectangle()
+                        .fill(keyTextColor.opacity(0.16))
+                        .frame(width: 0.8, height: 20)
+                        .allowsHitTesting(false)
+                }
+                Button(action: {
+                    onSelect(slot)
+                }) {
+                    ZStack {
+                        // Full-bleed invisible hit surface so tapping the extreme left/right/top/bottom edges of "à" always registers!
+                        Color.white.opacity(0.001)
+
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(
+                                slot.isPrimaryAutoCorrect
+                                    ? (isDark
+                                        ? Color(red: 0.24, green: 0.48, blue: 0.92).opacity(0.42)
+                                        : Color(red: 0.20, green: 0.46, blue: 0.95).opacity(0.18))
+                                    : Color.clear
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(
+                                        slot.isPrimaryAutoCorrect
+                                            ? Color(red: 0.38, green: 0.64, blue: 1.0).opacity(isDark ? 0.55 : 0.38)
+                                            : Color.clear,
+                                        lineWidth: 0.8
+                                    )
+                            )
+                            .padding(.horizontal, 1.5)
+                            .padding(.vertical, 2.5)
+
+                        Text(slot.display)
+                            .font(.system(size: 15.5, weight: slot.isPrimaryAutoCorrect ? .semibold : .regular))
+                            .foregroundColor(
+                                slot.isPrimaryAutoCorrect
+                                    ? (isDark ? Color.white : Color(red: 0.08, green: 0.24, blue: 0.54))
+                                    : keyTextColor
+                            )
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .padding(.horizontal, 3)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 struct KaonaKeyboardRootView: View {
     @ObservedObject var coordinator: KeyboardSessionCoordinator
     @Environment(\.openURL) private var openURLAction
@@ -5512,10 +6063,7 @@ struct KaonaKeyboardRootView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let barH: CGFloat = geo.size.width >= 420
-                ? (coordinator.showPredictionsBar ? 45.0 : 39.0)
-                : (coordinator.sizeBarHeightFallback)
-            let canvasH = max(210.0, geo.size.height - barH)
+            let canvasH = max(210.0, geo.size.height - KaonaTopBarMetrics.height)
 
             VStack(spacing: 0) {
                 if coordinator.page == .emoji {
@@ -5528,7 +6076,9 @@ struct KaonaKeyboardRootView: View {
                     AnyView(kaonaPogoKeywordsDrawerView(totalHeight: geo.size.height))
                 } else {
                     AnyView(quickTypeVoiceBar)
-                        .frame(height: barH)
+                        .frame(height: KaonaTopBarMetrics.controlHeight)
+                        .padding(.top, KaonaTopBarMetrics.topGap)
+                        .padding(.bottom, KaonaTopBarMetrics.bottomGap)
                         .padding(.horizontal, 6)
 
                     AppleUIKitKeyboardRepresentable(
@@ -5557,6 +6107,7 @@ struct KaonaKeyboardRootView: View {
         }
     }
 
+#if !KAONA_APP_STORE
     private func pokeballGraphic(highlighted: Bool, size: CGFloat = 15.5) -> some View {
         ZStack {
             Circle()
@@ -5588,7 +6139,7 @@ struct KaonaKeyboardRootView: View {
 
     private var pogoInlineQuickBar: some View {
         // Full-width ranked PogoSphere chips with authentic vector icons (`interaction&cadeau` #1, `Shiny`, `Chanceux`, `XXL`, `XXS`, `Obscur`, `Purifié`, `100%`, `RemoteTrade`)
-        // Operators `&`, `,`, `!` removed on request; strictly clipped hit-testing via `KaonaCrispHorizontalStrip` so swiping never triggers taps and never blocks `[✕]`!
+        // Operators `&`, `,`, `!` removed on request; strictly clipped hit-testing via `KaonaCrispHorizontalStrip` so swiping never triggers taps and never blocks `[]`!
         KaonaCrispHorizontalStrip(height: 30, resetSignature: coordinator.pogoSuggestions.map(\.id).joined(separator: "|")) {
             HStack(spacing: 5.5) {
                 ForEach(coordinator.pogoSuggestions) { chip in
@@ -5629,13 +6180,12 @@ struct KaonaKeyboardRootView: View {
         .frame(maxWidth: .infinity)
         .zIndex(0)
     }
+#else
+    private var pogoInlineQuickBar: some View { EmptyView() }
+#endif
 
     private var dictatePillLabel: some View {
         HStack(spacing: 5) {
-            Image("OrbSoft")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 17, height: 17)
             Image(systemName: "waveform")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(keyTextColor)
@@ -5652,7 +6202,77 @@ struct KaonaKeyboardRootView: View {
         )
     }
 
-    // MARK: - 3-Slot Apple QuickType / PogoSphere Bar + Live Kaona Voice Dictation Bar + 🔴⚪ Pokéball & ✨ Smart Reply Buttons
+    // Compact Instant Kaolu Voice Button (Always tries < 3 ms background IPC on 127.0.0.1:28765/start first with 0 app switch, and only auto-hops if daemon was swipe-killed!):
+    private var dictateButton: some View {
+        Button(action: {
+            coordinator.triggerVoiceAction(endpoint: "/start")
+        }) {
+            if coordinator.isPogoBarActive {
+                compactDictateCircle
+            } else {
+                dictatePillLabel
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                coordinator.selectReturnHostAppFromKeyboard("", triggerDictation: false)
+            } label: {
+                Label(
+                    KaonaL10n.tr("autohop.previous", coordinator.uiLanguage),
+                    systemImage: coordinator.settings.preferredReturnAppId.isEmpty ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath"
+                )
+            }
+            Divider()
+            ForEach(coordinator.availableReturnHostApps) { target in
+                Button {
+                    coordinator.selectReturnHostAppFromKeyboard(target.id, triggerDictation: true)
+                } label: {
+                    Label(
+                        KaonaL10n.tr("autohop.back_to", coordinator.uiLanguage, with: [target.displayName]),
+                        systemImage: coordinator.settings.preferredReturnAppId == target.id ? "checkmark.circle.fill" : target.sfSymbol
+                    )
+                }
+            }
+        }
+    }
+
+    /// A dictation waits: sent again in the field in front, or taken away.
+    private var sendAgainButtons: some View {
+        HStack(spacing: 5) {
+            Button(action: { coordinator.forgetKeptDictation() }) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(keyTextColor.opacity(0.85))
+                    .frame(width: 30, height: 30)
+                    .background(
+                        Circle()
+                            .fill(specialKeyColor)
+                            .shadow(color: keyShadowColor, radius: 0, x: 0, y: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(KaonaL10n.tr("common.cancel", coordinator.uiLanguage))
+
+            Button(action: { coordinator.sendDictationAgain() }) {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(KaonaL10n.tr("keyboard.send_again", coordinator.uiLanguage))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundColor(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(Color(red: 0.22, green: 0.56, blue: 0.52)))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - 3-Slot Apple QuickType / PogoSphere Bar + Live Kaolu Voice Dictation Bar + Pokéball & Smart Reply Buttons
     private var quickTypeVoiceBar: some View {
         HStack(spacing: 5) {
             if coordinator.voiceState == "listening" || coordinator.voiceState == "processing" {
@@ -5695,7 +6315,7 @@ struct KaonaKeyboardRootView: View {
                             ? coordinator.livePartial
                             : (coordinator.voiceState == "processing"
                                 ? (coordinator.isVoiceEditMode
-                                    ? (coordinator.uiLanguage == .fr ? "🪄 Édition vocale IA…" : "🪄 Applying voice edit…")
+                                    ? (KaonaL10n.tr("voice_edit.applying", coordinator.uiLanguage))
                                     : KaonaL10n.aiCleanupPrompt(coordinator.uiLanguage))
                                 : (coordinator.isVoiceEditMode
                                     ? KaonaL10n.tr("voice_edit.listening", coordinator.uiLanguage)
@@ -5749,8 +6369,8 @@ struct KaonaKeyboardRootView: View {
                                     .font(.system(size: 10, weight: .bold))
                                 Text(
                                     coordinator.liveFieldStreamingEnabled
-                                        ? (coordinator.uiLanguage == .fr ? "Direct" : "Live")
-                                        : (coordinator.uiLanguage == .fr ? "Fin" : "End")
+                                        ? (KaonaL10n.tr("keyboard.live", coordinator.uiLanguage))
+                                        : (KaonaL10n.tr("keyboard.at_end", coordinator.uiLanguage))
                                 )
                                 .font(.system(size: 11, weight: .bold))
                             }
@@ -5781,10 +6401,9 @@ struct KaonaKeyboardRootView: View {
                         coordinator.triggerVoiceAction(endpoint: "/stop")
                     }) {
                         HStack(spacing: 5) {
-                            Image("OrbSoft")
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 17, height: 17)
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white)
                             Text(KaonaL10n.finishButton(coordinator.uiLanguage))
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundColor(.white)
@@ -5814,7 +6433,7 @@ struct KaonaKeyboardRootView: View {
                         Button(action: {
                             coordinator.acceptAutoLearnCandidate()
                         }) {
-                            Text(coordinator.uiLanguage == .fr ? "+ Dico" : "+ Dict")
+                            Text(KaonaL10n.tr("keyboard.add_word", coordinator.uiLanguage))
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 8)
@@ -5854,7 +6473,8 @@ struct KaonaKeyboardRootView: View {
                             Text(coordinator.agentToastBanner)
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundColor(keyTextColor)
-                                .lineLimit(1)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(2)
                                 .minimumScaleFactor(0.78)
                         }
                         .padding(.horizontal, 10)
@@ -5865,6 +6485,8 @@ struct KaonaKeyboardRootView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                } else if coordinator.showsSessionEnd && !coordinator.currentIsSecureField {
+                    sessionEndBar
                 } else if coordinator.isPogoAuthorized && coordinator.isPogoBarActive {
                     pogoInlineQuickBar
                 } else if !coordinator.currentIsSecureField
@@ -5872,66 +6494,18 @@ struct KaonaKeyboardRootView: View {
                     && (coordinator.isQuickRephraseArmed || coordinator.hasSelectedTextForRephrase || coordinator.isGeneratingQuickRephrase) {
                     quickRephraseInlinePill
                 } else if coordinator.showPredictionsBar {
-                    HStack(spacing: 0) {
-                        ForEach(Array(coordinator.quickTypeSlots.prefix(3).enumerated()), id: \.element.id) { idx, slot in
-                            if idx > 0 {
-                                Rectangle()
-                                    .fill(keyTextColor.opacity(0.16))
-                                    .frame(width: 0.8, height: 20)
-                                    .allowsHitTesting(false)
-                            }
-                            Button(action: {
-                                coordinator.selectQuickTypeSlot(slot)
-                            }) {
-                                ZStack {
-                                    // Full-bleed invisible hit surface so tapping the extreme left/right/top/bottom edges of "à" always registers!
-                                    Color.white.opacity(0.001)
-
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(
-                                            slot.isPrimaryAutoCorrect
-                                                ? (isDark
-                                                    ? Color(red: 0.24, green: 0.48, blue: 0.92).opacity(0.42)
-                                                    : Color(red: 0.20, green: 0.46, blue: 0.95).opacity(0.18))
-                                                : Color.clear
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .stroke(
-                                                    slot.isPrimaryAutoCorrect
-                                                        ? Color(red: 0.38, green: 0.64, blue: 1.0).opacity(isDark ? 0.55 : 0.38)
-                                                        : Color.clear,
-                                                    lineWidth: 0.8
-                                                )
-                                        )
-                                        .padding(.horizontal, 1.5)
-                                        .padding(.vertical, 2.5)
-
-                                    Text(slot.display)
-                                        .font(.system(size: 15.5, weight: slot.isPrimaryAutoCorrect ? .semibold : .regular))
-                                        .foregroundColor(
-                                            slot.isPrimaryAutoCorrect
-                                                ? (isDark ? Color.white : Color(red: 0.08, green: 0.24, blue: 0.54))
-                                                : keyTextColor
-                                        )
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.78)
-                                        .padding(.horizontal, 4)
-                                }
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    KaonaQuickTypeBar(
+                        model: coordinator.quickType,
+                        isDark: isDark,
+                        keyTextColor: keyTextColor,
+                        onSelect: { coordinator.selectQuickTypeSlot($0) }
+                    )
                 } else {
                     Spacer()
                 }
 
-                // 🔴⚪ Pokémon GO (PogoSphere) 1-Tap Search Mode & Studio Button + Crisp `[✕]` Close Button — only when a PogoSphere profile is chosen
+#if !KAONA_APP_STORE
+                // Pokémon GO (PogoSphere) 1-Tap Search Mode & Studio Button + Crisp `[]` Close Button — Kaona administrator session only
                 if coordinator.isPogoAuthorized
                     && coordinator.settings.pokemonGoModeEnabled
                     && !coordinator.currentIsSecureField
@@ -5986,8 +6560,9 @@ struct KaonaKeyboardRootView: View {
                         .zIndex(70)
                     }
                 }
+#endif
 
-                // 🪄 Direct Voice Edit (`Speak to Edit`) or 1-Tap Undo right after a Voice Edit!
+                // Direct Voice Edit (`Speak to Edit`) or 1-Tap Undo right after a Voice Edit!
                 if !coordinator.isPogoBarActive {
                     if coordinator.showTopBarUndo && coordinator.aiUndoSnapshot != nil {
                         Button(action: {
@@ -5996,7 +6571,7 @@ struct KaonaKeyboardRootView: View {
                             HStack(spacing: 3) {
                                 Image(systemName: "arrow.uturn.backward")
                                     .font(.system(size: 11, weight: .bold))
-                                Text(coordinator.uiLanguage == .fr ? "Annuler" : "Undo")
+                                Text(KaonaL10n.tr("keyboard.undo", coordinator.uiLanguage))
                                     .font(.system(size: 11, weight: .semibold))
                             }
                             .foregroundColor(.orange)
@@ -6009,7 +6584,7 @@ struct KaonaKeyboardRootView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                    } else if coordinator.hasEditableDraftInField {
+                    } else if coordinator.hasEditableDraftInField && coordinator.mainButton != .sendAgain {
                         Button(action: {
                             coordinator.startDirectVoiceEdit()
                         }) {
@@ -6019,7 +6594,7 @@ struct KaonaKeyboardRootView: View {
                     }
                 }
 
-                // 📋 Smart Clipboard (15 Text + Images) & Express Vault Button
+                // Smart Clipboard (15 Text + Images) & Express Vault Button
                 if coordinator.settings.smartClipboardEnabled
                     && !coordinator.isPogoBarActive
                     && !coordinator.currentIsSecureField {
@@ -6047,7 +6622,7 @@ struct KaonaKeyboardRootView: View {
                     .buttonStyle(.plain)
                 }
 
-                // ✨ In-Keyboard AI Tone, Memory & Smart Reply Drawer Button
+                // In-Keyboard AI Tone, Memory & Smart Reply Drawer Button
                 if coordinator.smartReplyBarEnabled && !coordinator.isPogoBarActive {
                     Button(action: {
                         coordinator.openAIAssistantDrawer()
@@ -6065,42 +6640,49 @@ struct KaonaKeyboardRootView: View {
                     .buttonStyle(.plain)
                 }
 
-                // Compact Instant Kaona Voice Button (Always tries < 3 ms background IPC on 127.0.0.1:28765/start first with 0 app switch, and only auto-hops if daemon was swipe-killed!):
-                Button(action: {
-                    coordinator.triggerVoiceAction(endpoint: "/start")
-                }) {
-                    if coordinator.isPogoBarActive {
-                        compactDictateCircle
-                    } else {
-                        dictatePillLabel
-                    }
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    Button {
-                        coordinator.selectReturnHostAppFromKeyboard("", triggerDictation: false)
-                    } label: {
-                        Label(
-                            coordinator.uiLanguage == .fr ? "Retour auto : App précédente" : "Auto-Return: Previous App",
-                            systemImage: coordinator.settings.preferredReturnAppId.isEmpty ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath"
-                        )
-                    }
-                    Divider()
-                    ForEach(coordinator.availableReturnHostApps) { target in
-                        Button {
-                            coordinator.selectReturnHostAppFromKeyboard(target.id, triggerDictation: true)
-                        } label: {
-                            Label(
-                                coordinator.uiLanguage == .fr
-                                    ? "Dicter & revenir vers \(target.displayName)"
-                                    : "Dictate & return to \(target.displayName)",
-                                systemImage: coordinator.settings.preferredReturnAppId == target.id ? "checkmark.circle.fill" : target.sfSymbol
-                            )
-                        }
-                    }
+                if coordinator.mainButton == .sendAgain {
+                    sendAgainButtons
+                } else {
+                    dictateButton
                 }
             }
         }
+    }
+
+    /// The account closed the session: a touch opens Kaolu Account in the app, the cross puts the suggestions back.
+    private var sessionEndBar: some View {
+        HStack(spacing: 5) {
+            Button(action: { coordinator.openAppKaonaId() }) {
+                HStack(spacing: 6) {
+                    Image(systemName: "person.crop.circle.badge.exclamationmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Color(red: 0.96, green: 0.72, blue: 0.36))
+                    Text(KaonaL10n.tr("keyboard.session_ended", coordinator.uiLanguage))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(keyTextColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button(action: { coordinator.closeSessionEndMessage() }) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(keyTextColor.opacity(0.6))
+                    .frame(width: 28, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(KaonaL10n.tr("common.close", coordinator.uiLanguage))
+        }
+        .padding(.leading, 8)
+        .frame(maxWidth: .infinity, maxHeight: 32)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(specialKeyColor.opacity(0.92))
+        )
     }
 
     private var quickRephraseInlinePill: some View {
@@ -6235,7 +6817,7 @@ struct KaonaKeyboardRootView: View {
             )
     }
 
-    // MARK: - 📋 Smart Clipboard History (15 Text + Images + Pinned) & 🔒 Face ID Express Vault Drawer
+    // MARK: - Smart Clipboard History (15 Text + Images + Pinned) & Face ID Express Vault Drawer
     private func kaonaClipboardDrawerView(totalHeight: CGFloat) -> some View {
         let lang = coordinator.uiLanguage
         let recentItems = coordinator.clipboardItems.filter { !$0.isPinned }
@@ -6249,19 +6831,19 @@ struct KaonaKeyboardRootView: View {
                     clipboardTabPill(
                         idx: 0,
                         icon: "clock",
-                        title: lang == .fr ? "Récents" : "Recent",
+                        title: KaonaL10n.tr("clips.recent", lang),
                         count: recentItems.count
                     )
                     clipboardTabPill(
                         idx: 1,
                         icon: "pin.fill",
-                        title: lang == .fr ? "Épinglés" : "Pinned",
+                        title: KaonaL10n.tr("clips.pinned", lang),
                         count: pinnedItems.count
                     )
                     clipboardTabPill(
                         idx: 2,
                         icon: coordinator.isVaultUnlockedInKB ? "lock.open.fill" : "lock.fill",
-                        title: lang == .fr ? "Coffre" : "Vault",
+                        title: KaonaL10n.tr("clips.vault", lang),
                         count: vaultItems.count
                     )
                 }
@@ -6328,17 +6910,13 @@ struct KaonaKeyboardRootView: View {
             if coordinator.clipboardDrawerTab == 0 {
                 clipboardItemListView(
                     items: recentItems,
-                    emptyTitle: lang == .fr
-                        ? "Aucune copie récente — copie du texte ou une image puis touche +"
-                        : "No recent clips — copy text or an image then tap +",
+                    emptyTitle: KaonaL10n.tr("clips.kb_no_recent", lang),
                     showClearAll: !recentItems.isEmpty
                 )
             } else if coordinator.clipboardDrawerTab == 1 {
                 clipboardItemListView(
                     items: pinnedItems,
-                    emptyTitle: lang == .fr
-                        ? "Aucun élément épinglé — touche 📌 sur un texte ou une image pour le garder"
-                        : "No pinned clips — tap 📌 on any text or image to keep it permanently",
+                    emptyTitle: KaonaL10n.tr("clips.kb_no_pinned", lang),
                     showClearAll: false
                 )
             } else {
@@ -6401,7 +6979,7 @@ struct KaonaKeyboardRootView: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "arrow.down.doc.fill")
                                     .font(.system(size: 11, weight: .bold))
-                                Text(lang == .fr ? "Capturer le presse-papiers actuel" : "Capture current clipboard")
+                                Text(KaonaL10n.tr("clips.capture", lang))
                                     .font(.system(size: 11.5, weight: .semibold))
                             }
                             .foregroundColor(isDark ? .black : .white)
@@ -6426,7 +7004,7 @@ struct KaonaKeyboardRootView: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "photo.badge.plus")
                                         .font(.system(size: 10.5, weight: .semibold))
-                                    Text(lang == .fr ? "Gérer dans l'app" : "Manage in app")
+                                    Text(KaonaL10n.tr("common.open_app", lang))
                                         .font(.system(size: 11, weight: .semibold))
                                 }
                                 .foregroundColor(keyTextColor.opacity(0.75))
@@ -6444,7 +7022,7 @@ struct KaonaKeyboardRootView: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "trash")
                                         .font(.system(size: 10.5, weight: .semibold))
-                                    Text(lang == .fr ? "Vider les récents" : "Clear recent")
+                                    Text(KaonaL10n.tr("clips.kb_clear", lang))
                                         .font(.system(size: 11, weight: .semibold))
                                 }
                                 .foregroundColor(Color(red: 1.0, green: 0.45, blue: 0.45))
@@ -6497,7 +7075,7 @@ struct KaonaKeyboardRootView: View {
 
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 5) {
-                                Text(lang == .fr ? "Image copiée" : "Copied image")
+                                Text(KaonaL10n.tr("clips.image", lang))
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundColor(keyTextColor)
                                 Text(item.text)
@@ -6508,7 +7086,7 @@ struct KaonaKeyboardRootView: View {
                                 Image(systemName: "doc.on.clipboard.fill")
                                     .font(.system(size: 9.5, weight: .bold))
                                     .foregroundColor(Color(red: 0.52, green: 0.92, blue: 0.84))
-                                Text(lang == .fr ? "Toucher pour copier & coller" : "Tap to copy & paste")
+                                Text(KaonaL10n.tr("clips.tap_image", lang))
                                     .font(.system(size: 10.5, weight: .medium))
                                     .foregroundColor(Color(red: 0.52, green: 0.92, blue: 0.84))
                                 Text("· \(item.relativeTimeBadge)")
@@ -6594,9 +7172,7 @@ struct KaonaKeyboardRootView: View {
                             .font(.system(size: 24, weight: .light))
                             .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
                         Text(
-                            lang == .fr
-                                ? "Coffre Express vide — ajoute ton IBAN, SIRET, adresse ou liens rapides dans Kaona Flow."
-                                : "Express Vault is empty — add IBAN, tax ID, address or quick links in Kaona Flow."
+                            KaonaL10n.tr("vault.kb_empty", lang)
                         )
                         .font(.system(size: 12))
                         .foregroundColor(keyTextColor.opacity(0.68))
@@ -6609,7 +7185,7 @@ struct KaonaKeyboardRootView: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "plus.circle.fill")
                                     .font(.system(size: 11.5, weight: .bold))
-                                Text(lang == .fr ? "Configurer le Coffre Express" : "Set up Express Vault")
+                                Text(KaonaL10n.tr("common.open_app", lang))
                                     .font(.system(size: 12, weight: .semibold))
                             }
                             .foregroundColor(isDark ? .black : .white)
@@ -6629,13 +7205,11 @@ struct KaonaKeyboardRootView: View {
                                 .foregroundColor(Color(red: 0.54, green: 0.92, blue: 0.84))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(
-                                    lang == .fr
-                                        ? "\(lockedProtectedCount) secret\(lockedProtectedCount > 1 ? "s" : "") protégé\(lockedProtectedCount > 1 ? "s" : "") par Face ID"
-                                        : "\(lockedProtectedCount) Face ID protected item\(lockedProtectedCount > 1 ? "s" : "")"
+                                    KaonaL10n.tr("vault.kb_locked", lang, with: [lockedProtectedCount])
                                 )
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(keyTextColor)
-                                Text(lang == .fr ? "Déverrouillage rapide (10 min)" : "Quick unlock (10 min)")
+                                Text(KaonaL10n.tr("vault.kb_open_for", lang))
                                     .font(.system(size: 10.5))
                                     .foregroundColor(keyTextColor.opacity(0.60))
                             }
@@ -6650,7 +7224,7 @@ struct KaonaKeyboardRootView: View {
                                         Image(systemName: "faceid")
                                             .font(.system(size: 11, weight: .bold))
                                     }
-                                    Text(lang == .fr ? "Déverrouiller" : "Unlock")
+                                    Text(KaonaL10n.tr("vault.kb_open", lang))
                                         .font(.system(size: 11.5, weight: .bold))
                                 }
                                 .foregroundColor(.black)
@@ -6702,7 +7276,7 @@ struct KaonaKeyboardRootView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer()
-                                Text(lang == .fr ? "Insérer" : "Insert")
+                                Text(KaonaL10n.tr("common.insert", lang))
                                     .font(.system(size: 11, weight: .bold))
                                     .foregroundColor(Color(red: 0.54, green: 0.92, blue: 0.84))
                                     .padding(.horizontal, 9)
@@ -6728,7 +7302,7 @@ struct KaonaKeyboardRootView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "plus")
                                     .font(.system(size: 10.5, weight: .bold))
-                                Text(lang == .fr ? "Ajouter / gérer dans l'app" : "Add / manage in app")
+                                Text(KaonaL10n.tr("common.open_app", lang))
                                     .font(.system(size: 11, weight: .semibold))
                             }
                             .foregroundColor(keyTextColor.opacity(0.75))
@@ -6749,7 +7323,8 @@ struct KaonaKeyboardRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - 🔴⚪ Pokémon GO Search Studio Drawer (`https://pogosphere.com/u/<username>` + `search-keywords`)
+#if !KAONA_APP_STORE
+    // MARK: - Pokémon GO Search Studio Drawer (`https://pogosphere.com/u/<username>` + `search-keywords`)
     private func kaonaPogoKeywordsDrawerView(totalHeight: CGFloat) -> some View {
         let lang = coordinator.uiLanguage
         let allChips = KaonaPogoSearchCatalog.catalog(for: lang)
@@ -6761,11 +7336,11 @@ struct KaonaKeyboardRootView: View {
             // 1. Header Bar: PogoSphere Title + Live Query Preview + Live Sync (chosen profile) / Clear / Backspace / ABC
             HStack(spacing: 5) {
                 pokeballGraphic(highlighted: true, size: 15)
-                Text(KaonaSharedConfig.pogoProfileUsername.uppercased())
+                Text(KaonaSharedConfig.pogoProfileUsername.isEmpty ? "POGOSPHERE" : KaonaSharedConfig.pogoProfileUsername.uppercased())
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundColor(keyTextColor.opacity(0.85))
 
-                Text(currentQuery.isEmpty ? (lang == .fr ? "Champ vide" : "Empty query") : currentQuery)
+                Text(currentQuery.isEmpty ? (KaonaL10n.tr("kb.ai.empty_field", lang)) : currentQuery)
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundColor(currentQuery.isEmpty ? keyTextColor.opacity(0.42) : Color(red: 0.56, green: 0.90, blue: 0.84))
                     .lineLimit(1)
@@ -6843,7 +7418,7 @@ struct KaonaKeyboardRootView: View {
                 }
                 .buttonStyle(.plain)
 
-                // 1-Tap Full Dismiss `[✕]`: closes both the PogoSphere Studio drawer AND the top Pokémon GO bar back to standard AZERTY
+                // 1-Tap Full Dismiss `[]`: closes both the PogoSphere Studio drawer AND the top Pokémon GO bar back to standard AZERTY
                 Button(action: {
                     coordinator.dismissPogoBarForCurrentField()
                 }) {
@@ -6888,7 +7463,7 @@ struct KaonaKeyboardRootView: View {
                 .padding(.horizontal, 10)
             }
 
-            // 3. Category Filter Pills (`👤 Profil <username>`, `PogoSphere`, `Qualités & Méga`, `IV, Âge & Attaques`, `Liste d’Amis`)
+            // 3. Category Filter Pills (`Profil <username>`, `PogoSphere`, `Qualités & Méga`, `IV, Âge & Attaques`, `Liste d’Amis`)
             KaonaCrispHorizontalStrip(height: 28) {
                 HStack(spacing: 6) {
                     ForEach(KaonaPogoCategory.allCases.filter { $0 != .operators }) { cat in
@@ -6969,8 +7544,11 @@ struct KaonaKeyboardRootView: View {
         }
         .frame(height: totalHeight)
     }
+#else
+    private func kaonaPogoKeywordsDrawerView(totalHeight: CGFloat) -> some View { EmptyView() }
+#endif
 
-    // MARK: - ✨ In-Keyboard AI Rewrite, Selected Text / Conversation Context & Fullscreen Drawer
+    // MARK: - In-Keyboard AI Rewrite, Selected Text / Conversation Context & Fullscreen Drawer
     private func kaonaAIAssistantDrawerView(totalHeight: CGFloat) -> some View {
         let lang = coordinator.uiLanguage
         let hasDraft = !coordinator.aiDraftPreview.isEmpty
@@ -6997,7 +7575,7 @@ struct KaonaKeyboardRootView: View {
 
                 Spacer(minLength: 2)
 
-                // 🧠 Ask Kaona Memory Quick Toggle Pill right in the keyboard!
+                // Ask Kaolu Memory Quick Toggle Pill right in the keyboard!
                 Button(action: {
                     coordinator.fireSelectionHaptic()
                     coordinator.isMemorySubmodeInAI.toggle()
@@ -7008,7 +7586,7 @@ struct KaonaKeyboardRootView: View {
                     HStack(spacing: 3) {
                         Image(systemName: "brain.head.profile")
                             .font(.system(size: 10, weight: .bold))
-                        Text(lang == .fr ? "Mémoire" : "Memory")
+                        Text(KaonaL10n.tr("tab.memory", lang))
                             .font(.system(size: 10.5, weight: .semibold))
                             .lineLimit(1)
                     }
@@ -7084,7 +7662,7 @@ struct KaonaKeyboardRootView: View {
                     coordinator.page = .letters
                     coordinator.canvasView?.page = .letters
                 }) {
-                    Text(coordinator.aiUndoSnapshot != nil ? "✓ OK" : "ABC")
+                    Text(coordinator.aiUndoSnapshot != nil ? "OK" : "ABC")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(coordinator.aiUndoSnapshot != nil ? .white : keyTextColor)
                         .padding(.horizontal, 9.5)
@@ -7107,17 +7685,9 @@ struct KaonaKeyboardRootView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         KaonaCrispHorizontalStrip(height: 29) {
                             HStack(spacing: 6) {
-                                let presetQs: [(String, String)] = lang == .fr
-                                    ? [
-                                        ("💻 Dicté sur mon PC ?", "Qu’est-ce que j’ai dicté sur mon PC aujourd’hui ou récemment ?"),
-                                        ("📝 Dernières notes", "Résume mes dernières notes vocales et idées importantes."),
-                                        ("👥 Dernières réunions", "Quels étaient les points clés et actions de mes dernières réunions ?")
-                                      ]
-                                    : [
-                                        ("💻 PC Dictations", "What did I dictate on my PC today or recently?"),
-                                        ("📝 Recent Notes", "Summarize my latest voice notes and key ideas."),
-                                        ("👥 Recent Meetings", "What were the key takeaways from my latest meetings?")
-                                      ]
+                                let presetQs: [(String, String)] = ["keyboard.q_computer", "keyboard.q_notes", "keyboard.q_meetings"].map {
+                                    (KaonaL10n.tr($0, lang), KaonaL10n.tr("\($0)_full", lang))
+                                }
                                 if hasDraft || hasConv {
                                     Button(action: {
                                         coordinator.askKaonaMemoryFromKeyboard()
@@ -7125,7 +7695,7 @@ struct KaonaKeyboardRootView: View {
                                         HStack(spacing: 4) {
                                             Image(systemName: "magnifyingglass")
                                                 .font(.system(size: 10.5, weight: .bold))
-                                            Text(lang == .fr ? "Chercher le texte actif" : "Search active text")
+                                            Text(KaonaL10n.tr("memory.search_field", lang))
                                                 .font(.system(size: 11.5, weight: .semibold))
                                                 .fixedSize(horizontal: true, vertical: false)
                                         }
@@ -7157,7 +7727,7 @@ struct KaonaKeyboardRootView: View {
                         if coordinator.isQueryingMemoryInKB {
                             HStack(spacing: 8) {
                                 ProgressView().scaleEffect(0.8)
-                                Text(lang == .fr ? "Recherche dans ta mémoire PC + iPhone…" : "Searching your PC + iPhone memory…")
+                                Text(KaonaL10n.tr("memory.searching", lang))
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundColor(keyTextColor.opacity(0.75))
                             }
@@ -7168,7 +7738,7 @@ struct KaonaKeyboardRootView: View {
                         } else if let ans = coordinator.memoryAnswerInKB {
                             VStack(alignment: .leading, spacing: 7) {
                                 HStack {
-                                    Text("🧠 \(ans.engineUsed) • \(ans.totalIndexedCount) souvenirs")
+                                    Text(ans.engineUsed + " · " + KaonaL10n.tr("memory.count", lang, with: [ans.totalIndexedCount]))
                                         .font(.system(size: 10, weight: .bold))
                                         .foregroundColor(Color(red: 0.74, green: 0.58, blue: 1.0))
                                     Spacer()
@@ -7177,7 +7747,7 @@ struct KaonaKeyboardRootView: View {
                                     }) {
                                         HStack(spacing: 3) {
                                             Image(systemName: "arrow.up.left.circle.fill")
-                                            Text(lang == .fr ? "Insérer" : "Insert")
+                                            Text(KaonaL10n.tr("common.insert", lang))
                                         }
                                         .font(.system(size: 11, weight: .bold))
                                         .foregroundColor(.white)
@@ -7228,7 +7798,7 @@ struct KaonaKeyboardRootView: View {
                     if hasSelection || hasConv || (hasDraft && coordinator.aiAppliedBadge.isEmpty) {
                         KaonaCrispHorizontalStrip(height: 29) {
                             HStack(spacing: 6) {
-                                // Highlighted `selectedText` on iPhone: 1-tap peek + 1-tap toggle between `✏️ Reformuler` and `💬 Y répondre`!
+                                // Highlighted `selectedText` on iPhone: 1-tap peek + 1-tap toggle between `Reformuler` and `Y répondre`!
                                 if hasSelection {
                                     Button(action: {
                                         coordinator.fireSelectionHaptic()
@@ -7242,7 +7812,7 @@ struct KaonaKeyboardRootView: View {
                                             Image(systemName: "selection.pin.in.out")
                                                 .font(.system(size: 10.5, weight: .bold))
                                                 .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
-                                            Text(lang == .fr ? "Texte sélectionné (\(selWordCount) mots)" : "Selected text (\(selWordCount) words)")
+                                            Text(KaonaL10n.tr("keyboard.selected", lang, with: [selWordCount]))
                                                 .font(.system(size: 11, weight: .semibold))
                                                 .foregroundColor(keyTextColor.opacity(0.92))
                                                 .fixedSize(horizontal: true, vertical: false)
@@ -7274,8 +7844,8 @@ struct KaonaKeyboardRootView: View {
                                                 .font(.system(size: 10, weight: .bold))
                                             Text(
                                                 coordinator.aiTreatSelectionAsIncoming
-                                                    ? (lang == .fr ? "Mode : Y répondre ⇄" : "Mode: Reply to it ⇄")
-                                                    : (lang == .fr ? "Mode : Reformuler ⇄" : "Mode: Rewrite it ⇄")
+                                                    ? (KaonaL10n.tr("keyboard.mode_reply", lang))
+                                                    : (KaonaL10n.tr("keyboard.mode_rewrite", lang))
                                             )
                                             .font(.system(size: 11, weight: .semibold))
                                             .fixedSize(horizontal: true, vertical: false)
@@ -7305,11 +7875,11 @@ struct KaonaKeyboardRootView: View {
                                     let convLabel: String = {
                                         switch coordinator.aiConversationSource {
                                         case "screen":
-                                            return lang == .fr ? "Conversation écran active" : "Screen chat active"
+                                            return KaonaL10n.tr("keyboard.ctx_screen", lang)
                                         case "mail":
-                                            return lang == .fr ? "E-mail cité détecté" : "Quoted email detected"
+                                            return KaonaL10n.tr("keyboard.ctx_email", lang)
                                         default:
-                                            return lang == .fr ? "Message copié détecté" : "Copied message detected"
+                                            return KaonaL10n.tr("keyboard.ctx_message", lang)
                                         }
                                     }()
 
@@ -7367,7 +7937,7 @@ struct KaonaKeyboardRootView: View {
                                             Image(systemName: "pencil.line")
                                                 .font(.system(size: 10.5, weight: .bold))
                                                 .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
-                                            Text(lang == .fr ? "Brouillon (\(draftWordCount) mots)" : "Draft (\(draftWordCount) words)")
+                                            Text(KaonaL10n.tr("keyboard.draft", lang, with: [draftWordCount]))
                                                 .font(.system(size: 11, weight: .semibold))
                                                 .foregroundColor(keyTextColor.opacity(0.85))
                                                 .fixedSize(horizontal: true, vertical: false)
@@ -7480,7 +8050,7 @@ struct KaonaKeyboardRootView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(
                             hasDraft && !hasConv
-                                ? (lang == .fr ? "REFORMULATIONS DE TON BROUILLON (1 TAP)" : "POLISHED VERSIONS OF YOUR DRAFT (1 TAP)")
+                                ? (KaonaL10n.tr("keyboard.draft_versions", lang))
                                 : KaonaL10n.tr("kb.ai.reply_sec", lang)
                         )
                         .font(.system(size: 10, weight: .semibold))
@@ -7528,8 +8098,8 @@ struct KaonaKeyboardRootView: View {
                                     .scaleEffect(0.8)
                                 Text(
                                     coordinator.isOCRRunningInKB
-                                        ? (lang == .fr ? "Lecture OCR de la conversation à l’écran…" : "Reading conversation screenshot via OCR…")
-                                        : (lang == .fr ? "Analyse contextuelle en cours…" : "Generating contextual suggestions…")
+                                        ? (KaonaL10n.tr("keyboard.reading_screen", lang))
+                                        : (KaonaL10n.tr("keyboard.thinking", lang))
                                 )
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundColor(keyTextColor.opacity(0.75))
@@ -7560,7 +8130,7 @@ struct KaonaKeyboardRootView: View {
                                         HStack(spacing: 5) {
                                             Image(systemName: "waveform")
                                                 .font(.system(size: 11.5, weight: .bold))
-                                            Text(lang == .fr ? "Dicter ma réponse" : "Dictate reply")
+                                            Text(KaonaL10n.tr("keyboard.dictate_reply", lang))
                                                 .font(.system(size: 11.5, weight: .semibold))
                                         }
                                         .foregroundColor(.white)
@@ -7577,7 +8147,7 @@ struct KaonaKeyboardRootView: View {
                                         HStack(spacing: 5) {
                                             Image(systemName: "text.viewfinder")
                                                 .font(.system(size: 11.5, weight: .semibold))
-                                            Text(lang == .fr ? "Relire sélection / écran" : "Re-scan selection / screen")
+                                            Text(KaonaL10n.tr("keyboard.reload", lang))
                                                 .font(.system(size: 11.5, weight: .semibold))
                                         }
                                         .foregroundColor(keyTextColor)
@@ -7674,16 +8244,16 @@ struct KaonaKeyboardRootView: View {
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundColor(keyTextColor.opacity(0.55))
                                 if let activeCustom = coordinator.syncedStyleProfiles.first(where: { $0.id == coordinator.selectedCustomStyleId }) {
-                                    Text("• ☁️ \(activeCustom.name)")
+                                    Text("• \(activeCustom.name)")
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundColor(Color(red: 0.58, green: 0.78, blue: 1.0))
                                         .lineLimit(1)
                                 } else if coordinator.selectedStyleProfile == .auto {
                                     let autoBadge: String = {
                                         switch coordinator.detectedHostStyleHint {
-                                        case "work_email": return lang == .fr ? "• Détecté : Mail Pro" : "• Detected: Work Mail"
-                                        case "ai_prompt": return lang == .fr ? "• Détecté : Prompt IA" : "• Detected: AI Prompt"
-                                        default: return lang == .fr ? "• Détecté : Perso" : "• Detected: Chat"
+                                        case "work_email": return KaonaL10n.tr("keyboard.seen_email", lang)
+                                        case "ai_prompt": return KaonaL10n.tr("keyboard.seen_prompt", lang)
+                                        default: return KaonaL10n.tr("keyboard.seen_personal", lang)
                                         }
                                     }()
                                     Text(autoBadge)
@@ -7757,7 +8327,7 @@ struct KaonaKeyboardRootView: View {
                                 .padding(.horizontal, 10)
                             }
 
-                            // 4. 1-Tap Quick Typing Controls right inside the Keyboard (`🌓 Thème`, `📳 Vibrations`, `✨ Correction auto`, `FR  EN`)
+                            // 4. 1-Tap Quick Typing Controls right inside the Keyboard (`Thème`, `Vibrations`, `Correction auto`, `FR  EN`)
                             KaonaCrispHorizontalStrip(height: 30) {
                                 HStack(spacing: 6) {
                                     Button(action: {
@@ -7821,9 +8391,7 @@ struct KaonaKeyboardRootView: View {
                                             Image(systemName: coordinator.liveFieldStreamingEnabled ? "bolt.fill" : "sparkles")
                                                 .font(.system(size: 10.5, weight: .bold))
                                             Text(
-                                                lang == .fr
-                                                    ? (coordinator.liveFieldStreamingEnabled ? "Dictée : Direct champ" : "Dictée : Nettoyage IA")
-                                                    : (coordinator.liveFieldStreamingEnabled ? "Dictation: Live Field" : "Dictation: AI Cleanup")
+                                                KaonaL10n.tr(coordinator.liveFieldStreamingEnabled ? "keyboard.write_live" : "keyboard.write_end", lang)
                                             )
                                             .font(.system(size: 11.5, weight: .semibold))
                                             .fixedSize(horizontal: true, vertical: false)
@@ -7849,8 +8417,8 @@ struct KaonaKeyboardRootView: View {
                                                 .font(.system(size: 10.5, weight: .bold))
                                             Text(
                                                 coordinator.daemonTimeMachineSeconds >= 2
-                                                    ? (lang == .fr ? "Rattraper -\(min(coordinator.settings.timeMachineWindowSeconds, coordinator.daemonTimeMachineSeconds)) s" : "Catch -\(min(coordinator.settings.timeMachineWindowSeconds, coordinator.daemonTimeMachineSeconds))s")
-                                                    : (lang == .fr ? "Time-Machine -30 s" : "Time-Machine -30s")
+                                                    ? (KaonaL10n.tr("rewind.catch", lang, with: [min(coordinator.settings.timeMachineWindowSeconds, coordinator.daemonTimeMachineSeconds)]))
+                                                    : (KaonaL10n.tr("rewind.catch_30", lang))
                                             )
                                             .font(.system(size: 11.5, weight: .semibold))
                                             .fixedSize(horizontal: true, vertical: false)
@@ -7875,9 +8443,7 @@ struct KaonaKeyboardRootView: View {
                                             Image(systemName: coordinator.settings.autoCorrectEnabled ? "checkmark.seal.fill" : "xmark.circle")
                                                 .font(.system(size: 10.5, weight: .semibold))
                                             Text(
-                                                lang == .fr
-                                                    ? (coordinator.settings.autoCorrectEnabled ? "Correction auto : Oui" : "Correction auto : Non")
-                                                    : (coordinator.settings.autoCorrectEnabled ? "Auto-Correct: On" : "Auto-Correct: Off")
+                                                KaonaL10n.tr(coordinator.settings.autoCorrectEnabled ? "keyboard.correct_on" : "keyboard.correct_off", lang)
                                             )
                                             .font(.system(size: 11.5, weight: .semibold))
                                             .fixedSize(horizontal: true, vertical: false)
@@ -7901,7 +8467,7 @@ struct KaonaKeyboardRootView: View {
                                         HStack(spacing: 4) {
                                             Image(systemName: "globe")
                                                 .font(.system(size: 10.5, weight: .semibold))
-                                            Text(coordinator.settings.bilingualKeyboardEnabled ? "FR  EN ✓" : "FR  EN Off")
+                                            Text(coordinator.settings.bilingualKeyboardEnabled ? "FR  EN" : "FR  EN Off")
                                                 .font(.system(size: 11.5, weight: .semibold))
                                                 .fixedSize(horizontal: true, vertical: false)
                                         }
@@ -7984,7 +8550,7 @@ struct KaonaKeyboardRootView: View {
                         }
                         .buttonStyle(.plain)
 
-                        // Subtle Kaona Voice Trigger on trailing edge
+                        // Subtle Kaolu Voice Trigger on trailing edge
                         if coordinator.voiceState == "listening" || coordinator.voiceState == "processing" {
                             Button(action: {
                                 coordinator.triggerVoiceAction(endpoint: "/stop")
@@ -8194,7 +8760,7 @@ struct KaonaKeyboardRootView: View {
 
     /// iOS Emoji Search View:
     /// 1. Top `48 pt` crisp horizontal Emoji result strip (`KaonaCrispHorizontalStrip` — zero blur, zero swipe-tap bug)
-    /// 2. `44 pt` Apple Search Input Bar (`🔍` + query with blue iOS insertion bar + `⊗` clear + `😊` return-to-grid button)
+    /// 2. `44 pt` Apple Search Input Bar (`` + query with blue iOS insertion bar + `⊗` clear + `` return-to-grid button)
     /// 3. `AppleUIKitKeyboardRepresentable` (`totalHeight - 92` = `227 pt` on Pro Max) rendering the 100% original 4-row Apple keyboard!
     private func appleEmojiSearchFullKeyboardView(totalHeight: CGFloat, searchBarFill: Color) -> some View {
         let results = filteredSearchEmojis
@@ -8204,7 +8770,7 @@ struct KaonaKeyboardRootView: View {
             // 1. Top Emoji Result Strip (`48 pt`)
             ZStack(alignment: .leading) {
                 if results.isEmpty {
-                    Text(coordinator.uiLanguage == .fr ? "Aucun résultat" : "No Results")
+                    Text(KaonaL10n.tr("keyboard.no_result", coordinator.uiLanguage))
                         .font(.system(size: 14.5, weight: .regular))
                         .foregroundColor(keyTextColor.opacity(0.46))
                         .padding(.horizontal, 14)
@@ -8336,10 +8902,14 @@ struct KaonaKeyboardRootView: View {
     }
 }
 
-private extension KeyboardSessionCoordinator {
-    var sizeBarHeightFallback: CGFloat {
-        showPredictionsBar ? 44.0 : 38.0
-    }
+/// Bar above the letters (suggestions, tools, dictate): same gaps on every iPhone, with or without suggestions.
+/// The key canvas starts with its own 6.5 to 7 pt inset, so the gap seen under the buttons is about 8 pt.
+/// iOS sometimes extends its keyboard panel about 16.7 pt above the input view; the extension cannot detect it.
+private enum KaonaTopBarMetrics {
+    static let controlHeight: CGFloat = 30.0
+    static let topGap: CGFloat = 6.0
+    static let bottomGap: CGFloat = 1.0
+    static let height: CGFloat = topGap + controlHeight + bottomGap
 }
 
 // MARK: - Zero-Blur Pure SwiftUI Horizontal Chip Scroller & UIKit Scroll-Pocket Killer (iOS 26/27 Liquid Glass Fix)
@@ -8512,6 +9082,34 @@ private extension Array {
     subscript(safe index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
     }
+}
+
+/// The identifier of the field in front. It is nil between two fields, although Swift declares it as always there:
+/// read that way, it would end the process.
+@MainActor
+fileprivate func kaonaFieldId(of proxy: UITextDocumentProxy) -> String? {
+    guard let object = proxy as? NSObject, object.responds(to: NSSelectorFromString("documentIdentifier")) else { return nil }
+    return (object.value(forKey: "documentIdentifier") as? UUID)?.uuidString
+}
+
+/// The field in front, as iOS describes it, with the text around the cursor.
+@MainActor
+fileprivate func kaonaDictatedField(of proxy: UITextDocumentProxy) -> KaonaDictatedField {
+    // Since iOS 27, a field of an app always says whether it is light or dark, and a web page never does.
+    var place = KaonaDictatedField.Place.unknown
+    if #available(iOS 27.0, *) { place = proxy.keyboardAppearance == .default ? .web : .app }
+    return KaonaDictatedField(
+        id: kaonaFieldId(of: proxy),
+        type: "\(kaonaContentTypeRaw(of: proxy) ?? "") \(proxy.keyboardType?.rawValue ?? 0)",
+        before: proxy.documentContextBeforeInput ?? "",
+        after: proxy.documentContextAfterInput ?? "",
+        isPassword: KaonaSharedConfig.isSensitiveInputField(
+            isSecureTextEntry: proxy.isSecureTextEntry,
+            textContentTypeRaw: kaonaContentTypeRaw(of: proxy)
+        ),
+        place: place,
+        opening: KeyboardSessionCoordinator.openings
+    )
 }
 
 /// Raw value of the host field's `textContentType`. The protocol declares it as an optional

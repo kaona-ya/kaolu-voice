@@ -1,4 +1,4 @@
-"""Starts the Kaona Speech engine on Ubuntu / Linux.
+"""Starts the Kaolu Voice engine on Ubuntu / Linux.
 
     engine/.venv/bin/python -m engine.linux.run
 
@@ -24,15 +24,12 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-XDG_DATA = Path(os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share"))
-SUPPORT_DIR = XDG_DATA / "kaona-speech"
+from engine.app_paths import vault_dir  # noqa: E402
+
+SUPPORT_DIR = vault_dir()
 SUPPORT_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("HF_HOME", str(SUPPORT_DIR / "hf"))
 os.environ.setdefault("KAONA_VAULT_DIR", str(SUPPORT_DIR))
-
-KEYRING_SERVICE = "Kaona Speech"
-KEYRING_ACCOUNT = "api-keys"
-KEYRING_MARK = b"secretservice:v1"
 
 
 def _use_secret_service_for_api_keys() -> None:
@@ -141,7 +138,7 @@ def _patch_platform() -> None:
 
     import engine.win32.context as ctx
     for fn in ("get_active_window_info", "is_cursor_in_editable_text_field",
-               "try_read_uia_selection_and_context", "extract_window_ax_context"):
+               "try_read_uia_selection_and_context", "extract_window_ax_context", "focused_field_is_password"):
         setattr(ctx, fn, getattr(lin, fn))
 
     import engine.win32.injector as inj
@@ -244,13 +241,14 @@ def main() -> None:
     import uvicorn
 
     host = os.environ.get("KAONA_HOST", "127.0.0.1")
-    port = int(os.environ.get("KAONA_PORT", "18765"))
+    from engine.security import engine_port
+    port = engine_port()
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         probe.bind((host, port))
     except OSError:
-        print(f"[Kaona] Port {port} already in use: another engine is running, exiting.", flush=True)
+        print(f"[Kaolu Voice] Port {port} already in use: another engine is running, exiting.", flush=True)
         sys.exit(0)
     finally:
         probe.close()

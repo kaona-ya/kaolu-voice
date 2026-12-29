@@ -54,8 +54,8 @@ test("editing shortcuts and the Windows key are reserved", () => {
 });
 
 test("a combination the other Kaona apps use by default is reported", () => {
-  assert.equal(m.otherAppUsing("Win+Shift+2", "mac"), "Kaona Capture");
-  assert.equal(m.otherAppUsing("Alt+Space", "mac"), "Kaona Wheel");
+  assert.equal(m.otherAppUsing("Win+Shift+2", "mac"), "Kaolu Capture");
+  assert.equal(m.otherAppUsing("Alt+Space", "mac"), "Kaolu Ring");
   assert.equal(m.otherAppUsing("Shift+Alt+Win", "win"), null);
   assert.equal(m.otherAppUsing("Ctrl+Shift+K", "win"), null);
 });

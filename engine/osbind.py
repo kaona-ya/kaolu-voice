@@ -37,6 +37,7 @@ if sys.platform == "darwin":
         capture_selected_text_non_destructive,
         extract_window_ax_context,
         finalize_live_cursor_session,
+        focused_field_is_password,
         get_active_window_info,
         inject_text_at_cursor,
         is_cursor_in_editable_text_field,
@@ -71,6 +72,7 @@ if sys.platform == "darwin":
 else:
     from engine.win32.context import (  # noqa: F401
         extract_window_ax_context,
+        focused_field_is_password,
         get_active_window_info,
         is_cursor_in_editable_text_field,
         try_read_uia_selection_and_context,

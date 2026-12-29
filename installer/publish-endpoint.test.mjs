@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,7 +18,15 @@ import {
   missingTokenMessage,
   isDryRun,
   describeTarget,
+  missingServices,
+  openPublication,
+  SERVICE_NAMES,
+  uploadFileOverSsh,
+  repositoryVersions,
+  assertReleaseVersion,
+  assertPublishedArtifact,
 } from "./publish-endpoint.mjs";
+import { readKeyMaterial } from "../apps/desktop/scripts/sign-update.mjs";
 
 const ADMIN = "https://admin.example.net";
 const PUBLIC_API = "https://api.example.com";
@@ -141,13 +150,15 @@ test("dry run: flag or variable, and the token never appears in the output", () 
 const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), "kaona-publish-test-"));
 process.on("exit", () => fs.rmSync(emptyHome, { recursive: true, force: true }));
 const FAKE = "jeton-factice-de-test";
+// Only what the system needs to start a program: a failure shows what the script wrote.
+const SYSTEM = Object.fromEntries(["PATH", "SystemRoot", "TEMP"].map((name) => [name, process.env[name]]).filter(([, value]) => value));
 
 const repo = path.resolve(here, "..");
 for (const script of ["installer/publish_win_update.mjs", "installer/publish_linux_update.mjs", "apps/macos/publish-update.mjs"]) {
   const run = (env) =>
     spawnSync(process.execPath, [path.join(repo, script), "--dry-run"], {
       env: {
-        ...process.env,
+        ...SYSTEM,
         HOME: emptyHome,
         USERPROFILE: emptyHome,
         KAONA_API_ADMIN_URL: "",
@@ -216,5 +227,124 @@ test("the publication and signing files describe usage only, no infrastructure o
     assert.doesNotMatch(text, banned, file);
     // Key and token files come from variables only.
     assert.doesNotMatch(text, /homedir/, file);
+  }
+});
+
+test("no publication while a service address is missing; the message gives names only", (t) => {
+  const full = Object.fromEntries(SERVICE_NAMES.map((n) => [n, "https://service.example.com"]));
+  assert.deepEqual(missingServices(JSON.stringify(full)), []);
+  assert.deepEqual(missingServices(""), [...SERVICE_NAMES]);
+  assert.deepEqual(missingServices("{}"), [...SERVICE_NAMES]);
+  assert.deepEqual(missingServices(JSON.stringify({ ...full, relay: "" })), ["relay"]);
+  const said = [];
+  t.mock.method(console, "error", (m) => said.push(m));
+  t.mock.method(process, "exit", (code) => { throw new Error(`exit ${code}`); });
+  const env = { KAONA_API: PUBLIC_API, KAONA_FLOW_UPDATES_TOKEN: "x" };
+  assert.throws(() => openPublication(["speech"], env, { readServices: () => JSON.stringify({ api: PUBLIC_API }) }), /exit 1/);
+  assert.match(said[0], /relay, site/);
+  assert.doesNotMatch(said[0], /example\.com/);
+});
+
+test("public address: an https origin only, and the message never repeats the value", () => {
+  for (const bad of [
+    "http://api.example.com",
+    "http://127.0.0.1:8080",
+    "https://user:pass@api.example.com",
+    "https://api.example.com/v1",
+    "https://api.example.com/?x=1",
+    "https://api.example.com/#a",
+    "api.example.com",
+  ]) {
+    assert.throws(() => target({ KAONA_API: bad }, { legacyVar: "KAONA_API" }), (err) => /KAONA_API : une origine https/.test(err.message) && !err.message.includes("pass@"), bad);
+  }
+});
+
+test("SSH route: http only towards the host itself", () => {
+  const api = (value) => resolveSshUpload({ KAONA_UPLOAD_SSH_HOST: "build-host", KAONA_UPLOAD_SSH_API: value }).api;
+  assert.equal(api("https://api.example.com"), "https://api.example.com");
+  assert.equal(api("http://localhost:8080"), "http://localhost:8080");
+  assert.equal(api("http://[::1]:8080"), "http://[::1]:8080");
+  for (const bad of ["http://api.example.com", "http://192.0.2.10:8080", "https://a'b.example.com"]) {
+    assert.throws(() => api(bad), /KAONA_UPLOAD_SSH_API/, bad);
+  }
+});
+
+test("upload: the server must answer with the SHA-256 of the file sent", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaona-upload-test-"));
+  try {
+    const localPath = path.join(dir, "file.bin");
+    fs.writeFileSync(localPath, "installer");
+    const sha256 = crypto.createHash("sha256").update("installer").digest("hex");
+    const send = (stdout, extra = {}) =>
+      uploadFileOverSsh({
+        localPath,
+        remoteName: "file.bin",
+        appKey: "speech",
+        token: "t",
+        ssh: { host: "build-host", api: "https://api.example.com" },
+        spawn: (cmd) => (cmd === "scp" ? { status: 0 } : { status: 0, stdout, stderr: "" }),
+        ...extra,
+      });
+    send(JSON.stringify({ ok: true, sha256 }));
+    for (const answer of ["", "<html>moved</html>", "{}", JSON.stringify({ ok: true, sha256: "0".repeat(64) })]) {
+      assert.throws(() => send(answer), /empreinte/, answer);
+    }
+    assert.throws(() => send(JSON.stringify({ sha256 }), { sha256: "1".repeat(64) }), /empreinte/, "the digest announced by the caller");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("release: the file name carries the version, which is the repository's", () => {
+  const same = { a: "2.8.0", b: "2.8.0" };
+  for (const name of ["Kaolu-Voice-Setup-2.8.0.exe", "Kaolu-Voice-2.8.0-linux-x86_64.deb", "dist/Kaolu-Voice-2.8.0-darwin-aarch64.zip"]) {
+    assertReleaseVersion(name, "2.8.0", same);
+  }
+  for (const name of ["Kaolu-Voice-Setup-2.7.0.exe", "Kaolu-Voice-Setup-12.8.0.exe", "Kaolu-Voice-Setup-2.8.01.exe", "Kaolu-Voice-2.8.0.1.exe", "2.8.0/Setup.exe"]) {
+    assert.throws(() => assertReleaseVersion(name, "2.8.0", same), /ne porte pas la version/, name);
+  }
+  assert.throws(() => assertReleaseVersion("Setup-2.8.0.exe", "2.8.0", { a: "2.8.0", b: "2.7.0" }), /b indique 2\.7\.0/);
+  assert.throws(() => assertReleaseVersion("Setup-9.9.9.exe", "9.9.9"), /indique/);
+  const versions = Object.values(repositoryVersions());
+  assert.equal(versions.length, 2);
+  for (const v of versions) assert.match(v, /^\d+\.\d+\.\d+$/);
+});
+
+test("after publishing: the announced version and digest are those of the file sent", () => {
+  const sha256 = "a".repeat(64);
+  const sent = { version: "2.8.0", sha256 };
+  assertPublishedArtifact({ latestVersion: "2.8.0", signature: `sha256:${sha256}` }, sent);
+  assert.throws(() => assertPublishedArtifact({ latestVersion: "2.7.0", signature: `sha256:${sha256}` }, sent), /version/);
+  assert.throws(() => assertPublishedArtifact({ latestVersion: "2.8.0", signature: `sha256:${"b".repeat(64)}` }, sent), /empreinte/);
+  assert.throws(() => assertPublishedArtifact({ latestVersion: "2.8.0", signature: null }, sent), /empreinte/);
+});
+
+test("the three scripts check the version before signing and refuse redirections", () => {
+  for (const script of ["installer/publish_win_update.mjs", "installer/publish_linux_update.mjs", "apps/macos/publish-update.mjs"]) {
+    const src = fs.readFileSync(path.join(repo, script), "utf8");
+    const at = src.indexOf("assertReleaseVersion(", src.indexOf("openPublication(process"));
+    assert.ok(at > 0 && at < src.indexOf("signAndUploadSignature({"), `${script}: version checked before signing`);
+    assert.match(src, /method: "PUT",\s+redirect: "error",/, script);
+    assert.match(src, /sha256: sha \}\);/, script);
+    assert.match(src, /assertPublishedArtifact\(check, \{ version, sha256: sha \}\)/, script);
+  }
+});
+
+test("signing key: read from a file only", () => {
+  const names = ["KAONA_UPDATE_SIGNING_KEY", "KAONA_FLOW_UPDATE_PRIVATE_KEY"];
+  const before = names.map((n) => process.env[n]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaona-key-test-"));
+  try {
+    delete process.env.KAONA_UPDATE_SIGNING_KEY;
+    process.env.KAONA_FLOW_UPDATE_PRIVATE_KEY = "0".repeat(64);
+    assert.throws(() => readKeyMaterial(null), /KAONA_UPDATE_SIGNING_KEY/);
+    const file = path.join(dir, "key");
+    fs.writeFileSync(file, "from-file");
+    assert.equal(readKeyMaterial(file), "from-file");
+    process.env.KAONA_UPDATE_SIGNING_KEY = file;
+    assert.equal(readKeyMaterial(null), "from-file");
+  } finally {
+    names.forEach((n, i) => (before[i] === undefined ? delete process.env[n] : (process.env[n] = before[i])));
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

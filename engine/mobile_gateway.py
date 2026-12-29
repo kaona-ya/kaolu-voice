@@ -1,5 +1,5 @@
 """
-Kaona Flow — appairage des téléphones et passerelle réseau local (« Continuity »)
+Kaolu Voice — appairage des téléphones et passerelle réseau local (« Continuity »)
 
 Sécurité et architecture :
   - Le moteur principal reste lié à `127.0.0.1:18765` (jamais exposé au réseau).
@@ -127,7 +127,7 @@ _REJECT_DETAIL = {
     "busy": "Passerelle saturée, réessaie dans une minute.",
     "unknown_device": "Appareil inconnu ou révoqué : réappaire-le depuis le PC.",
     "pairing_upgrade_required": "Ancien appairage : rescanne le QR Code du PC et saisis le code affiché.",
-    "scope_denied": "Appareil appairé depuis un navigateur : il ne peut que dicter vers le PC. Utilise l'app Kaona Flow pour le reste.",
+    "scope_denied": "Appareil appairé depuis un navigateur : il ne peut que dicter vers le PC. Utilise l'app Kaolu Voice pour le reste.",
     "tls_required": "Action réservée à l'app à jour, en connexion chiffrée : mets l'app à jour et réappaire-la.",
 }
 
@@ -258,7 +258,7 @@ CONTINUITY_MIC_HTML = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; media-src blob:" />
 <meta name="referrer" content="no-referrer" />
-<title>Kaona Continuity Mic</title>
+<title>Kaolu Continuity Mic</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -318,7 +318,7 @@ CONTINUITY_MIC_HTML = """<!DOCTYPE html>
   <div class="glass">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
       <div>
-        <div style="font-weight:700;font-size:16px">Kaona Continuity Mic</div>
+        <div style="font-weight:700;font-size:16px">Kaolu Continuity Mic</div>
         <div class="muted" id="pcName">Connexion au PC...</div>
       </div>
       <span class="badge" id="statusBadge">Prêt</span>
@@ -339,7 +339,7 @@ CONTINUITY_MIC_HTML = """<!DOCTYPE html>
     <input class="code" id="codeInput" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="0000 0000" />
     <button class="btn" onclick="enroll()">Appairer</button>
     <div class="warn" style="margin-top:10px">Un navigateur ne peut pas vérifier le certificat du PC. Sur un réseau
-      que tu ne maîtrises pas, préfère l'app Kaona Flow, qui le vérifie.</div>
+      que tu ne maîtrises pas, préfère l'app Kaolu Voice, qui le vérifie.</div>
   </div>
 
   <div class="orb-wrap" id="orbWrap">
@@ -625,7 +625,7 @@ async function sendBlob(blob, filename) {
       document.getElementById("copyBtn").style.display = "block";
       document.getElementById("hintTxt").textContent =
         d.injected_on_pc ? "Collé au curseur sur ton PC (" + d.total_latency_ms + " ms)" :
-        d.saved_note ? "Enregistré dans Kaona Memory (" + d.total_latency_ms + " ms)" :
+        d.saved_note ? "Enregistré dans Kaolu Memory (" + d.total_latency_ms + " ms)" :
         "Transcrit en " + d.total_latency_ms + " ms";
     } else {
       document.getElementById("resultBox").textContent =
@@ -656,6 +656,7 @@ class ContinuityInput(BaseModel):
 
 
 class MobileTranscribeGatewayInput(BaseModel):
+    private: bool = False  # dictated into a password field: nothing is kept here
     entry_id: Optional[str] = None
     created_at: Optional[str] = None
     timestamp_ms: Optional[int] = None
@@ -674,7 +675,7 @@ class MobileTranscribeGatewayInput(BaseModel):
 
 class MobileAgentGatewayInput(BaseModel):
     instruction: str
-    source: str = "Kaona Speech iOS (Hey Kaona)"
+    source: str = "Kaolu Voice iOS (Hey Kaolu)"
     language: str = "fr"
     prefer_headless_mcp: bool = True
 
@@ -1272,7 +1273,11 @@ class MobilePairingGateway:
             if not parent.request_is_signed(request):
                 return JSONResponse({"ok": False, "reason": "unauthorized"}, status_code=401)
             parent.record_device_seen(request)
-            return {"ok": True, "hostname": socket.gethostname().split(".")[0], "port": parent.port}
+            # private_dictation: this computer keeps nothing of a dictation marked `private`.
+            return {
+                "ok": True, "hostname": socket.gethostname().split(".")[0], "port": parent.port,
+                "private_dictation": True,
+            }
 
         @gw.post("/api/mobile/continuity")
         async def mobile_continuity_transcribe(
@@ -1328,6 +1333,26 @@ class MobilePairingGateway:
 
             ext_win = coord.last_external_win_info or {"app_name": "Continuity Mic", "app_exe": "", "window_title": ""}
             style_prof = profiles[0] if profiles else {"id": "default"}
+            if payload.action == "inject_pc":
+                # Typed at the cursor of this computer: same rule for password fields as a dictation made here.
+                from .osbind import inject_text_at_cursor
+
+                watch = coord._new_field_watch()
+
+                async def _type_private() -> Dict[str, Any]:
+                    pasted = await asyncio.to_thread(
+                        inject_text_at_cursor, raw_text.strip(), ext_win.get("hwnd"), private=True
+                    )
+                    total_ms = int((time.perf_counter() - t0) * 1000)
+                    return {
+                        "ok": True, "raw_text": "", "polished_text": "", "injected_on_pc": bool(pasted), "saved_note": False,
+                        "total_latency_ms": total_ms,
+                    }
+
+                if await asyncio.to_thread(watch.settle_before_correction, ext_win, 2.0):
+                    return await _type_private()
+                if not watch.open:
+                    settings = {**settings, "strict_local_only": True}
             polished, llm_ms, prov_used, model_used, _ = await asyncio.to_thread(
                 coord.llm.polish,
                 raw_text,
@@ -1344,9 +1369,12 @@ class MobilePairingGateway:
 
             injected_on_pc = False
             saved_note = False
+            keep = True
             if payload.action == "inject_pc":
-                from .osbind import inject_text_at_cursor
-
+                if await asyncio.to_thread(watch.settle_before_paste, ext_win, t0):
+                    return await _type_private()
+                # Kept only when every answer was "an ordinary field".
+                keep = watch.open
                 inj = await asyncio.to_thread(
                     inject_text_at_cursor,
                     final_text,
@@ -1368,6 +1396,11 @@ class MobilePairingGateway:
                     )
                 saved_note = True
 
+            if not keep:
+                return {
+                    "ok": True, "raw_text": "", "polished_text": "", "injected_on_pc": injected_on_pc, "saved_note": False,
+                    "total_latency_ms": total_ms,
+                }
             entry = coord.db.add_history_entry(
                 {
                     "raw_text": raw_text,

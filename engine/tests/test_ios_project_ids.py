@@ -1,4 +1,4 @@
-"""Projet Xcode de Kaona Flow iPhone : chaque objet a son propre identifiant.
+"""Projet Xcode de Kaolu Voice iPhone : chaque objet a son propre identifiant.
 
 Deux objets qui partagent un identifiant : Xcode n'en garde qu'un, un fichier source n'est plus compilé
 et le manifeste de confidentialité passe dans les sources au lieu des ressources.

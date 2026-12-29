@@ -17,17 +17,14 @@ class ApiKeysNotInEnvironmentTests(unittest.TestCase):
     def test_save_api_keys_never_exports_to_environment(self):
         with tempfile.TemporaryDirectory() as tmp:
             secrets_path = Path(tmp) / "secrets.dpapi"
-            fake = mock.Mock()
-            fake.get_api_keys = lambda: {"GEMINI_API_KEY": ""}
-            fake.get_masked_api_keys = lambda: {}
-            os.environ["GEMINI_API_KEY"] = "ancienne-valeur"
-            try:
-                with mock.patch.object(dbmod, "SECRETS_PATH", secrets_path):
-                    dbmod.DatabaseManager.save_api_keys(fake, {"GEMINI_API_KEY": "AIza-test-0123456789"})
-                self.assertNotIn("GEMINI_API_KEY", os.environ)
-                self.assertTrue(secrets_path.exists())
-            finally:
-                os.environ.pop("GEMINI_API_KEY", None)
+            db = dbmod.DatabaseManager(Path(tmp) / "test.sqlite")
+            with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "ancienne-valeur"}), \
+                    mock.patch.object(dbmod, "SECRETS_PATH", secrets_path):
+                db.save_api_keys({"GEMINI_API_KEY": "AIza-test-0123456789"})
+                # A plain yes or no: a failure must not print the environment.
+                exported = "GEMINI_API_KEY" in os.environ
+            self.assertFalse(exported)
+            self.assertTrue(secrets_path.exists())
 
 
 class RestoreKeepsSecuritySettingsTests(unittest.TestCase):
@@ -54,7 +51,10 @@ class EnvironmentOverridesTests(unittest.TestCase):
         from engine import updater
         from engine.sync import kaona_id
 
-        self.assertEqual(updater._dev_env("KAONA_UPDATE_URL", "x"), os.environ.get("KAONA_UPDATE_URL") or "x")
+        with mock.patch.object(updater, "_DEV_CHECKOUT", True), mock.patch.dict(os.environ, {"KAONA_UPDATE_URL": "https://updates.example.com"}):
+            self.assertEqual(updater._dev_env("KAONA_UPDATE_URL", "x"), "https://updates.example.com")
+            os.environ.pop("KAONA_UPDATE_URL")
+            self.assertEqual(updater._dev_env("KAONA_UPDATE_URL", "x"), "x")
         with mock.patch.object(updater, "_DEV_CHECKOUT", False), mock.patch.dict(os.environ, {"KAONA_UPDATE_URL": "https://evil.example"}):
             self.assertEqual(updater._dev_env("KAONA_UPDATE_URL", "https://official"), "https://official")
         from engine import services_config

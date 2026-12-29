@@ -2,6 +2,8 @@
 Each platform feeds key events to `_handle_key_event`: the Windows low-level keyboard hook
 (engine/win32/hotkeys.py), a CGEventTap on macOS, evdev on Linux.
 (Was the platform-neutral part of engine/win32/hotkeys.py.)"""
+import json
+import os
 import subprocess
 import threading
 import time
@@ -200,6 +202,50 @@ def parse_shortcut_to_vks(spec: str) -> Set[int]:
     return vks
 
 
+SHORTCUT_SETTING_KEYS = (
+    "shortcut_ptt",
+    "shortcut_ptt_alt",
+    "shortcut_handsfree",
+    "shortcut_command",
+    "shortcut_selection_rewrite",
+    "shortcut_quick_rephrase",
+    "shortcut_quick_rephrase_prev",
+    "shortcut_vision_aware",
+    "shortcut_context_basket",
+    "shortcut_conference_bookmark",
+    "shortcut_paste_last",
+    "shortcut_dismiss",
+)
+
+
+def shortcut_override(env: Optional[Dict[str, str]] = None) -> Optional[Dict[str, str]]:
+    """Global shortcuts imposed by KAONA_SHORTCUTS, for a test build beside the installed app.
+
+    Unset: None, the saved settings apply. "off": every shortcut is disabled. A JSON object
+    such as {"shortcut_ptt": "Ctrl+Alt+F10"}: only those shortcuts exist, every other one is
+    disabled. Anything unreadable disables them all rather than falling back to the defaults.
+    """
+    raw = str((os.environ if env is None else env).get("KAONA_SHORTCUTS", "") or "").strip()
+    if not raw:
+        return None
+    chosen: Dict[str, Any] = {}
+    if raw.lower() != "off":
+        try:
+            parsed = json.loads(raw)
+            chosen = parsed if isinstance(parsed, dict) else {}
+        except ValueError:
+            chosen = {}
+        if not chosen:
+            print("[hotkeys] KAONA_SHORTCUTS illisible : tous les raccourcis sont désactivés.", flush=True)
+    return {k: (chosen[k].strip() if isinstance(chosen.get(k), str) else "") for k in SHORTCUT_SETTING_KEYS}
+
+
+def shortcuts_disabled(env: Optional[Dict[str, str]] = None) -> bool:
+    """True when KAONA_SHORTCUTS leaves no shortcut at all: the keyboard hook is then not installed."""
+    override = shortcut_override(env)
+    return override is not None and not any(override.values())
+
+
 class HotkeyManagerCore:
     """Shortcut state machine; a platform subclass provides start() and stop()."""
 
@@ -308,10 +354,16 @@ class HotkeyManagerCore:
         self._pressed_vks = {}
         self._combo_latched = False
         self._last_ptt_tap_ts = 0.0
+        override = shortcut_override()
+        if override is not None:
+            settings = {**settings, **override}
         raw_ptt = str(settings.get("shortcut_ptt") or "").strip()
         # A blank push-to-talk falls back to the default; an unreadable one is off rather than
-        # silently replaced by the default (which kept an old shortcut alive).
-        self.ptt_vks = parse_shortcut_to_vks(raw_ptt) if raw_ptt else {VK_LCONTROL, VK_LWIN}
+        # silently replaced by the default (which kept an old shortcut alive). Under
+        # KAONA_SHORTCUTS a blank shortcut stays off.
+        self.ptt_vks = (
+            parse_shortcut_to_vks(raw_ptt) if raw_ptt else (set() if override is not None else {VK_LCONTROL, VK_LWIN})
+        )
         if raw_ptt and not self.ptt_vks:
             print(f"[hotkeys] Raccourci de dictée illisible, désactivé : {raw_ptt!r}", flush=True)
         self.ptt_alt_vks = parse_shortcut_to_vks(settings.get("shortcut_ptt_alt", ""))
@@ -335,7 +387,10 @@ class HotkeyManagerCore:
         raw_dismiss = (settings.get("shortcut_dismiss") or "Shift+Escape").strip()
         if raw_dismiss.lower() in ("escape", "esc", ""):
             raw_dismiss = "Shift+Escape"
-        self.dismiss_vks = parse_shortcut_to_vks(raw_dismiss) or {VK_LSHIFT, VK_ESCAPE}
+        if override is not None and not settings.get("shortcut_dismiss"):
+            self.dismiss_vks = set()
+        else:
+            self.dismiss_vks = parse_shortcut_to_vks(raw_dismiss) or {VK_LSHIFT, VK_ESCAPE}
         self.double_tap_handsfree = bool(settings.get("double_tap_ptt_for_handsfree", True))
         self.tap_ptt_to_toggle = bool(settings.get("tap_ptt_to_toggle", True))
         self._rebuild_watched_vks()

@@ -1,4 +1,4 @@
-"""Un compte Kaona Speech plein (413) ne doit ni perdre les
+"""Un compte Kaolu Voice plein (413) ne doit ni perdre les
 suppressions ni faire échouer la synchro toutes les minutes."""
 
 import tempfile
@@ -11,7 +11,7 @@ from unittest import mock
 from engine.sync import kaona_id
 from engine.tests.test_storage_security import MockDB
 
-API_MSG = "Kaona Speech garde déjà 200 Mo sur ce compte (200 Mo au plus) : supprime des conférences…"
+API_MSG = "Kaolu Voice garde déjà 200 Mo sur ce compte (200 Mo au plus) : supprime des conférences…"
 
 
 class AccountFullTests(unittest.TestCase):
@@ -23,6 +23,7 @@ class AccountFullTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.db = MockDB(Path(self.tmp.name) / "t.sqlite")
         self.sync = kaona_id.KaonaIdSync(self.db)
+        self.sync._set(meetings_notes="yes")
         self.puts = []  # one list of items per PUT, in order
         self.full = False
 

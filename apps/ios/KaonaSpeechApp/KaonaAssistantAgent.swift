@@ -28,25 +28,14 @@ public enum KaonaAgentToolKind: String, Codable {
     }
 
     public func badgeLabel(_ lang: KaonaUILanguage) -> String {
-        if lang == .fr {
-            switch self {
-            case .calendarEvent: return "Calendrier"
-            case .googleCalendar: return "Google Calendar"
-            case .iosReminder: return "Rappel iOS"
-            case .kaonaNote: return "Note Kaona"
-            case .translate: return "Traduction"
-            case .pcAgent: return "Agent PC"
-            case .answer: return "Réponse IA"
-            }
-        }
         switch self {
-        case .calendarEvent: return "Calendar"
+        case .calendarEvent: return KaonaL10n.tr("calendar.calendar", lang)
         case .googleCalendar: return "Google Calendar"
-        case .iosReminder: return "Reminder"
-        case .kaonaNote: return "Kaona Note"
-        case .translate: return "Translation"
-        case .pcAgent: return "PC Agent"
-        case .answer: return "AI Reply"
+        case .iosReminder: return KaonaL10n.tr("calendar.reminder", lang)
+        case .kaonaNote: return KaonaL10n.tr("assistant.kind_note", lang)
+        case .translate: return KaonaL10n.tr("assistant.kind_translation", lang)
+        case .pcAgent: return KaonaL10n.tr("assistant.kind_computer", lang)
+        case .answer: return KaonaL10n.tr("assistant.kind_answer", lang)
         }
     }
 }
@@ -106,6 +95,9 @@ public final class KaonaAssistantAgent: ObservableObject {
     @Published public var liveCommandTranscript: String = ""
     @Published public var logs: [KaonaAgentExecutionLog] = []
     @Published public var pendingPcTasks: [KaonaPendingPcTask] = []
+    /// The last instruction meant for the computer. It leaves only after a yes in the app (`KaonaPcOrderAlert`), and
+    /// is forgotten when the app closes or when another one comes.
+    @Published fileprivate var pcOrderToConfirm: KaonaPendingPcTask?
 
     private let eventStore = EKEventStore()
     private let logsKey = "kaona_assistant_logs_v1"
@@ -144,15 +136,15 @@ public final class KaonaAssistantAgent: ObservableObject {
         }
     }
 
-    // MARK: - Wake Word Detection ("Dis Kaona" / "Hey Kaona" / "Ok Kaona")
+    // MARK: - Wake Word Detection ("Dis Kaolu" / "Hey Kaolu" / "Ok Kaolu"; "Kaona", its former name, still answers)
 
     public static func extractWakeCommand(from rawText: String) -> String? {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 8 else { return nil }
 
         let wakePatterns = [
-            #"^(?:euh\s+|hum\s+|alors\s+)?(?:dis(?:\s*-\s*moi)?|dit|di|dire|dites|hey|hé|eh|ok|okay|salut|bonjour|allô|allo|yo)\b[\s,.:!\?\-،]*(?:kaona|kahona|carona|caona|kawna|kawona|kona|corona|cahona|kaouna)(?:\s+(?:speech|flow))?\b[\s,.:!\?\-،]*(.+)$"#,
-            #"^(?:kaona|kahona|carona|kona)(?:\s+(?:speech|flow))?\b[\s,.:!\?\-،]+((?:ajoute|rappelle|crée|prends|note|traduis|envoie|lance|exécute|fais|ouvre|ouvrir|cherche|verrouille|monte|baisse|coupe|mets|add|remind|create|translate|send|run|open|launch|lock)\b.+)$"#
+            #"^(?:euh\s+|hum\s+|alors\s+)?(?:dis(?:\s*-\s*moi)?|dit|di|dire|dites|hey|hé|eh|ok|okay|salut|bonjour|allô|allo|yo)\b[\s,.:!\?\-،]*(?:kaolu|kaolou|caolu|caolou|kao\s+lu|cao\s+lu|kaona|kahona|carona|caona|kawna|kawona|kona|corona|cahona|kaouna)(?:\s+(?:voice|speech|flow))?\b[\s,.:!\?\-،]*(.+)$"#,
+            #"^(?:kaolu|kaolou|caolu|kaona|kahona|carona|kona)(?:\s+(?:voice|speech|flow))?\b[\s,.:!\?\-،]+((?:ajoute|rappelle|crée|prends|note|traduis|envoie|lance|exécute|fais|ouvre|ouvrir|cherche|verrouille|monte|baisse|coupe|mets|add|remind|create|translate|send|run|open|launch|lock)\b.+)$"#
         ]
 
         for pat in wakePatterns {
@@ -174,6 +166,8 @@ public final class KaonaAssistantAgent: ObservableObject {
     public static func containsWakeTriggerPrefix(_ rawText: String) -> Bool {
         let low = rawText.lowercased()
         let triggers = [
+            "dis kaolu", "dit kaolu", "dis, kaolu", "dit, kaolu", "hey kaolu", "ok kaolu", "salut kaolu",
+            "dis kaolou", "hey kaolou", "dis caolu", "hey caolu", "dis kao lu", "hey kao lu",
             "dis kaona", "dit kaona", "dis, kaona", "dit, kaona", "hey kaona", "ok kaona", "salut kaona",
             "dis kahona", "hey kahona", "dis carona", "hey carona", "dis kona", "dis corona"
         ]
@@ -221,7 +215,7 @@ public final class KaonaAssistantAgent: ObservableObject {
         }
         let engine = AVAudioEngine()
         req.shouldReportPartialResults = true
-        req.contextualStrings = KaonaSharedConfig.speechContextualVocabulary + ["Kaona", "Dis Kaona", "Hey Kaona"]
+        req.contextualStrings = KaonaSharedConfig.speechContextualVocabulary + ["Kaolu", "Dis Kaolu", "Hey Kaolu", "Kaona", "Dis Kaona", "Hey Kaona"]
         if #available(iOS 16.0, *) {
             req.addsPunctuation = true
         }
@@ -358,9 +352,7 @@ public final class KaonaAssistantAgent: ObservableObject {
             let noteBody = planned.notes.isEmpty ? (planned.title.isEmpty ? cmd : planned.title) : planned.notes
             let noteTitle = planned.title.isEmpty ? nil : planned.title
             FlowAudioDaemon.shared.saveVoiceNote(content: noteBody, customTitle: noteTitle)
-            summaryOut = lang == .fr
-                ? "📝 Note enregistrée et synchronisée via Kaona ID : « \(String(noteBody.prefix(70))) »"
-                : "📝 Saved to Kaona Notes: “\(String(noteBody.prefix(70)))”"
+            summaryOut = KaonaL10n.tr("assistant.note_saved", lang, with: [String(noteBody.prefix(70))])
 
         case .translate:
             let targetCode = planned.targetLang.lowercased()
@@ -386,19 +378,30 @@ public final class KaonaAssistantAgent: ObservableObject {
             return
 
         case .pcAgent:
-            let pcRes = await dispatchHeadlessPcAgentTask(instruction: planned.pcInstruction.isEmpty ? cmd : planned.pcInstruction, lang: lang)
-            ok = pcRes.ok
-            summaryOut = pcRes.message
+            let order = KaonaPendingPcTask(instruction: planned.pcInstruction.isEmpty ? cmd : planned.pcInstruction)
+            pcOrderToConfirm = order
+            ok = false
+            summaryOut = KaonaL10n.tr("assistant.pc_confirm_wait", lang, with: [order.instruction])
 
         case .answer:
             summaryOut = planned.spokenReply.isEmpty
-                ? (lang == .fr ? "C’est fait." : "Done.")
+                ? (KaonaL10n.tr("assistant.done", lang))
                 : planned.spokenReply
         }
 
+        report(summaryOut, of: cmd, tool: toolKind, ok: ok, speak: speakResponse)
+    }
+
+    /// The person said yes to `order`, as the alert showed it.
+    fileprivate func sendConfirmedPcOrder(_ order: KaonaPendingPcTask) async {
+        let res = await dispatchHeadlessPcAgentTask(instruction: order.instruction, lang: FlowAudioDaemon.shared.uiLanguage)
+        report(res.message, of: order.instruction, tool: .pcAgent, ok: res.ok, speak: true)
+    }
+
+    private func report(_ summaryOut: String, of prompt: String, tool: KaonaAgentToolKind, ok: Bool, speak: Bool) {
         let logEntry = KaonaAgentExecutionLog(
-            prompt: cmd,
-            tool: toolKind,
+            prompt: prompt,
+            tool: tool,
             summary: summaryOut,
             succeeded: ok
         )
@@ -406,7 +409,7 @@ public final class KaonaAssistantAgent: ObservableObject {
         persistLogs()
 
         UINotificationFeedbackGenerator().notificationOccurred(ok ? .success : .warning)
-        if speakResponse && !summaryOut.isEmpty {
+        if speak && !summaryOut.isEmpty {
             let cleanSpoken = summaryOut
                 .replacingOccurrences(of: "📝 ", with: "")
                 .replacingOccurrences(of: "📅 ", with: "")
@@ -438,12 +441,12 @@ public final class KaonaAssistantAgent: ObservableObject {
         let nowISO = isoFmt.string(from: now)
 
         let dfHuman = DateFormatter()
-        dfHuman.locale = Locale(identifier: lang == .fr ? "fr_FR" : "en_US")
+        dfHuman.locale = Locale(identifier: lang.primarySpeechLocale)
         dfHuman.dateFormat = "EEEE d MMMM yyyy HH:mm"
         let nowHuman = dfHuman.string(from: now)
 
         let sysPrompt = """
-        You are "Kaona", the intelligent voice assistant inside Kaona Flow on iOS.
+        You are "Kaolu", the intelligent voice assistant inside Kaolu Voice on iOS.
         Current local date/time: \(nowHuman) (\(nowISO)).
         Choose the single best tool for the user's request and output ONLY valid JSON matching this exact schema (no markdown fences):
         {
@@ -557,9 +560,7 @@ public final class KaonaAssistantAgent: ObservableObject {
         }
         call.tool = "kaona_note"
         call.notes = command
-        call.spokenReply = lang == .fr
-            ? "Note enregistrée dans Kaona Flow : \(command)"
-            : "Saved in Kaona Flow: \(command)"
+        call.spokenReply = KaonaL10n.tr("assistant.note_saved", lang, with: [command])
         return call
     }
 
@@ -626,9 +627,7 @@ public final class KaonaAssistantAgent: ObservableObject {
         guard granted else {
             return (
                 false,
-                lang == .fr
-                    ? "Autorise l’accès Calendrier dans Réglages iOS → Kaona Flow."
-                    : "Please allow Calendar access in iOS Settings → Kaona Flow."
+                KaonaL10n.tr("assistant.calendar_perm", lang)
             )
         }
 
@@ -651,15 +650,13 @@ public final class KaonaAssistantAgent: ObservableObject {
         do {
             try eventStore.save(event, span: .thisEvent)
             let df = DateFormatter()
-            df.locale = Locale(identifier: lang == .fr ? "fr_FR" : "en_US")
+            df.locale = Locale(identifier: lang.primarySpeechLocale)
             df.dateStyle = .medium
             df.timeStyle = .short
             let formatted = df.string(from: startDate)
             return (
                 true,
-                lang == .fr
-                    ? "📅 Ajouté au calendrier : « \(title) » le \(formatted)."
-                    : "📅 Added to Calendar: “\(title)” on \(formatted)."
+                KaonaL10n.tr("assistant.event_added", lang, with: [title, formatted])
             )
         } catch {
             return (false, error.localizedDescription)
@@ -686,9 +683,7 @@ public final class KaonaAssistantAgent: ObservableObject {
         guard granted else {
             return (
                 false,
-                lang == .fr
-                    ? "Autorise l’accès Rappels dans Réglages iOS → Kaona Flow."
-                    : "Please allow Reminders access in iOS Settings → Kaona Flow."
+                KaonaL10n.tr("assistant.reminders_perm", lang)
             )
         }
 
@@ -709,16 +704,14 @@ public final class KaonaAssistantAgent: ObservableObject {
             try eventStore.save(reminder, commit: true)
             return (
                 true,
-                lang == .fr
-                    ? "⏰ Rappel créé : « \(title) »."
-                    : "⏰ Reminder created: “\(title)”."
+                KaonaL10n.tr("assistant.reminder_added", lang, with: [title])
             )
         } catch {
             return (false, error.localizedDescription)
         }
     }
 
-    // MARK: - Zero-Trust PC Agent Bridge (LAN + VPN Failover + Kaona ID Auto-Pairing)
+    // MARK: - Zero-Trust PC Agent Bridge (LAN + VPN Failover + Kaolu Account Auto-Pairing)
 
     private func dispatchHeadlessPcAgentTask(
         instruction: String,
@@ -728,15 +721,8 @@ public final class KaonaAssistantAgent: ObservableObject {
         if KaonaNetworkGate.isStrictMode {
             return (false, KaonaL10n.tr("strict.blocked", lang))
         }
-        var primaryBase = KaonaSharedConfig.engineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        var tsBase = KaonaSharedConfig.tailscaleEngineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Zero-click auto-discovery: if not paired yet, pull pairing metadata from Kaona ID first!
-        if primaryBase.isEmpty && tsBase.isEmpty && KaonaIdClient.shared.currentStatus.connected {
-            await FlowAudioDaemon.shared.syncAll()
-            primaryBase = KaonaSharedConfig.engineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            tsBase = KaonaSharedConfig.tailscaleEngineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+        let primaryBase = KaonaSharedConfig.engineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tsBase = KaonaSharedConfig.tailscaleEngineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var endpoints: [(base: String, timeout: TimeInterval)] = []
         if !primaryBase.isEmpty {
@@ -749,15 +735,13 @@ public final class KaonaAssistantAgent: ObservableObject {
         if endpoints.isEmpty {
             return (
                 false,
-                lang == .fr
-                    ? "📱 Ton iPhone n’est pas encore jumelé à ton PC : connecte-toi à Kaona ID ou scanne le QR Mobile dans Kaona Flow sur Windows."
-                    : "📱 Your iPhone is not paired with your PC yet: sign into Kaona ID or scan the Mobile QR in Kaona Flow on Windows."
+                KaonaL10n.tr("assistant.not_paired", lang)
             )
         }
 
         let body: [String: Any] = [
             "instruction": instruction,
-            "source": "Kaona Speech iOS (Hey Kaona)",
+            "source": "Kaolu Voice iOS (Hey Kaolu)",
             "language": lang.rawValue,
             "prefer_headless_mcp": true
         ]
@@ -792,9 +776,7 @@ public final class KaonaAssistantAgent: ObservableObject {
                     if let msg = json["message"] as? String, !msg.isEmpty {
                         replyText = msg
                     } else {
-                        replyText = lang == .fr
-                            ? "💻 Action exécutée sur ton PC : « \(instruction) »."
-                            : "💻 Executed on your PC: “\(instruction)”."
+                        replyText = KaonaL10n.tr("assistant.pc_done", lang, with: [instruction])
                     }
                     var item = KaonaPendingPcTask(instruction: instruction, status: okVal ? "dispatched" : "failed")
                     item.status = okVal ? "dispatched" : "failed"
@@ -808,9 +790,7 @@ public final class KaonaAssistantAgent: ObservableObject {
         if sawUnauthorized {
             return (
                 false,
-                lang == .fr
-                    ? "🔒 Jeton PC expiré ou invalide — synchronise Kaona ID ou rescanne le QR Mobile sur ton PC."
-                    : "🔒 PC pairing token expired — sync Kaona ID or rescan the Mobile QR on your PC."
+                KaonaL10n.tr("assistant.pc_token", lang)
             )
         }
 
@@ -819,15 +799,13 @@ public final class KaonaAssistantAgent: ObservableObject {
         pendingPcTasks.insert(queued, at: 0)
         persistPcQueue()
         FlowAudioDaemon.shared.saveVoiceNote(
-            content: "💻 [Action Agent PC en attente — PC hors ligne]\nCommande : \(instruction)",
-            customTitle: "🤖 Agent PC — \(String(instruction.prefix(34)))"
+            content: "[Action Agent PC en attente — PC hors ligne]\nCommande : \(instruction)",
+            customTitle: "Agent PC — \(String(instruction.prefix(34)))"
         )
         let pcLabel = KaonaSharedConfig.pairedPcName.isEmpty ? "ton PC" : KaonaSharedConfig.pairedPcName
         return (
             false,
-            lang == .fr
-                ? "📡 \(pcLabel) est hors de portée Wi-Fi / Tailscale (éteint ou en veille) — commande mise en attente : « \(instruction) »."
-                : "📡 \(pcLabel) is unreachable over Wi-Fi / Tailscale — queued: “\(instruction)”."
+            KaonaL10n.tr("assistant.pc_waiting", lang, with: [pcLabel, instruction])
         )
     }
 
@@ -899,7 +877,42 @@ public final class KaonaAssistantAgent: ObservableObject {
     }
 }
 
-// MARK: - SwiftUI "Dis Kaona / Hey Kaona" Agent Card
+// MARK: - Yes or no before an instruction leaves for the computer
+
+struct KaonaPcOrderAlert: ViewModifier {
+    @ObservedObject private var agent = KaonaAssistantAgent.shared
+    @Environment(\.scenePhase) private var scenePhase
+    let lang: KaonaUILanguage
+    /// Another alert is on the screen: this one comes after it.
+    let waits: Bool
+
+    init(lang: KaonaUILanguage, waits: Bool) {
+        self.lang = lang
+        self.waits = waits
+    }
+
+    func body(content: Content) -> some View {
+        content.alert(
+            KaonaL10n.tr("assistant.pc_confirm_title", lang),
+            isPresented: Binding(
+                get: { agent.pcOrderToConfirm != nil && !waits && scenePhase == .active },
+                // Only an answer empties it: iOS also closes the alert when the app leaves the screen.
+                set: { _ in }
+            ),
+            presenting: agent.pcOrderToConfirm
+        ) { order in
+            Button(KaonaL10n.tr("assistant.pc_confirm_send", lang)) {
+                agent.pcOrderToConfirm = nil
+                Task { await agent.sendConfirmedPcOrder(order) }
+            }
+            Button(KaonaL10n.tr("common.cancel", lang), role: .cancel) { agent.pcOrderToConfirm = nil }
+        } message: { order in
+            Text(verbatim: order.instruction)
+        }
+    }
+}
+
+// MARK: - SwiftUI "Dis Kaolu / Hey Kaolu" Agent Card
 
 public struct KaonaAssistantCardView: View {
     @ObservedObject private var agent = KaonaAssistantAgent.shared
@@ -914,11 +927,11 @@ public struct KaonaAssistantCardView: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 HStack(spacing: 6) {
-                    Image(systemName: "waveform.badge.sparkles")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                    Image(systemName: "waveform")
+                        .font(.system(.footnote, weight: .semibold))
+                        .foregroundColor(KaonaTheme.accent)
                     Text(KaonaL10n.tr("assistant.title", lang))
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(Color(white: 0.68))
                         .lineLimit(1)
                 }
@@ -933,23 +946,23 @@ public struct KaonaAssistantCardView: View {
                                 .tint(.black)
                         } else {
                             Image(systemName: agent.isListeningCommand ? "stop.fill" : "mic.fill")
-                                .font(.system(size: 10.5, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                         }
                         Text(
                             agent.isListeningCommand
                                 ? KaonaL10n.finishButton(lang)
                                 : KaonaL10n.tr("assistant.ask_btn", lang)
                         )
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(.caption, weight: .bold))
                     }
                     .foregroundColor(agent.isListeningCommand ? .white : .black)
                     .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
+                    .kaonaSmallButton()
                     .background(
                         Capsule().fill(
                             agent.isListeningCommand
                                 ? Color(red: 0.88, green: 0.22, blue: 0.16)
-                                : Color(red: 0.56, green: 0.90, blue: 0.84)
+                                : KaonaTheme.accent
                         )
                     )
                 }
@@ -957,7 +970,7 @@ public struct KaonaAssistantCardView: View {
             }
 
             Text(KaonaL10n.tr("assistant.desc", lang))
-                .font(.system(size: 11.5))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.72))
 
             if agent.isListeningCommand {
@@ -967,11 +980,11 @@ public struct KaonaAssistantCardView: View {
                         .frame(width: 8, height: 8)
                     Text(
                         agent.liveCommandTranscript.isEmpty
-                            ? (lang == .fr ? "Je t’écoute… (ex : « Ajoute RDV demain à 14h »)" : "Listening…")
+                            ? (KaonaL10n.tr("assistant.listening", lang))
                             : agent.liveCommandTranscript
                     )
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundColor(Color(red: 0.62, green: 0.94, blue: 0.86))
+                    .font(.system(.footnote, weight: .medium))
+                    .foregroundColor(KaonaTheme.accent)
                     .lineLimit(2)
                 }
                 .padding(10)
@@ -982,7 +995,7 @@ public struct KaonaAssistantCardView: View {
 
             HStack(spacing: 8) {
                 TextField(KaonaL10n.tr("assistant.placeholder", lang), text: $manualCommandText)
-                    .font(.system(size: 12.5))
+                    .font(.footnote)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 8)
                     .background(Color.black.opacity(0.35))
@@ -996,7 +1009,7 @@ public struct KaonaAssistantCardView: View {
                     Button(action: submitManual) {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 24))
-                            .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                            .foregroundColor(KaonaTheme.accent)
                     }
                     .buttonStyle(.plain)
                 }
@@ -1013,7 +1026,7 @@ public struct KaonaAssistantCardView: View {
                 )
             ) {
                 Text(KaonaL10n.tr("assistant.toggle_cmd", lang))
-                    .font(.system(size: 12))
+                    .font(.caption)
                     .foregroundColor(Color(white: 0.88))
             }
 
@@ -1021,26 +1034,26 @@ public struct KaonaAssistantCardView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
                         Image(systemName: latest.tool.iconName)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                            .font(.system(.caption, weight: .semibold))
+                            .foregroundColor(KaonaTheme.accent)
                         Text(latest.tool.badgeLabel(lang))
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
-                        Text("• \(latest.createdAt)")
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(.system(.caption, weight: .bold))
+                            .foregroundColor(KaonaTheme.accent)
+                        Text("· \(latest.createdAt)")
+                            .font(.caption.monospacedDigit())
                             .foregroundColor(Color(white: 0.55))
                         Spacer()
                         Button(action: {
                             daemon.toggleSpeak(text: latest.summary, itemId: "assistant_\(latest.id)")
                         }) {
                             Image(systemName: daemon.speakingItemId == "assistant_\(latest.id)" ? "stop.fill" : "speaker.wave.2.fill")
-                                .font(.system(size: 11))
+                                .font(.caption)
                                 .foregroundColor(.white)
                         }
                         .buttonStyle(.plain)
                     }
                     Text(latest.summary)
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .foregroundColor(.white)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1050,11 +1063,11 @@ public struct KaonaAssistantCardView: View {
             }
         }
         .padding(15)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
-                .stroke(Color(red: 0.56, green: 0.90, blue: 0.84).opacity(0.26), lineWidth: 1)
+                .stroke(KaonaTheme.accent.opacity(0.26), lineWidth: 1)
         )
     }
 

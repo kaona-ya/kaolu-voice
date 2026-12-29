@@ -5,6 +5,7 @@ import { playKaonaSound } from "../kaonaKit";
 import { Segmented } from "./Segmented";
 import { KaonaCheck } from "./KaonaCheck";
 import { useI18n } from "../i18n/I18nContext";
+import { useEscapeLayer } from "../escapeLayer";
 
 interface AskMemoryModalProps {
   open: boolean;
@@ -21,8 +22,8 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
   onOpenConference,
   onOpenNotesTab,
 }) => {
-  const { lang } = useI18n();
-  const isFr = lang === "fr";
+  const { t } = useI18n();
+  
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const [query, setQuery] = useState<string>("");
@@ -66,17 +67,7 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
     };
   }, [open, query, kindFilter]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  useEscapeLayer(open, onClose);
 
   if (!open) return null;
 
@@ -95,7 +86,7 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
       setAiResult({
         ok: false,
         question: q,
-        answer: err?.message || "Erreur lors de la synthèse mémoire.",
+        answer: err?.message || t("ask.failed"),
         provider: "Erreur",
         latency_ms: 0,
         sources: [],
@@ -115,18 +106,18 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
   const kindBadge = (k: string) => {
     if (k === "conference")
       return {
-        label: isFr ? "Conférence" : "Meeting",
+        label: t("ask.meeting"),
         cls: "bg-[#68bdb0]/20 text-[#9fd9cf] border-[#68bdb0]/35",
         Icon: Users,
       };
     if (k === "note")
       return {
-        label: isFr ? "Note" : "Note",
+        label: t("ask.note"),
         cls: "bg-amber-400/20 text-amber-200 border-amber-400/35",
         Icon: FileText,
       };
     return {
-      label: isFr ? "Dictée" : "Dictation",
+      label: t("ask.dictation"),
       cls: "bg-(--kg-tint)/20 text-[#dfd0ff] border-(--kg-tint)/35",
       Icon: Mic,
     };
@@ -144,11 +135,14 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
           backdropFilter: "blur(28px) saturate(180%)",
           WebkitBackdropFilter: "blur(28px) saturate(180%)",
         }}
-        data-glass-pane=""
+                data-glass-pane=""
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("nav.askMemory")}
         className={`w-full max-w-3xl rounded-3xl border shadow-[0_28px_80px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col max-h-[82vh] ${
           isDark
             ? "bg-[#11131d]/88 border-(--kg-tint)/35 text-[#f4f5fa]"
-            : "bg-white/92 border-white/15 text-[#14151a]"
+            : "bg-[#fcfbf9]/92 border-white/15 text-[#14151a]"
         }`}
       >
         {/* Top Search & Ask Input Bar */}
@@ -165,11 +159,9 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
                   if (!e.target.value.trim()) setAiResult(null);
                 }}
                 placeholder={
-                  isFr
-                    ? "Cherche un mot-clé ou pose une question à ta mémoire vocale"
-                    : "Search keywords or ask a question across your memory"
+                  t("ask.placeholder")
                 }
-                aria-label={isFr ? "Rechercher dans la mémoire vocale" : "Search your voice memory"}
+                aria-label={t("ask.label")}
               />
             </label>
             {query.trim().length > 1 && (
@@ -183,13 +175,15 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
                 ) : (
                   <Sparkles className="w-3.5 h-3.5" />
                 )}
-                <span className="k-lab">{askingAi ? (isFr ? "Synthèse…" : "Thinking…") : isFr ? "Demander à l'IA ↵" : "Ask AI ↵"}</span>
+                <span className="k-lab">{askingAi ? (t("ask.thinking")) : t("ask.run")}</span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
               className="k-aura k-aura--sm k-aura--icon k-aura--ghost cursor-pointer"
+              title={t("common.close")}
+              aria-label={t("common.close")}
             >
               <X className="w-4 h-4" />
             </button>
@@ -198,18 +192,18 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
           {/* Filter Pills */}
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <Segmented<typeof kindFilter>
-              ariaLabel={isFr ? "Type de souvenir" : "Memory type"}
+              ariaLabel={t("ask.kind")}
               value={kindFilter}
               options={[
-                { id: "all", label: isFr ? "Toute la mémoire" : "All Memory" },
-                { id: "conference", label: isFr ? "Réunions" : "Conferences", title: isFr ? "Réunions & Conférences" : "Conferences" },
-                { id: "dictation", label: isFr ? "Dictées" : "Dictations", title: isFr ? "Dictées PC & Mobile" : "PC & Mobile Dictations" },
-                { id: "note", label: isFr ? "Notes vocales" : "Voice Notes" },
+                { id: "all", label: t("ask.all") },
+                { id: "conference", label: t("ask.meetings"), title: t("ask.meetings") },
+                { id: "dictation", label: t("ask.dictations"), title: t("ask.dictations") },
+                { id: "note", label: t("ask.notes") },
               ]}
               onChange={setKindFilter}
             />
-            <span className="text-[10.5px] font-mono opacity-60">
-              {searching ? "…" : `${items.length} ${isFr ? "souvenirs" : "memories"}`}
+            <span className="text-note font-mono opacity-60">
+              {searching ? "…" : t("ask.count", { n: items.length })}
             </span>
           </div>
         </form>
@@ -221,8 +215,8 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[#e6d8ff]">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Kaona Memory • {aiResult.provider}</span>
-                  <span className="font-mono text-[10.5px] opacity-70">{aiResult.latency_ms} ms</span>
+                  <span>Kaolu Memory • {aiResult.provider}</span>
+                  <span className="font-mono text-note opacity-70">{aiResult.latency_ms} ms</span>
                 </div>
                 <button
                   type="button"
@@ -230,7 +224,7 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
                   className="k-liquid k-liquid--sm flex items-center gap-1 cursor-pointer"
                 >
                   {copiedKey === "ai_answer" ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                  <span className="k-lab">{copiedKey === "ai_answer" ? (isFr ? "Copié" : "Copied") : isFr ? "Copier" : "Copy"}</span>
+                  <span className="k-lab">{copiedKey === "ai_answer" ? (t("common.copied")) : t("common.copy")}</span>
                 </button>
               </div>
               <div className="text-xs leading-relaxed whitespace-pre-wrap select-text">
@@ -255,9 +249,7 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
 
           {items.length === 0 && !searching ? (
             <div className="py-10 text-center text-xs opacity-65">
-              {isFr
-                ? "Aucun souvenir vocal correspondant pour ce filtre."
-                : "No matching vocal memory found for this filter."}
+              {t("ask.none")}
             </div>
           ) : (
             <div className="space-y-2">
@@ -275,7 +267,7 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-[10.5px] font-mono opacity-55">#{idx + 1}</span>
+                        <span className="text-note font-mono opacity-55">#{idx + 1}</span>
                         <span className="k-state">
                           {b.label}
                         </span>
@@ -286,16 +278,16 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[10.5px] font-mono opacity-60">{it.date_label}</span>
+                        <span className="text-note font-mono opacity-60">{it.date_label}</span>
                         {it.audio_url && (
                           <button
                             type="button"
                             onClick={() => setPlayingAudioUrl(it.audio_url || null)}
                             className="k-liquid k-liquid--sm flex items-center gap-1 cursor-pointer k-liquid--accent"
-                            title={isFr ? "Écouter l'archive audio" : "Play audio archive"}
+                            title={t("ask.listen")}
                           >
                             <Volume2 className="w-3 h-3" />
-                            <span className="k-lab">Audio</span>
+                            <span className="k-lab">{t("common.listen")}</span>
                           </button>
                         )}
                         {it.kind === "conference" && onOpenConference && (
@@ -308,7 +300,7 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
                             className="k-liquid k-liquid--sm flex items-center gap-1 cursor-pointer"
                           >
                             <ExternalLink className="w-3 h-3" />
-                            <span className="k-lab">{isFr ? "Ouvrir" : "Open"}</span>
+                            <span className="k-lab">{t("common.open")}</span>
                           </button>
                         )}
                         {it.kind === "note" && onOpenNotesTab && (
@@ -321,7 +313,7 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
                             className="k-liquid k-liquid--sm flex items-center gap-1 cursor-pointer"
                           >
                             <ExternalLink className="w-3 h-3" />
-                            <span className="k-lab">{isFr ? "Ouvrir" : "Open"}</span>
+                            <span className="k-lab">{t("common.open")}</span>
                           </button>
                         )}
                         <button
@@ -329,7 +321,7 @@ export const AskMemoryModal: React.FC<AskMemoryModalProps> = ({
                           onClick={() => handleCopy(it.full_text, it.doc_key)}
                           className="k-liquid k-liquid--sm cursor-pointer"
                         >
-                          {copiedKey === it.doc_key ? <KaonaCheck className="w-3.5 h-3.5 text-[#68bdb0]" /> : isFr ? "Copier" : "Copy"}
+                          {copiedKey === it.doc_key ? <KaonaCheck className="w-3.5 h-3.5 text-[#68bdb0]" /> : t("common.copy")}
                         </button>
                       </div>
                     </div>

@@ -1,5 +1,5 @@
 """
-Kaona Speech — Built-in Local MCP Server (`kaona-speech-mcp`)
+Kaolu Voice — Built-in Local MCP Server (`kaolu-voice-mcp`)
 
 Implements Model Context Protocol (JSON-RPC 2.0) over BOTH:
   1. Standard `stdio` (`python -m engine.mcp_server`) for Claude Code, Cursor, Windsurf, and Antigravity
@@ -10,8 +10,8 @@ Exposes the user's live vocal context to coding & productivity agents:
   - `search_kaona_memory`: Fast hybrid FTS5 + semantic search across vocal history
   - `get_recent_dictations`: Read recent spoken prompts / dictations (e.g. "what did I just dictate?")
   - `list_conferences` & `get_conference`: Read structured meeting summaries, hybrid notes, and speaker turns
-  - `create_voice_note`: Save a structured note into Kaona Speech (synced via Kaona ID)
-  - `add_dictionary_word`: Teach Kaona Speech new codebase terms, product names, or phonetic corrections
+  - `create_voice_note`: Save a structured note into Kaolu Voice (synced via Kaolu Account)
+  - `add_dictionary_word`: Teach Kaolu Voice new codebase terms, product names, or phonetic corrections
 """
 
 from __future__ import annotations
@@ -24,17 +24,17 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from .brain.memory_engine import KaonaMemoryEngine
-from .security import TOKEN_HEADER, default_token_file
+from .security import TOKEN_HEADER, default_token_file, engine_port
 from .storage.db import DatabaseManager
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "kaona-speech-mcp", "version": "1.2.0"}
+SERVER_INFO = {"name": "kaolu-voice-mcp", "version": "1.2.0"}
 
 MCP_TOOLS_SCHEMA: List[Dict[str, Any]] = [
     {
         "name": "ask_kaona_memory",
         "description": (
-            "Ask a natural-language question across the user's entire Kaona Speech vocal memory "
+            "Ask a natural-language question across the user's entire Kaolu Voice vocal memory "
             "(all past conferences/meetings, PC & mobile dictations, and voice notes). Returns a synthesized answer with cited sources."
         ),
         "inputSchema": {
@@ -97,7 +97,7 @@ MCP_TOOLS_SCHEMA: List[Dict[str, Any]] = [
     },
     {
         "name": "create_voice_note",
-        "description": "Create a persistent note inside Kaona Speech Notes (synced across devices via Kaona ID).",
+        "description": "Create a persistent note inside Kaolu Voice Notes (synced across devices via Kaolu Account).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -109,7 +109,7 @@ MCP_TOOLS_SCHEMA: List[Dict[str, Any]] = [
     },
     {
         "name": "add_dictionary_word",
-        "description": "Register a project symbol, brand name, or spoken->written replacement into Kaona Speech's custom dictionary.",
+        "description": "Register a project symbol, brand name, or spoken->written replacement into Kaolu Voice's custom dictionary.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -125,14 +125,14 @@ MCP_TOOLS_SCHEMA: List[Dict[str, Any]] = [
 
 def _call_running_engine(method: str, path: str, json_body: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """
-    Calls the running Kaona Speech engine on 127.0.0.1:18765 using the user's local engine token if active.
+    Calls the running Kaolu Voice engine on 127.0.0.1:18765 using the user's local engine token if active.
     """
     try:
         tok_file = default_token_file()
         token = tok_file.read_text(encoding="ascii").strip() if tok_file.exists() else ""
         headers = {TOKEN_HEADER: token} if token else {}
         with httpx.Client(timeout=15.0) as client:
-            resp = client.request(method, f"http://127.0.0.1:18765{path}", json=json_body, headers=headers)
+            resp = client.request(method, f"http://127.0.0.1:{engine_port()}{path}", json=json_body, headers=headers)
             if resp.status_code == 200:
                 return resp.json()
     except Exception:
@@ -309,7 +309,7 @@ def build_mcp_client_config_snippet() -> Dict[str, Any]:
         py_bin = root_dir / "engine" / ".venv" / "bin" / "python"
     return {
         "mcpServers": {
-            "kaona-speech": {
+            "kaolu-voice": {
                 "command": str(py_bin),
                 "args": ["-m", "engine.mcp_server"],
                 "cwd": str(root_dir),

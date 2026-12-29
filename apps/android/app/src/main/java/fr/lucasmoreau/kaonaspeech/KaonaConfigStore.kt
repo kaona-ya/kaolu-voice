@@ -10,7 +10,7 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
- * Shared Vault, Appearance, Pairing & Routing Store for Kaona Flow Android (v2.4.0).
+ * Shared Vault, Appearance, Pairing & Routing Store for Kaolu Voice Android (v2.4.0).
  * Synchronizes state across MainActivity, KaonaOverlayBubbleService, KaonaAccessibilityInjectorService,
  * KaonaSpeechIMEService, and KaonaIdClient.
  */
@@ -20,27 +20,21 @@ object KaonaConfigStore {
 
     data class AccentPreset(
         val id: String,
-        val label: String,
         val primaryHex: String,
         val secondaryHex: String
     )
 
     val ACCENT_PRESETS: List<AccentPreset> = listOf(
-        AccentPreset("violet", "Violet", "#8B7CFF", "#5EEAD4"),
-        AccentPreset("mint", "Mint", "#34D399", "#2DD4BF"),
-        AccentPreset("gold", "Gold", "#FBBF24", "#F59E0B"),
-        AccentPreset("coral", "Coral", "#FB7185", "#F97316"),
-        AccentPreset("sky", "Sky", "#38BDF8", "#818CF8"),
-        AccentPreset("rose", "Rose", "#F472B6", "#C084FC")
+        AccentPreset("violet", "#8B7CFF", "#5EEAD4"),
+        AccentPreset("mint", "#34D399", "#2DD4BF"),
+        AccentPreset("gold", "#FBBF24", "#F59E0B"),
+        AccentPreset("coral", "#FB7185", "#F97316"),
+        AccentPreset("sky", "#38BDF8", "#818CF8"),
+        AccentPreset("rose", "#F472B6", "#C084FC")
     )
 
-    val SURFACE_MODES: List<Pair<String, String>> = listOf(
-        "deep_oled" to "Deep OLED",
-        "dark_solid" to "Dark Studio",
-        "glassmorphism" to "Glassmorphism",
-        "translucent" to "Translucent Air",
-        "frosted_light" to "Frosted Light"
-    )
+    val SURFACE_MODES: List<String> =
+        listOf("deep_oled", "dark_solid", "glassmorphism", "translucent", "frosted_light")
 
     data class BubbleAppearance(
         val surfaceMode: String = "glassmorphism",
@@ -123,6 +117,16 @@ object KaonaConfigStore {
             } catch (_: Exception) {
             }
         }
+    }
+
+    private val lists = KaonaListLock { notifyListeners() }
+
+    /** Reads and writes the dictionary, snippets, notes or history in one step ([KaonaListLock]). */
+    fun <T> editLists(step: () -> T): T = lists.edit(step)
+
+    private fun saveList(context: Context, key: String, json: String) = editLists {
+        prefs(context).edit().putString(key, json).apply()
+        lists.changed()
     }
 
     private fun prefs(context: Context) =
@@ -441,7 +445,7 @@ object KaonaConfigStore {
      * Clé dupliquée : la première est gardée. Null si ce n'est pas un lien d'appairage lisible.
      */
     internal fun pairingQueryParams(raw: String): Map<String, String>? {
-        if (!raw.startsWith("kaonaspeech://pair?", ignoreCase = true)) return null
+        if (KaonaBrand.LINK_SCHEMES.none { raw.startsWith("$it://pair?", ignoreCase = true) }) return null
         val query = raw.substringAfter('?').substringBefore('#')
         val out = LinkedHashMap<String, String>()
         return try {
@@ -468,7 +472,7 @@ object KaonaConfigStore {
             .filter { !it.isISOControl() }
             .trim()
             .take(64)
-            .ifBlank { "Kaona PC" }
+            .ifBlank { "Kaolu PC" }
         return PairingLink.V3(host = host, port = port, fingerprint = fp, pcName = name)
     }
 
@@ -485,7 +489,7 @@ object KaonaConfigStore {
         if (trimmed.isEmpty()) return null
         return try {
             val uri = Uri.parse(trimmed)
-            if (uri.scheme?.lowercase(java.util.Locale.ROOT) != "kaonaspeech") return null
+            if (uri.scheme?.lowercase(java.util.Locale.ROOT) !in KaonaBrand.LINK_SCHEMES) return null
 
             var host = uri.getQueryParameter("host")
                 ?: uri.getQueryParameter("ip")
@@ -513,7 +517,7 @@ object KaonaConfigStore {
             val name = uri.getQueryParameter("name")
                 ?: uri.getQueryParameter("pc")
                 ?: uri.getQueryParameter("hostname")
-                ?: "Kaona PC"
+                ?: "Kaolu PC"
             // L'adresse de repli VPN du lien n'était pas vérifiée. On ne la garde que
             // si c'est une URL http(s) simple vers un hôte privé ou VPN maillé.
             val tailscale = uri.getQueryParameter("tailscale_url")?.trim().orEmpty().let { raw ->
@@ -661,16 +665,32 @@ object KaonaConfigStore {
         notifyListeners()
     }
 
+    fun hasCloudKey(context: Context): Boolean =
+        KaonaCloudAi.PROVIDERS.any { getApiKey(context, it).isNotBlank() }
+
+    private const val CLOUD_AI_ANSWER = "cloud_ai_consent"
+
+    /** Whether the audio may go to Gemini, Groq or OpenAI: null until the person answers. */
+    fun getCloudAiAnswer(context: Context): Boolean? =
+        prefs(context).let { if (it.contains(CLOUD_AI_ANSWER)) it.getBoolean(CLOUD_AI_ANSWER, false) else null }
+
+    fun answerCloudAi(context: Context, agree: Boolean) {
+        prefs(context).edit().putBoolean(CLOUD_AI_ANSWER, agree).apply()
+        notifyListeners()
+    }
+
+    fun mustAskCloudAi(context: Context): Boolean =
+        KaonaCloudAi.mustAsk(getCloudAiAnswer(context), hasCloudKey(context), isStrictLocalOnly(context))
+
     fun getGeminiModel(context: Context): String {
-        return prefs(context).getString("gemini_model", "gemini-2.5-flash")
-            ?.ifBlank { "gemini-2.5-flash" } ?: "gemini-2.5-flash"
+        return KaonaCloudModels.gemini(prefs(context).getString("gemini_model", ""))
     }
 
     fun setGeminiModel(context: Context, model: String) {
-        prefs(context).edit().putString("gemini_model", model.trim().ifBlank { "gemini-2.5-flash" }).apply()
+        prefs(context).edit().putString("gemini_model", KaonaCloudModels.gemini(model)).apply()
     }
 
-    // --- Kaona ID Session ---
+    // --- Kaolu Account Session ---
 
     // The token itself lives in KaonaSecretStore (Android Keystore), not in these prefs.
     private fun plainKv(context: Context) = KaonaSecretStore.prefsKv(context, PREFS_NAME)
@@ -685,6 +705,7 @@ object KaonaConfigStore {
     fun saveKaonaIdSession(context: Context, email: String, token: String) {
         prefs(context).edit()
             .putString("kaona_id_email", email.trim())
+            .remove(SESSION_ENDED)
             .apply()
         KaonaSecretStore.saveToken(plainKv(context), secureKv(context), KaonaSecretStore.KeystoreCipher, token)
         notifyListeners()
@@ -693,19 +714,65 @@ object KaonaConfigStore {
     fun clearKaonaIdSession(context: Context) {
         prefs(context).edit()
             .remove("kaona_id_sync_cursor")
+            .remove(VAULT_SYNC_STATE)
+            .remove(SESSION_ENDED)
             .apply()
         KaonaSecretStore.clearToken(plainKv(context), secureKv(context))
         notifyListeners()
     }
 
-    fun getSyncCursor(context: Context): String =
-        prefs(context).getString("kaona_id_sync_cursor", "") ?: ""
+    private const val SESSION_ENDED = "kaona_id_session_ended"
 
-    fun setSyncCursor(context: Context, cursor: String) {
+    /** The account server no longer knows the session: forgotten here, and said on the account card until the next sign-in. */
+    fun endKaonaIdSession(context: Context) {
+        clearKaonaIdSession(context)
+        prefs(context).edit().putBoolean(SESSION_ENDED, true).apply()
+    }
+
+    fun hasKaonaIdSessionEnded(context: Context): Boolean = prefs(context).getBoolean(SESSION_ENDED, false)
+
+    // What the phone last saw or sent of each Kaolu Account item, and where the reading stopped
+    // (KaonaVaultSyncCore.State). A new key: the cursor of earlier versions (the phone's clock,
+    // never the account's) is not reused, so the first sync after the update reads the account
+    // from the start and sends what never reached it.
+    private const val VAULT_SYNC_STATE = "kaona_id_sync_state_v2"
+
+    fun getVaultSyncState(context: Context): String =
+        prefs(context).getString(VAULT_SYNC_STATE, "") ?: ""
+
+    fun setVaultSyncState(context: Context, json: String) {
         prefs(context).edit()
-            .putString("kaona_id_sync_cursor", cursor)
+            .putString(VAULT_SYNC_STATE, json)
             .putLong("kaona_id_last_sync_ms", System.currentTimeMillis())
             .apply()
+    }
+
+    // --- What goes to the Kaolu Account ---
+
+    private const val ACCOUNT_CHOICE = "kaona_id_choice"
+
+    fun getAccountChoice(context: Context): KaonaAccountChoice =
+        KaonaAccountChoice.read(prefs(context).getString(ACCOUNT_CHOICE, ""), getKaonaIdEmail(context))
+
+    /** True while a signed-in person has not said whether meetings and notes go to the account. */
+    fun mustAskMeetingsNotes(context: Context): Boolean =
+        KaonaIdClient.BASE_URL.isNotEmpty() &&
+            !isStrictLocalOnly(context) &&
+            getKaonaIdToken(context).isNotBlank() &&
+            getAccountChoice(context).meetingsNotes == null
+
+    /** Saves the answer. It deletes nothing, on this phone or on the account. */
+    fun answerMeetingsNotes(context: Context, agree: Boolean) {
+        val choice = getAccountChoice(context)
+        if (agree && choice.meetingsNotes != true) KaonaMeetingSync.startOver(context)
+        prefs(context).edit().putString(ACCOUNT_CHOICE, choice.copy(meetingsNotes = agree).toJson()).apply()
+        notifyListeners()
+    }
+
+    /** Dictation history on the account, on or off. Turning it off deletes nothing. */
+    fun setHistorySync(context: Context, on: Boolean) {
+        prefs(context).edit().putString(ACCOUNT_CHOICE, getAccountChoice(context).copy(history = on).toJson()).apply()
+        notifyListeners()
     }
 
     fun getLastSyncMs(context: Context): Long =
@@ -737,12 +804,14 @@ object KaonaConfigStore {
         val o = orig.trim()
         val c = corr.trim()
         if (o.isEmpty() || c.isEmpty()) return
-        val map = getDictionary(context)
-        map[o] = c
-        saveDictionaryMap(context, map)
+        editLists {
+            val map = getDictionary(context)
+            map[o] = c
+            saveDictionaryMap(context, map)
+        }
     }
 
-    fun removeDictionaryEntry(context: Context, orig: String) {
+    fun removeDictionaryEntry(context: Context, orig: String) = editLists {
         val map = getDictionary(context)
         map.remove(orig)
         saveDictionaryMap(context, map)
@@ -753,8 +822,7 @@ object KaonaConfigStore {
         for ((k, v) in map) {
             if (k.isNotBlank() && v.isNotBlank()) obj.put(k.trim(), v.trim())
         }
-        prefs(context).edit().putString("custom_dict_json", obj.toString()).apply()
-        notifyListeners()
+        saveList(context, "custom_dict_json", obj.toString())
     }
 
     // --- Voice Snippets ---
@@ -788,19 +856,21 @@ object KaonaConfigStore {
         val t = trigger.trim()
         val e = expansion.trim()
         if (t.isEmpty() || e.isEmpty()) return
-        val list = getSnippets(context).toMutableList()
-        val existingIdx = list.indexOfFirst { it.trigger.equals(t, ignoreCase = true) }
-        val item = SnippetItem(
-            id = if (existingIdx >= 0) list[existingIdx].id else UUID.randomUUID().toString(),
-            trigger = t,
-            expansion = e,
-            updatedAt = System.currentTimeMillis()
-        )
-        if (existingIdx >= 0) list[existingIdx] = item else list.add(0, item)
-        saveSnippets(context, list)
+        editLists {
+            val list = getSnippets(context).toMutableList()
+            val existingIdx = list.indexOfFirst { it.trigger.equals(t, ignoreCase = true) }
+            val item = SnippetItem(
+                id = if (existingIdx >= 0) list[existingIdx].id else UUID.randomUUID().toString(),
+                trigger = t,
+                expansion = e,
+                updatedAt = System.currentTimeMillis()
+            )
+            if (existingIdx >= 0) list[existingIdx] = item else list.add(0, item)
+            saveSnippets(context, list)
+        }
     }
 
-    fun removeSnippet(context: Context, id: String) {
+    fun removeSnippet(context: Context, id: String) = editLists {
         saveSnippets(context, getSnippets(context).filterNot { it.id == id })
     }
 
@@ -815,8 +885,7 @@ object KaonaConfigStore {
                     .put("updated_at", it.updatedAt)
             )
         }
-        prefs(context).edit().putString("snippets_json", arr.toString()).apply()
-        notifyListeners()
+        saveList(context, "snippets_json", arr.toString())
     }
 
     // --- Voice Notes ---
@@ -854,13 +923,12 @@ object KaonaConfigStore {
             source = source,
             createdAt = System.currentTimeMillis()
         )
-        val list = getNotes(context).toMutableList()
-        list.add(0, item)
-        saveNotes(context, list.take(200))
+        // Never cut here: an older note leaves this list once the account has it (KaonaVaultSyncCore).
+        editLists { saveNotes(context, listOf(item) + getNotes(context)) }
         return item
     }
 
-    fun removeNote(context: Context, id: String) {
+    fun removeNote(context: Context, id: String) = editLists {
         saveNotes(context, getNotes(context).filterNot { it.id == id })
     }
 
@@ -875,11 +943,14 @@ object KaonaConfigStore {
                     .put("created_at", n.createdAt)
             )
         }
-        prefs(context).edit().putString("voice_notes_json", arr.toString()).apply()
-        notifyListeners()
+        saveList(context, "voice_notes_json", arr.toString())
     }
 
     // --- Dictation History ---
+
+    /** How many notes and dictations this phone keeps once the account has the older ones. */
+    const val MAX_NOTES = 200
+    const val MAX_HISTORY = 150
 
     fun getHistory(context: Context): List<DictationHistoryItem> {
         val raw = prefs(context).getString("dictation_history_json", "[]") ?: "[]"
@@ -916,19 +987,21 @@ object KaonaConfigStore {
     ) {
         val clean = text.trim()
         if (clean.isEmpty()) return
-        val list = getHistory(context).toMutableList()
-        list.add(
-            0,
-            DictationHistoryItem(
-                id = UUID.randomUUID().toString(),
-                text = clean,
-                targetApp = targetApp.ifBlank { "Android" },
-                routeUsed = routeUsed,
-                latencyMs = latencyMs,
-                createdAt = System.currentTimeMillis()
-            )
+        val item = DictationHistoryItem(
+            id = UUID.randomUUID().toString(),
+            text = clean,
+            targetApp = targetApp.ifBlank { "Android" },
+            routeUsed = routeUsed,
+            latencyMs = latencyMs,
+            createdAt = System.currentTimeMillis()
         )
-        saveHistory(context, list.take(150))
+        editLists { saveHistory(context, latestHistory(context, listOf(item) + getHistory(context))) }
+    }
+
+    /** The latest dictations; all of them while they go to the account, which cuts the list once it has them. */
+    private fun latestHistory(context: Context, items: List<DictationHistoryItem>): List<DictationHistoryItem> {
+        val goesToAccount = getKaonaIdToken(context).isNotBlank() && getAccountChoice(context).allows("history")
+        return if (goesToAccount) items else items.take(MAX_HISTORY)
     }
 
     fun clearHistory(context: Context) {
@@ -948,8 +1021,7 @@ object KaonaConfigStore {
                     .put("created_at", h.createdAt)
             )
         }
-        prefs(context).edit().putString("dictation_history_json", arr.toString()).apply()
-        notifyListeners()
+        saveList(context, "dictation_history_json", arr.toString())
     }
 
     // --- JSON Vault Backup Export / Import (.kaona-backup) ---
@@ -1029,8 +1101,8 @@ object KaonaConfigStore {
         return root.toString(2)
     }
 
-    fun importVaultJson(context: Context, jsonStr: String, merge: Boolean = true): Boolean {
-        return try {
+    fun importVaultJson(context: Context, jsonStr: String, merge: Boolean = true): Boolean = editLists {
+        try {
             val root = JSONObject(jsonStr)
             root.optString("locale", "").takeIf { it.isNotBlank() }?.let {
                 KaonaI18n.setLocalePref(context, it)
@@ -1110,7 +1182,7 @@ object KaonaConfigStore {
                     }
                 }
                 merged.sortByDescending { it.createdAt }
-                saveNotes(context, merged.take(200))
+                saveNotes(context, merged)
             }
 
             // History
@@ -1136,7 +1208,7 @@ object KaonaConfigStore {
                     }
                 }
                 merged.sortByDescending { it.createdAt }
-                saveHistory(context, merged.take(150))
+                saveHistory(context, latestHistory(context, merged))
             }
 
             notifyListeners()

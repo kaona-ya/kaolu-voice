@@ -17,21 +17,12 @@ public enum KaonaArchitectStyle: String, CaseIterable, Codable, Identifiable {
     public var id: String { rawValue }
 
     public func label(_ lang: KaonaUILanguage) -> String {
-        if lang == .fr {
-            switch self {
-            case .structured: return "Structuré"
-            case .bugFix: return "Bug Fix"
-            case .featureSpec: return "Feature Spec"
-            case .checklist: return "Checklist"
-            case .concise: return "Concis"
-            }
-        }
         switch self {
-        case .structured: return "Structured"
-        case .bugFix: return "Bug Fix"
-        case .featureSpec: return "Feature Spec"
-        case .checklist: return "Checklist"
-        case .concise: return "Concise"
+        case .structured: return KaonaL10n.tr("architect.style_structured", lang)
+        case .bugFix: return KaonaL10n.tr("architect.style_bug", lang)
+        case .featureSpec: return KaonaL10n.tr("architect.style_feature", lang)
+        case .checklist: return KaonaL10n.tr("architect.style_checklist", lang)
+        case .concise: return KaonaL10n.tr("architect.style_concise", lang)
         }
     }
 
@@ -215,9 +206,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
                 guard let self = self else { return }
                 guard authStatus == .authorized else {
                     self.statusIsSuccess = false
-                    self.statusBanner = KaonaL10n.current == .fr
-                        ? "Autorise la Reconnaissance vocale dans Réglages iOS → Kaona Flow."
-                        : "Please enable Speech Recognition in iOS Settings → Kaona Flow."
+                    self.statusBanner = KaonaL10n.tr("architect.speech_perm", KaonaL10n.current)
                     return
                 }
                 if #available(iOS 17.0, *) {
@@ -366,7 +355,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
     }
 
     private func startRecognitionSegment() {
-        let localeId = KaonaL10n.current == .fr ? "fr-FR" : "en-US"
+        let localeId = KaonaL10n.current.primarySpeechLocale
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)) ?? SFSpeechRecognizer() else {
             return
         }
@@ -383,8 +372,8 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
             req.addsPunctuation = true
         }
         req.contextualStrings = [
-            "Antigravity", "Claude Code", "Cursor", "Kaona Flow",
-            "Kaona Wheel", "Kaona OS", "Kaona Darkroom", "Uppwind",
+            "Antigravity", "Claude Code", "Cursor", "Kaolu Voice",
+            "Kaolu Ring", "Kaolu Suite", "Kaolu Lab", "Uppwind",
             "Google Calendar", "EventKit", "SwiftUI", "TypeScript"
         ]
         self.recognitionRequest = req
@@ -487,13 +476,12 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
 
         let spokenAliases: [(keywords: [String], repo: String)] = [
             (["kaona speech", "kaona-flow", "kaonaflow"], "kaona-flow"),
-            (["kaona wheel", "kaona reel", "kaona-wheel"], "kaona-wheel"),
+            (["kaolu ring", "kaolu wheel", "kaona wheel", "kaona reel", "kaona-wheel"], "kaona-wheel"),
             (["kaona darkroom", "darkroom"], "kaona-darkroom"),
             (["kaona os", "kaona-os"], "kaona-os"),
             (["kaona video", "kaona-video"], "kaona-video"),
             (["kaona music", "kaona app", "kaona-app"], "kaona-app"),
-            (["kaona capture", "kaona-capture"], "kaona-capture"),
-            (["pogosphere", "pogosphère", "pogo sphere", "pogo sphère"], "pogosphere"),
+            (["kaolu capture", "kaolu clip", "kaona capture", "kaona-capture"], "kaona-capture"),
             (["uppwind"], "uppwind")
         ]
 
@@ -534,9 +522,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
                 deliveryMode = "active_window"
                 selectedOpenHwnd = exactWin.hwnd
                 let label = "\(exactWin.agentLabel) · \(exactWin.repoName.isEmpty ? exactWin.conversationHint : exactWin.repoName)"
-                voiceDetectedHint = KaonaL10n.current == .fr
-                    ? "✨ Cible détectée dans ta voix : \(label)"
-                    : "✨ Voice-detected target: \(label)"
+                voiceDetectedHint = KaonaL10n.tr("architect.heard_target", KaonaL10n.current, with: [label])
                 return
             }
         }
@@ -546,9 +532,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
                 deliveryMode = "new_conversation"
             }
             let agLabel = selectedNewAgent == "claude_code" ? "Claude Code" : "Antigravity"
-            voiceDetectedHint = KaonaL10n.current == .fr
-                ? "✨ Projet détecté dans ta voix : \(agLabel) · \(rp)"
-                : "✨ Voice-detected project: \(agLabel) · \(rp)"
+            voiceDetectedHint = KaonaL10n.tr("architect.heard_project", KaonaL10n.current, with: [agLabel, rp])
         }
     }
 
@@ -662,7 +646,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
             return "\(win.agentLabel) · \(repoPart)"
         }
         let agLabel = selectedNewAgent == "claude_code" ? "Claude Code" : "Antigravity"
-        return "🆕 \(agLabel) · \(selectedRepoName)"
+        return "\(agLabel) · \(selectedRepoName)"
     }
 
     public func generateStructuredPrompt() async {
@@ -703,7 +687,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
                !promptOut.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 structuredPrompt = promptOut.trimmingCharacters(in: .whitespacesAndNewlines)
                 let prov = (json["provider"] as? String) ?? "PC Engine"
-                lastFormatBadge = "💻 \(prov)"
+                lastFormatBadge = "\(prov)"
                 pcReachable = true
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 return
@@ -727,7 +711,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
             offlineOut = "\(selectedSlashPrefix)\n\n\(offlineOut)"
         }
         structuredPrompt = offlineOut
-        lastFormatBadge = "📱 Mode Hors-Ligne"
+        lastFormatBadge = "Mode Hors-Ligne"
     }
 
     private func formatDirectlyViaCloudLLM(raw: String) async -> String? {
@@ -749,7 +733,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
         }
 
         let sysPrompt = """
-        Tu es le Mode Prompt Architect Mobile de Kaona Flow.
+        Tu es le Mode Prompt Architect Mobile de Kaolu Voice.
         Transforme ce flux de pensée dicté à l'oral (avec hésitations, retours en arrière ou idées dans le désordre) en un prompt d'ingénierie logicielle d'une clarté chirurgicale pour \(ideLabel).
         \(repoHint)\(styleInstruction)
         Règles strictes :
@@ -782,7 +766,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
                let choices = json["choices"] as? [[String: Any]],
                let msg = choices.first?["message"] as? [String: Any],
                let content = msg["content"] as? String, !content.isEmpty {
-                lastFormatBadge = "☁️ Groq 70B (4G/5G)"
+                lastFormatBadge = "Groq 70B (4G/5G)"
                 return content
             }
         }
@@ -814,7 +798,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
                    let content = cands.first?["content"] as? [String: Any],
                    let parts = content["parts"] as? [[String: Any]],
                    let txt = parts.first?["text"] as? String, !txt.isEmpty {
-                    lastFormatBadge = "✨ Gemini Flash (4G/5G)"
+                    lastFormatBadge = "Gemini Flash (4G/5G)"
                     return txt
                 }
             }
@@ -911,9 +895,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
         persistQueue()
         UIPasteboard.general.string = textToSend
         statusIsSuccess = true
-        statusBanner = KaonaL10n.current == .fr
-            ? "📦 PC hors de portée (mode rue) : prompt gardé en file d’attente (\(targetAgent == "claude_code" ? "Claude Code" : "Antigravity") · \(targetRepoName)) + copié dans ton presse-papiers !"
-            : "📦 PC unreachable (street mode): prompt saved to queue (\(targetRepoName)) + copied to clipboard!"
+        statusBanner = KaonaL10n.tr("architect.queued_copied")
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
@@ -970,9 +952,7 @@ public final class KaonaPromptArchitectCoordinator: ObservableObject {
         persistQueue()
         if sentCount > 0 {
             statusIsSuccess = true
-            statusBanner = KaonaL10n.current == .fr
-                ? "🚀 \(sentCount) prompt(s) en attente injecté(s) sur ton PC !"
-                : "🚀 Injected \(sentCount) queued prompt(s) onto your PC!"
+            statusBanner = KaonaL10n.tr("architect.flushed", KaonaL10n.current, with: [sentCount])
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
         return sentCount
@@ -997,10 +977,10 @@ public struct KaonaPromptArchitectSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let lang = KaonaL10n.current
-    private let bgDark = Color(red: 0.055, green: 0.062, blue: 0.095)
+    private let bgDark = Color(white: 0.071)
     private let cardFill = Color.white.opacity(0.06)
-    private let accentPurple = Color(red: 0.68, green: 0.52, blue: 1.0)
-    private let accentMint = Color(red: 0.38, green: 0.88, blue: 0.78)
+    private let accentPurple = Color(white: 0.589)
+    private let accentMint = Color(white: 0.766)
     private let claudeAmber = Color(red: 0.95, green: 0.58, blue: 0.28)
 
     public init() {}
@@ -1027,26 +1007,26 @@ public struct KaonaPromptArchitectSheetView: View {
                     .padding(.bottom, 32)
                 }
             }
-            .navigationTitle(lang == .fr ? "Prompt Architect → PC" : "Prompt Architect → PC")
+            .navigationTitle("Prompt Architect")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if !coord.rawThoughtText.isEmpty || !coord.structuredPrompt.isEmpty {
-                        Button(lang == .fr ? "Vider" : "Clear") {
+                        Button(KaonaL10n.tr("common.clear", lang)) {
                             coord.clearAll()
                         }
-                        .font(.system(size: 13.5, weight: .medium))
+                        .font(.system(.footnote, weight: .medium))
                         .foregroundColor(.white.opacity(0.68))
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(lang == .fr ? "Fermer" : "Done") {
+                    Button(KaonaL10n.tr("common.close", lang)) {
                         if coord.isRecording {
                             coord.pauseThoughtCapture()
                         }
                         dismiss()
                     }
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(.subheadline, weight: .semibold))
                     .foregroundColor(accentMint)
                 }
             }
@@ -1069,19 +1049,17 @@ public struct KaonaPromptArchitectSheetView: View {
                 Text(
                     coord.pcReachable
                         ? (coord.pcLocked
-                            ? (lang == .fr ? "PC \(coord.pcHostname) connecté (écran verrouillé)" : "PC \(coord.pcHostname) connected (locked)")
-                            : (lang == .fr ? "Relié en direct à \(coord.pcHostname)" : "Live connected to \(coord.pcHostname)"))
-                        : (lang == .fr ? "Mode Rue / 4G-5G (mise en file d’attente auto)" : "Street Mode / 4G-5G (auto-queue ready)")
+                            ? (KaonaL10n.tr("architect.pc_locked", lang, with: [coord.pcHostname]))
+                            : (KaonaL10n.tr("architect.pc_on", lang, with: [coord.pcHostname])))
+                        : (KaonaL10n.tr("architect.pc_off", lang))
                 )
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.system(.footnote, weight: .semibold))
                 .foregroundColor(.white)
 
                 Text(
-                    lang == .fr
-                        ? "Parle librement sans te presser : les pauses de réflexion ne coupent jamais le micro."
-                        : "Speak freely at your own pace: thinking pauses never cut off the mic."
+                    KaonaL10n.tr("architect.free", lang)
                 )
-                .font(.system(size: 11))
+                .font(.caption)
                 .foregroundColor(.white.opacity(0.60))
             }
 
@@ -1094,7 +1072,7 @@ public struct KaonaPromptArchitectSheetView: View {
                     ProgressView().scaleEffect(0.75).tint(.white)
                 } else {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(.footnote, weight: .semibold))
                         .foregroundColor(.white.opacity(0.8))
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.white.opacity(0.09)))
@@ -1119,12 +1097,10 @@ public struct KaonaPromptArchitectSheetView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label(
-                    lang == .fr
-                        ? "\(coord.queuedPrompts.count) prompt(s) dicté(s) dans la rue en attente"
-                        : "\(coord.queuedPrompts.count) street prompt(s) queued for PC",
+                    KaonaL10n.tr("architect.waiting", lang, with: [coord.queuedPrompts.count]),
                     systemImage: "tray.full.fill"
                 )
-                .font(.system(size: 12.5, weight: .bold))
+                .font(.system(.footnote, weight: .bold))
                 .foregroundColor(claudeAmber)
 
                 Spacer()
@@ -1133,11 +1109,11 @@ public struct KaonaPromptArchitectSheetView: View {
                     Button(action: {
                         Task { await coord.flushQueuedPrompts() }
                     }) {
-                        Text(lang == .fr ? "⚡ Envoyer au PC" : "⚡ Flush to PC")
-                            .font(.system(size: 11.5, weight: .bold))
+                        Text(KaonaL10n.tr("architect.flush", lang))
+                            .font(.system(.caption, weight: .bold))
                             .foregroundColor(.black)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .kaonaSmallButton()
                             .background(Capsule().fill(accentMint))
                     }
                     .buttonStyle(.plain)
@@ -1146,13 +1122,14 @@ public struct KaonaPromptArchitectSheetView: View {
 
             ForEach(coord.queuedPrompts.prefix(3)) { item in
                 HStack(spacing: 8) {
-                    Text(item.agent == "claude_code" ? "🟠" : "🟣")
-                        .font(.system(size: 12))
+                    Circle()
+                        .fill(item.agent == "claude_code" ? Color.orange : Color(white: 0.75))
+                        .frame(width: 7, height: 7)
                     Text("\(item.repoName) · \(item.createdAt)")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(.white.opacity(0.9))
                     Text(item.promptText.replacingOccurrences(of: "\n", with: " "))
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundColor(.white.opacity(0.55))
                         .lineLimit(1)
                     Spacer()
@@ -1181,17 +1158,17 @@ public struct KaonaPromptArchitectSheetView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label(
-                    lang == .fr ? "1. Flux de pensée libre (voix ou texte)" : "1. Stream of Consciousness",
+                    KaonaL10n.tr("architect.step1", lang),
                     systemImage: "waveform.and.mic"
                 )
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(.footnote, weight: .bold))
                 .foregroundColor(.white.opacity(0.92))
 
                 Spacer()
 
                 if coord.isRecording || coord.elapsedSeconds > 0 {
                     Text(String(format: "%02d:%02d", coord.elapsedSeconds / 60, coord.elapsedSeconds % 60))
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .font(.system(.caption, weight: .bold).monospacedDigit())
                         .foregroundColor(coord.isRecording ? Color.red.opacity(0.95) : .white.opacity(0.55))
                 }
             }
@@ -1201,9 +1178,9 @@ public struct KaonaPromptArchitectSheetView: View {
                     Button(action: { coord.pauseThoughtCapture() }) {
                         HStack(spacing: 6) {
                             Image(systemName: "pause.fill")
-                            Text(lang == .fr ? "Pause réflexion" : "Pause")
+                            Text(KaonaL10n.tr("architect.pause", lang))
                         }
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(.footnote, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
@@ -1214,15 +1191,15 @@ public struct KaonaPromptArchitectSheetView: View {
                     Button(action: { coord.stopAndStructureThought() }) {
                         HStack(spacing: 6) {
                             Image(systemName: "sparkles")
-                            Text(lang == .fr ? "Terminer & Structurer" : "Finish & Structure")
+                            Text(KaonaL10n.tr("architect.finish", lang))
                         }
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(.footnote, weight: .bold))
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
                         .background(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(LinearGradient(colors: [accentPurple, Color(red: 0.44, green: 0.32, blue: 0.92)], startPoint: .leading, endPoint: .trailing))
+                                .fill(LinearGradient(colors: [accentPurple, Color(white: 0.389)], startPoint: .leading, endPoint: .trailing))
                         )
                     }
                     .buttonStyle(.plain)
@@ -1230,15 +1207,15 @@ public struct KaonaPromptArchitectSheetView: View {
                     Button(action: { coord.startContinuousThoughtCapture() }) {
                         HStack(spacing: 8) {
                             Image(systemName: coord.isPaused ? "mic.badge.plus" : "mic.fill")
-                                .font(.system(size: 15, weight: .bold))
+                                .font(.system(.subheadline, weight: .bold))
                             Text(
                                 coord.isPaused
-                                    ? (lang == .fr ? "Reprendre mon flux de pensée" : "Resume speaking")
+                                    ? (KaonaL10n.tr("architect.resume", lang))
                                     : (coord.rawThoughtText.isEmpty
-                                        ? (lang == .fr ? "Démarrer le flux de pensée libre" : "Start stream of consciousness")
-                                        : (lang == .fr ? "Continuer à parler à la suite" : "Continue speaking"))
+                                        ? (KaonaL10n.tr("architect.start", lang))
+                                        : (KaonaL10n.tr("architect.resume", lang)))
                             )
-                            .font(.system(size: 13.5, weight: .bold))
+                            .font(.system(.footnote, weight: .bold))
                         }
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
@@ -1254,7 +1231,7 @@ public struct KaonaPromptArchitectSheetView: View {
 
             if coord.isRecording && !coord.liveSegmentPartial.isEmpty {
                 Text(coord.combinedLiveTranscript)
-                    .font(.system(size: 13.5))
+                    .font(.footnote)
                     .foregroundColor(.white.opacity(0.92))
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1262,7 +1239,7 @@ public struct KaonaPromptArchitectSheetView: View {
             } else {
                 TextEditor(text: $coord.rawThoughtText)
                     .scrollContentBackground(.hidden)
-                    .font(.system(size: 13.5))
+                    .font(.footnote)
                     .foregroundColor(.white)
                     .frame(minHeight: 74, maxHeight: 135)
                     .padding(6)
@@ -1270,11 +1247,9 @@ public struct KaonaPromptArchitectSheetView: View {
                     .overlay(alignment: .topLeading) {
                         if coord.rawThoughtText.isEmpty {
                             Text(
-                                lang == .fr
-                                    ? "Ex : « Dans Claude Code sur kaona-flow, j’aimerais ajouter un filtre de recherche et corriger le tri… »"
-                                    : "E.g., “In Antigravity on kaona-flow, fix the emoji search bar and add Google Calendar…”"
+                                KaonaL10n.tr("architect.example", lang)
                             )
-                            .font(.system(size: 12.5))
+                            .font(.footnote)
                             .foregroundColor(.white.opacity(0.34))
                             .padding(.horizontal, 11)
                             .padding(.vertical, 13)
@@ -1300,10 +1275,10 @@ public struct KaonaPromptArchitectSheetView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label(
-                    lang == .fr ? "2. Dans quelle conversation ça atterrit ?" : "2. Where does this prompt land?",
+                    KaonaL10n.tr("architect.step2", lang),
                     systemImage: "arrow.up.right.Bottomleft.rectangle.fill"
                 )
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(.footnote, weight: .bold))
                 .foregroundColor(.white.opacity(0.92))
 
                 Spacer()
@@ -1311,7 +1286,7 @@ public struct KaonaPromptArchitectSheetView: View {
 
             if !coord.voiceDetectedHint.isEmpty {
                 Text(coord.voiceDetectedHint)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(accentMint)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
@@ -1328,17 +1303,15 @@ public struct KaonaPromptArchitectSheetView: View {
                 }) {
                     HStack(spacing: 5) {
                         Image(systemName: "macwindow.on.rectangle")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(.caption, weight: .semibold))
                         Text(
-                            lang == .fr
-                                ? "Fenêtre ouverte (\(coord.openTargets.count))"
-                                : "Open Window (\(coord.openTargets.count))"
+                            KaonaL10n.tr("architect.open_windows", lang, with: [coord.openTargets.count])
                         )
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                     }
                     .foregroundColor(coord.deliveryMode == "active_window" ? .black : .white.opacity(0.8))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    .kaonaSmallButton()
                     .background(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(coord.deliveryMode == "active_window" ? accentMint : Color.white.opacity(0.07))
@@ -1351,13 +1324,13 @@ public struct KaonaPromptArchitectSheetView: View {
                 }) {
                     HStack(spacing: 5) {
                         Image(systemName: "plus.bubble.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text(lang == .fr ? "Nouvelle conv. projet" : "New Project Thread")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(.caption, weight: .semibold))
+                        Text(KaonaL10n.tr("architect.new_thread", lang))
+                            .font(.system(.caption, weight: .semibold))
                     }
                     .foregroundColor(coord.deliveryMode == "new_conversation" ? .black : .white.opacity(0.8))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    .kaonaSmallButton()
                     .background(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(coord.deliveryMode == "new_conversation" ? accentMint : Color.white.opacity(0.07))
@@ -1370,14 +1343,10 @@ public struct KaonaPromptArchitectSheetView: View {
                 if coord.openTargets.isEmpty {
                     Text(
                         coord.pcReachable
-                            ? (lang == .fr
-                                ? "Aucune fenêtre Antigravity ou Claude Code ouverte détectée. Bascule sur « Nouvelle conv. projet » pour en ouvrir une propre !"
-                                : "No open Antigravity or Claude Code window detected. Switch to 'New Project Thread' to launch one!")
-                            : (lang == .fr
-                                ? "En déplacement : choisis « Nouvelle conv. projet » pour cibler le repo exact (ex. kaona-flow) dès ton retour !"
-                                : "Out & about: pick 'New Project Thread' to target the exact repo when your PC reconnects!")
+                            ? (KaonaL10n.tr("architect.no_window", lang))
+                            : (KaonaL10n.tr("architect.away", lang))
                     )
-                    .font(.system(size: 12))
+                    .font(.caption)
                     .foregroundColor(.white.opacity(0.62))
                     .padding(.vertical, 4)
                 } else {
@@ -1390,22 +1359,23 @@ public struct KaonaPromptArchitectSheetView: View {
                                 coord.selectedOpenHwnd = win.hwnd
                             }) {
                                 HStack(spacing: 10) {
-                                    Text(win.agent == "claude_code" ? "🟠" : (win.agent == "antigravity" ? "🟣" : "🔵"))
-                                        .font(.system(size: 16))
+                                    Circle()
+                                        .fill(win.agent == "claude_code" ? Color.orange : Color(white: win.agent == "antigravity" ? 0.75 : 0.5))
+                                        .frame(width: 9, height: 9)
 
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 6) {
                                             Text(win.agentLabel)
-                                                .font(.system(size: 12.5, weight: .bold))
+                                                .font(.system(.footnote, weight: .bold))
                                                 .foregroundColor(badgeColor)
                                             if !win.repoName.isEmpty {
                                                 Text("· \(win.repoName)")
-                                                    .font(.system(size: 13, weight: .bold))
+                                                    .font(.system(.footnote, weight: .bold))
                                                     .foregroundColor(.white)
                                             }
                                             if win.isForeground {
-                                                Text(lang == .fr ? "1er plan" : "Active")
-                                                    .font(.system(size: 9.5, weight: .bold))
+                                                Text(KaonaL10n.tr("architect.front", lang))
+                                                    .font(.system(.caption, weight: .bold))
                                                     .foregroundColor(.green)
                                                     .padding(.horizontal, 6)
                                                     .padding(.vertical, 2)
@@ -1413,7 +1383,7 @@ public struct KaonaPromptArchitectSheetView: View {
                                             }
                                         }
                                         Text(win.conversationHint)
-                                            .font(.system(size: 11.5))
+                                            .font(.caption)
                                             .foregroundColor(.white.opacity(0.68))
                                             .lineLimit(1)
                                     }
@@ -1421,7 +1391,7 @@ public struct KaonaPromptArchitectSheetView: View {
                                     Spacer()
 
                                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 17))
+                                        .font(.body)
                                         .foregroundColor(selected ? accentMint : .white.opacity(0.28))
                                 }
                                 .padding(.horizontal, 11)
@@ -1442,14 +1412,14 @@ public struct KaonaPromptArchitectSheetView: View {
             } else {
                 // Brand-new conversation in chosen Agent + Repository
                 HStack(spacing: 8) {
-                    ForEach([("antigravity", "🟣 Antigravity"), ("claude_code", "🟠 Claude Code")], id: \.0) { agId, agTitle in
+                    ForEach([("antigravity", "Antigravity"), ("claude_code", "Claude Code")], id: \.0) { agId, agTitle in
                         let isSel = coord.selectedNewAgent == agId
                         Button(action: {
                             UISelectionFeedbackGenerator().selectionChanged()
                             coord.selectedNewAgent = agId
                         }) {
                             Text(agTitle)
-                                .font(.system(size: 12.5, weight: .bold))
+                                .font(.system(.footnote, weight: .bold))
                                 .foregroundColor(.white)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 9)
@@ -1476,10 +1446,10 @@ public struct KaonaPromptArchitectSheetView: View {
                                 coord.selectedRepoPath = repo.path
                             }) {
                                 Text(repo.name)
-                                    .font(.system(size: 12, weight: isSel ? .bold : .medium))
+                                    .font(.system(.caption, weight: isSel ? .bold : .medium))
                                     .foregroundColor(isSel ? .black : .white.opacity(0.88))
                                     .padding(.horizontal, 11)
-                                    .padding(.vertical, 7)
+                                    .kaonaSmallButton()
                                     .background(
                                         Capsule()
                                             .fill(isSel ? accentMint : Color.white.opacity(0.08))
@@ -1519,13 +1489,13 @@ public struct KaonaPromptArchitectSheetView: View {
                         }) {
                             HStack(spacing: 5) {
                                 Image(systemName: st.icon)
-                                    .font(.system(size: 11))
+                                    .font(.caption)
                                 Text(st.label(lang))
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.system(.caption, weight: .semibold))
                             }
                             .foregroundColor(sel ? .white : .white.opacity(0.72))
                             .padding(.horizontal, 11)
-                            .padding(.vertical, 7)
+                            .kaonaSmallButton()
                             .background(
                                 Capsule()
                                     .fill(sel ? accentPurple.opacity(0.42) : Color.white.opacity(0.07))
@@ -1540,8 +1510,8 @@ public struct KaonaPromptArchitectSheetView: View {
             }
 
             HStack(spacing: 7) {
-                Text("Slash :")
-                    .font(.system(size: 11.5, weight: .semibold))
+                Text(KaonaL10n.tr("architect.slash", lang))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(.white.opacity(0.52))
 
                 ForEach(["", "/plan", "/boost", "/goal"], id: \.self) { slash in
@@ -1550,11 +1520,11 @@ public struct KaonaPromptArchitectSheetView: View {
                         UISelectionFeedbackGenerator().selectionChanged()
                         coord.selectedSlashPrefix = slash
                     }) {
-                        Text(slash.isEmpty ? (lang == .fr ? "Aucun" : "None") : slash)
+                        Text(slash.isEmpty ? (KaonaL10n.tr("common.none", lang)) : slash)
                             .font(.system(size: 11.5, weight: .semibold, design: slash.isEmpty ? .default : .monospaced))
                             .foregroundColor(sel ? .black : .white.opacity(0.78))
                             .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
+                            .kaonaSmallButton()
                             .background(Capsule().fill(sel ? accentMint : Color.white.opacity(0.07)))
                     }
                     .buttonStyle(.plain)
@@ -1570,14 +1540,14 @@ public struct KaonaPromptArchitectSheetView: View {
                             ProgressView().scaleEffect(0.68).tint(.white)
                         } else {
                             Image(systemName: "wand.and.stars")
-                                .font(.system(size: 11.5, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                         }
-                        Text(lang == .fr ? "Structurer" : "Format")
-                            .font(.system(size: 12, weight: .bold))
+                        Text(KaonaL10n.tr("architect.format", lang))
+                            .font(.system(.caption, weight: .bold))
                     }
                     .foregroundColor(.white)
                     .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
+                    .kaonaSmallButton()
                     .background(Capsule().fill(accentPurple.opacity(0.55)))
                 }
                 .buttonStyle(.plain)
@@ -1591,24 +1561,24 @@ public struct KaonaPromptArchitectSheetView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label(
-                    lang == .fr ? "3. Prompt structuré prêt à injecter" : "3. Structured Prompt Ready",
+                    KaonaL10n.tr("architect.step3", lang),
                     systemImage: "doc.text.magnifyingglass"
                 )
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(.footnote, weight: .bold))
                 .foregroundColor(.white.opacity(0.92))
 
                 Spacer()
 
                 if !coord.lastFormatBadge.isEmpty {
                     Text(coord.lastFormatBadge)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(accentMint)
                 }
             }
 
             TextEditor(text: $coord.structuredPrompt)
                 .scrollContentBackground(.hidden)
-                .font(.system(size: 13, design: .monospaced))
+                .font(.footnote.monospacedDigit())
                 .foregroundColor(.white)
                 .frame(minHeight: 115, maxHeight: 220)
                 .padding(7)
@@ -1616,11 +1586,9 @@ public struct KaonaPromptArchitectSheetView: View {
                 .overlay(alignment: .topLeading) {
                     if coord.structuredPrompt.isEmpty {
                         Text(
-                            lang == .fr
-                                ? "Le prompt structuré apparaîtra ici automatiquement dès que tu appuies sur « Terminer & Structurer » (modifiable avant envoi)."
-                                : "Your structured engineering prompt will appear here automatically (editable before sending)."
+                            KaonaL10n.tr("architect.result_hint", lang)
                         )
-                        .font(.system(size: 12))
+                        .font(.caption)
                         .foregroundColor(.white.opacity(0.34))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 14)
@@ -1643,13 +1611,13 @@ public struct KaonaPromptArchitectSheetView: View {
 
     private var deliveryButtonsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("🎯 Destination : \(coord.currentTargetHumanSummary)")
-                .font(.system(size: 12, weight: .semibold))
+            Text(KaonaL10n.tr("architect.destination", lang, with: [coord.currentTargetHumanSummary]))
+                .font(.system(.caption, weight: .semibold))
                 .foregroundColor(accentMint)
 
             if !coord.statusBanner.isEmpty {
                 Text(coord.statusBanner)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(.caption, weight: .medium))
                     .foregroundColor(coord.statusIsSuccess ? accentMint : Color.orange)
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1668,10 +1636,10 @@ public struct KaonaPromptArchitectSheetView: View {
                             ProgressView().scaleEffect(0.75).tint(.black)
                         } else {
                             Image(systemName: "tray.and.arrow.down.fill")
-                                .font(.system(size: 13.5, weight: .bold))
+                                .font(.system(.footnote, weight: .bold))
                         }
-                        Text(lang == .fr ? "Déposer dans la saisie" : "Stage in Input")
-                            .font(.system(size: 13, weight: .bold))
+                        Text(KaonaL10n.tr("architect.stage", lang))
+                            .font(.system(.footnote, weight: .bold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
                     }
@@ -1688,9 +1656,9 @@ public struct KaonaPromptArchitectSheetView: View {
                 }) {
                     HStack(spacing: 6) {
                         Image(systemName: "paperplane.fill")
-                            .font(.system(size: 13, weight: .bold))
-                        Text(lang == .fr ? "Injecter & Lancer" : "Inject & Run")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.system(.footnote, weight: .bold))
+                        Text(KaonaL10n.tr("architect.run", lang))
+                            .font(.system(.footnote, weight: .bold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
                     }
@@ -1699,7 +1667,7 @@ public struct KaonaPromptArchitectSheetView: View {
                     .padding(.vertical, 13)
                     .background(
                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(LinearGradient(colors: [accentPurple, Color(red: 0.45, green: 0.30, blue: 0.94)], startPoint: .leading, endPoint: .trailing))
+                            .fill(LinearGradient(colors: [accentPurple, Color(white: 0.378)], startPoint: .leading, endPoint: .trailing))
                     )
                 }
                 .buttonStyle(.plain)
@@ -1710,11 +1678,11 @@ public struct KaonaPromptArchitectSheetView: View {
                     guard !txt.isEmpty else { return }
                     UIPasteboard.general.string = txt
                     coord.statusIsSuccess = true
-                    coord.statusBanner = lang == .fr ? "📋 Copié (Presse-papiers universel Apple) !" : "📋 Copied to clipboard!"
+                    coord.statusBanner = KaonaL10n.tr("history.copied", lang)
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }) {
                     Image(systemName: "doc.on.doc.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(.subheadline, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(width: 46, height: 44)
                         .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(0.11)))

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Publishes a macOS build of a Kaona Electron app on kaona-api, for mac-updater.cjs:
 //   node publish-update.mjs <app> <zip> <version> [notes]
-//   e.g. node apps/macos/publish-update.mjs speech "Kaona-Speech-2.4.0-darwin-aarch64.zip" 2.4.0 "…"
+//   e.g. node apps/macos/publish-update.mjs speech "Kaolu-Voice-2.4.0-darwin-aarch64.zip" 2.4.0 "…"
 // The zip goes through the SSH route (KAONA_UPLOAD_SSH_HOST, KAONA_UPLOAD_SSH_API, no default):
 // large files are sent from that host rather than through the public address. The manifest
 // (small) goes by HTTPS: to KAONA_API_ADMIN_URL if set, otherwise to the public address.
@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { signAndUploadSignature, checkPublishedSignature } from "../../installer/update-sig.mjs";
-import { openPublication, assertPublishTargetReachable, uploadFileOverSsh } from "../../installer/publish-endpoint.mjs";
+import { openPublication, assertPublishTargetReachable, uploadFileOverSsh, assertReleaseVersion, assertPublishedArtifact } from "../../installer/publish-endpoint.mjs";
 import { assertNotarizedMacArchive } from "./notarized-archive.mjs";
 
 // --dry-run (or KAONA_DRY_RUN=1): prints the address and the token source, then stops.
@@ -24,6 +24,8 @@ if (!appKey || !zipPath || !/^\d+\.\d+\.\d+$/.test(version || "")) {
   console.error("usage : node publish-update.mjs <app> <zip> <x.y.z> [notes]");
   process.exit(2);
 }
+// The file name carries this version, and it is the version of this checkout.
+assertReleaseVersion(zipPath, version);
 // Manifest PUT: KAONA_API_ADMIN_URL if set, otherwise the public address
 // (KAONA_API). Reads (/check, .sig) stay on the public address, the one the apps see.
 const API = target.base;
@@ -44,12 +46,13 @@ console.log(`${name} : ${(data.length / 1048576).toFixed(1)} Mo, sha256 ${sha.sl
 signAndUploadSignature({ appKey, artifactPath: zipPath, name, version, platform: "darwin-aarch64", token, ssh });
 
 // 1. The archive, through the SSH route.
-uploadFileOverSsh({ localPath: zipPath, remoteName: name, appKey, token, ssh });
+uploadFileOverSsh({ localPath: zipPath, remoteName: name, appKey, token, ssh, sha256: sha });
 console.log("fichier envoyé");
 
 // 2. The manifest: this platform at this version, the others untouched (updates.js keeps them).
 const res = await fetch(`${API}/v1/updates/${appKey}/manifest`, {
   method: "PUT",
+  redirect: "error",
   headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
   body: JSON.stringify({
     version,
@@ -63,5 +66,6 @@ if (!res.ok) throw new Error(`manifeste refusé : ${body.error || res.status}`);
 
 // 3. What an app will see.
 const check = await (await fetch(`${READ_API}/v1/updates/${appKey}/check?version=0.0.0&platform=darwin-aarch64`)).json();
+assertPublishedArtifact(check, { version, sha256: sha });
 console.log(`publié : ${appKey} ${check.latestVersion} pour darwin-aarch64 (${check.url})`);
 await checkPublishedSignature(check.url, zipPath);

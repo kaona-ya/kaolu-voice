@@ -1,4 +1,4 @@
-// Web demo of Kaona Flow (Kaona Studio, /apps/kaona-speech): real dictation with the browser's
+// Web demo of Kaolu Voice (Kaolu Suite, /apps/kaona-speech): real dictation with the browser's
 // speech recognition. The engine does not run on the web: the page's shim (kaona-web-shim.js, in
 // kaona-studio) answers /api/* and the engine socket. Its own dictation always ended on a fixed
 // sentence, so in the web demo the dictation routes stop here and never reach the shim.
@@ -409,9 +409,9 @@ export class WebDictation {
       pipeline_mode: "browser",
       llm_provider: "none",
       llm_model: demo ? "demo" : "browser-speech",
-      app_name: "Kaona Flow (Web)",
+      app_name: "Kaolu Voice (Web)",
       app_exe: "Browser",
-      window_title: "Kaona Flow",
+      window_title: "Kaolu Voice",
       style_id: "default",
       duration_sec: durationSec,
       word_count: words,

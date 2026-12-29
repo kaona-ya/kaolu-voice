@@ -783,15 +783,21 @@ def inject_text_at_cursor(
     custom_proper_nouns: Optional[Set[str]] = None,
     is_command_replacement: bool = False,
     reselect_after_paste: bool = False,
+    private: bool = False,
 ) -> str:
     """
     Injects `text` right at the active cursor in any Windows application (Antigravity, Discord,
     Chrome, Word, FL Studio, etc.) without overwriting the user's existing clipboard,
     applying Smart Cursor-Aware Spacing & Punctuation first.
     Returns the final `pasted_text` string that was injected.
+    `private`: pasted as it is, and neither this module, its listeners nor the clipboard keeps it. An empty
+    string is returned when Windows refused the paste.
     """
     if not text:
         return ""
+    if private:
+        is_command_replacement = True  # no formatting, no reading around the cursor
+        on_auto_learn_suggestion = None
 
     # Ensure target window still has focus if provided
     if target_hwnd and user32.GetForegroundWindow() != target_hwnd:
@@ -834,7 +840,7 @@ def inject_text_at_cursor(
         return ""
 
     # Windows UIPI check: if the foreground target window is running Elevated as Administrator
-    # while Kaona Speech runs at Medium Integrity, standard SendInput would be silently dropped by the kernel.
+    # while Kaolu Voice runs at Medium Integrity, standard SendInput would be silently dropped by the kernel.
     target_is_admin = bool(active_hwnd and is_hwnd_elevated(active_hwnd) and not is_current_process_elevated())
     if target_is_admin:
         # Tier 1: Try the Zero-UAC High-Integrity UIPI Bridge (`127.0.0.1:18767`) if enabled
@@ -844,14 +850,20 @@ def inject_text_at_cursor(
             # Tier 2: Keep `pasted_text` on the Windows Clipboard (do NOT overwrite with `snap`!)
             # and emit `uipi_admin_blocked` so the Floating Pill tells the user `Ctrl+V` is ready
             # and offers 1-click activation of the Zero-UAC Admin Bridge!
-            with _events_lock:
-                _last_injection_state["last_injected_via"] = "uipi_clipboard_ready"
+            # A private text does not wait there: the clipboard gets back what it held, and nothing is pasted.
+            if private:
+                restore_clipboard(snap)
+                if not snap:
+                    set_clipboard_unicode("")
+            else:
+                with _events_lock:
+                    _last_injection_state["last_injected_via"] = "uipi_clipboard_ready"
             if _uipi_blocked_listener is not None:
                 try:
-                    _uipi_blocked_listener(active_hwnd, pasted_text)
+                    _uipi_blocked_listener(active_hwnd, "" if private else pasted_text)
                 except Exception:
                     pass
-            return pasted_text
+            return "" if private else pasted_text
     else:
         time.sleep(0.015)
         _release_held_modifiers()
@@ -877,8 +889,9 @@ def inject_text_at_cursor(
         my_gen_id = int(_last_injection_state.get("gen_id", 0)) + 1
         _last_injection_state["gen_id"] = my_gen_id
         _last_injection_state["hwnd"] = active_hwnd
-        _last_injection_state["text"] = pasted_text
-        _last_injection_state["timestamp"] = paste_done_ts
+        _last_injection_state["text"] = "" if private else pasted_text
+        # Zero also closes the window during which the keys typed next are remembered.
+        _last_injection_state["timestamp"] = 0.0 if private else paste_done_ts
         _last_injection_state["last_injected_via"] = injected_via
         _post_paste_events.clear()
         _pending_dead_accent["accent"] = ""
@@ -895,6 +908,8 @@ def inject_text_at_cursor(
     def _delayed_restore_and_observe() -> None:
         time.sleep(0.145)
         restore_clipboard(snap)
+        if private and not snap:
+            set_clipboard_unicode("")
         if on_auto_learn_suggestion is not None:
             _observe_post_dictation_corrections(
                 injected_text=pasted_text,
@@ -1094,7 +1109,7 @@ def _replay_shadow_buffer(
 
 
 _KNOWN_PROPER_AND_URL_STEMS: Set[str] = {
-    "uppwind", "kaona", "kaonaya", "antigravity", "claude",
+    "uppwind", "kaolu", "kaona", "kaonaya", "antigravity", "claude",
     "pogosphere", "tailscale", "valhalla", "fabfilter", "davinci", "lumetri",
 }
 
@@ -1527,7 +1542,8 @@ def _observe_post_dictation_corrections(
                     pair = _match_tokens_diff(orig_tokens, after_tokens)
                     if pair:
                         try:
-                            on_suggestion(pair[0], pair[1])
+                            # Read back from the same field: the only layer that may confirm a rule.
+                            on_suggestion(pair[0], pair[1], verified=True)
                             return
                         except Exception:
                             pass

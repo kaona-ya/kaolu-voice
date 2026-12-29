@@ -27,7 +27,7 @@
 		<string>ar</string>
 	</array>
 	<key>CFBundleDisplayName</key>
-	<string>Kaona Flow</string>
+	<string>Kaolu Voice</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -43,11 +43,11 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Kaona Flow Keyboard uses Face ID to unlock your Express Vault items for 1-tap insertion.</string>
+	<string>Kaolu Voice Keyboard uses Face ID to unlock your Express Vault items for 1-tap insertion.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Kaona Flow Keyboard uses the microphone for instant 1-tap in-keyboard voice dictation without switching apps.</string>
+	<string>Kaolu Voice Keyboard uses the microphone for instant 1-tap in-keyboard voice dictation without switching apps.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Kaona Flow Keyboard uses on-device speech recognition for instant 1-tap in-keyboard dictation.</string>
+	<string>Kaolu Voice Keyboard uses Apple speech recognition to show your dictation while you speak.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- Transition : les PC encore en appairage v1 (HTTP, port 18766) restent joignables. Le PC appairé en v3 est joint en HTTPS épinglé sur l'empreinte de son certificat (KaonaNetworkGate.gatewaySession), indépendamment de ces exceptions. À retirer quand l'appairage v1 aura disparu. -->

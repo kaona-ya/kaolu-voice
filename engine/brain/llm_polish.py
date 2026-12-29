@@ -1,7 +1,9 @@
 import base64
+import difflib
 import re
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -17,7 +19,10 @@ from .prompts import (
     build_selection_question_prompts,
     build_translation_prompts,
 )
+from .cloud_models import chat_payload, cloud_model
 from .lexicon import lexicon_engine
+from .meaning_guard import changes_meaning, spoken_length
+from .french_dictation import DAY, NUMBER, faithful_local_result, repair_french
 from ..storage.db import DATA_DIR, DEFAULT_OLLAMA_MODEL, OLLAMA_KEEP_ALIVE
 
 OLLAMA_BASE_URL = "http://127.0.0.1:11434"
@@ -55,14 +60,25 @@ COMPLEX_BACKTRACKING_RE = re.compile(
 )
 
 
+# Model labels returned with the "turbo_local" provider when a cleanup model was
+# expected but the deterministic text was kept instead.
+MODEL_REJECTED = "model_output_rejected"
+PROVIDER_FALLBACK = "provider_fallback"
+
+_REPAIR = r"\s*,\s*(?:non|pardon)\s*,?\s+"
+_TYPED_REPAIR = re.compile(
+    rf"\b(?:{DAY}{_REPAIR}{DAY}|{NUMBER}{_REPAIR}{NUMBER})\b", re.IGNORECASE
+)
+
+
 def _needs_smart_compaction(raw_text: str, det_text: str, enable_backtracking: bool = True) -> bool:
     """
     Detects whether `det_text` still contains unresolved oral self-corrections
     ('en fait je voulais dire', 'non attends', 'oublie ça') or repeated 4-word clauses
     that require LLM cleanup after deterministic rules have run.
-    Never triggers on normal repeated technical terms ('Kaona Player', 'Filmmaker Mode', 'dans les').
+    Never triggers on normal repeated technical terms ('Kaolu Player', 'Filmmaker Mode', 'dans les').
     """
-    if enable_backtracking and COMPLEX_BACKTRACKING_RE.search(det_text):
+    if enable_backtracking and (COMPLEX_BACKTRACKING_RE.search(det_text) or _TYPED_REPAIR.search(det_text)):
         return True
     words = [
         re.sub(r"[^a-zàâäéèêëîïôöùûüç0-9]", "", w.lower())
@@ -86,9 +102,7 @@ class LLMPolishEngine:
     Hybrid Cloud + Local GPU LLM reformulation and multimodal audio+text engine supporting:
       - Google Gemini (`gemini-3.8-flash` / `gemini-flash-latest`, plus native WAV audio multimodal input)
       - Local Ollama GPU (`qwen3.5:9b` via `http://127.0.0.1:11434`)
-      - DeepSeek (`deepseek-chat`)
-      - Anthropic Claude (`claude-3-5-haiku-latest` / `claude-3-7-sonnet-latest`)
-      - OpenAI (`gpt-4o-mini` / `gpt-4o`)
+      - DeepSeek, Anthropic Claude, OpenAI and xAI (models in `cloud_models.py`)
     Automatically uses Instant Turbo Local (`deterministic+lexicon` in < 2 ms) or Local Ollama GPU (`qwen3.5:9b`)
     when no Cloud API key is configured yet.
     """
@@ -97,13 +111,11 @@ class LLMPolishEngine:
         "gemini-3.5-flash",
         "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite-preview",
         "gemini-flash-lite-latest",
     )
     GEMINI_LIVE_PREVIEW_MODELS: Tuple[str, ...] = (
         "gemini-3.5-flash-lite",
         "gemini-flash-lite-latest",
-        "gemini-3.1-flash-lite-preview",
     )
 
     def __init__(self) -> None:
@@ -135,12 +147,20 @@ class LLMPolishEngine:
         if api_key:
             self._provider_cooldown_until[f"{provider}:{api_key[:12]}"] = time.monotonic() + seconds
 
+    def prepare_dictation_model(self, settings: Dict[str, Any]) -> None:
+        preload = (
+            settings.get("dictation_preload_ollama") is True
+            and settings.get("llm_provider") == "ollama"
+            and settings.get("pipeline_mode") != "local_offline"
+            and settings.get("dictation_cleanup") != "instant"
+        )
+        self.warmup_ollama_async(settings.get("ollama_model") or DEFAULT_OLLAMA_MODEL, preload_vram=preload)
+
     def warmup_ollama_async(self, preferred_model: str = DEFAULT_OLLAMA_MODEL, preload_vram: bool = False) -> None:
         """
         Checks local Ollama availability in a background thread.
-        Only preloads the model into VRAM when `preload_vram=True` (i.e. when the user explicitly
-        selected `llm_provider == "ollama"`), preserving 100% of local GPU VRAM headroom
-        for `faster-whisper` (`large-v3-turbo` float16) otherwise.
+        Only preload the explicitly requested model when installed. Never pick
+        another model opportunistically: Whisper may need the remaining VRAM.
         """
         def _worker() -> None:
             try:
@@ -149,13 +169,11 @@ class LLMPolishEngine:
                     models = [m.get("name", "") for m in (resp.json().get("models") or [])]
                     self._ollama_models = [m for m in models if m]
                     self._ollama_available = len(self._ollama_models) > 0
-                    if preload_vram and self._ollama_available:
-                        target = preferred_model if preferred_model in self._ollama_models else self._ollama_models[0]
-                        warmup_client = httpx.Client(timeout=25.0, trust_env=False)
-                        warmup_client.post(
+                    if preload_vram and preferred_model in self._ollama_models:
+                        self._ollama_client.post(
                             f"{OLLAMA_BASE_URL}/api/chat",
                             json={
-                                "model": target,
+                                "model": preferred_model,
                                 "messages": [{"role": "user", "content": "OK"}],
                                 "stream": False,
                                 "think": False,
@@ -239,9 +257,6 @@ class LLMPolishEngine:
         remove_fillers = bool(settings.get("remove_fillers", True))
         natural_self_repair = bool(settings.get("resolve_backtracking", True))
         use_intonation = prosody_intonation if settings.get("detect_intonation", True) else "neutral"
-        _, phonetic_hints = lexicon_engine.scan_phonetic_candidates(
-            raw_text, low_conf_words=low_conf_words, ax_context=ax_context, win_info=win_info
-        )
         voice_cmd_cfg = settings.get("voice_commands_config") if isinstance(settings.get("voice_commands_config"), dict) else None
         det_text, matched_words = apply_deterministic_rules(
             raw_text,
@@ -266,8 +281,29 @@ class LLMPolishEngine:
         pipeline_mode = settings.get("pipeline_mode", "hybrid_turbo")
         if pipeline_mode == "local_offline" or (strict_local and not is_command_mode and settings.get("llm_provider") != "ollama"):
             return det_text, 0, "local", "deterministic", matched_words
+        # Nothing was heard: only the multimodal mode lets a model listen to the recording.
+        if pipeline_mode != "multimodal_audio" and not (det_text or raw_text).strip():
+            return det_text, 0, "local", "deterministic", matched_words
 
+        quality = settings.get("dictation_cleanup", "smart")
         provider = "ollama" if strict_local else settings.get("llm_provider", "gemini")
+        local_fr = (
+            provider == "ollama" and not is_command_mode and pipeline_mode != "multimodal_audio"
+            and settings.get("whisper_language", "fr+en") in ("fr", "fr+en", "bilingual")
+        )
+        original = det_text
+        if local_fr and natural_self_repair and quality != "instant":
+            det_text = repair_french(det_text)
+        repaired = det_text != original
+        has_compaction_triggers = _needs_smart_compaction(raw_text, det_text, enable_backtracking=natural_self_repair)
+        if not is_command_mode and pipeline_mode != "multimodal_audio" and det_text.strip():
+            if quality == "instant" or (quality != "always" and not has_compaction_triggers):
+                return det_text, 0, "turbo_local", "deterministic+lexicon", matched_words
+
+        # No second phonetic scan and no prompt construction on the fast path.
+        _, phonetic_hints = lexicon_engine.scan_phonetic_candidates(
+            raw_text, low_conf_words=low_conf_words, ax_context=ax_context, win_info=win_info
+        )
         sys_prompt = build_kaona_system_prompt(
             dictionary_items=dictionary_items,
             snippets=snippets,
@@ -277,9 +313,28 @@ class LLMPolishEngine:
             is_command_mode=is_command_mode,
             prosody_intonation=use_intonation,
             ax_context=ax_context,
+            compact_local=local_fr or (provider == "ollama" and quality == "always"),
             phonetic_hints=phonetic_hints,
             before_text=before_text,
         )
+
+        if local_fr and natural_self_repair:
+            sys_prompt += (
+                "\nSi le locuteur se corrige explicitement, remplace la première valeur par la dernière. "
+                "« Prépare huit, pardon dix dossiers » devient « Prépare dix dossiers ». "
+                "« Appelle Luc, enfin non, Léa » devient « Appelle Léa ». "
+                "Conserve les alternatives, les citations et les doutes."
+            )
+        elif local_fr:
+            sys_prompt += "\nConserve toutes les reprises orales sans les interpréter."
+        elif natural_self_repair and not is_command_mode and has_compaction_triggers:
+            sys_prompt += "\nRésous les rectifications orales explicites sans perdre les autres informations."
+        if not local_fr and natural_self_repair and not is_command_mode and _TYPED_REPAIR.search(det_text):
+            sys_prompt += (
+                "\nEn cas de rectification explicite d’un jour ou nombre (mardi, non jeudi ; "
+                "15, pardon 50), conserve seulement la valeur corrigée. Préserve les alternatives, "
+                "citations, négations et toute valeur ambiguë."
+            )
 
         def _post_rule_pass(llm_out: str) -> Tuple[str, List[str]]:
             if is_command_mode and selected_context:
@@ -298,19 +353,10 @@ class LLMPolishEngine:
                 natural_self_repair=natural_self_repair,
             )
 
-        has_compaction_triggers = _needs_smart_compaction(raw_text, det_text, enable_backtracking=natural_self_repair)
-        # Fast-path (< 2 ms): for standard dictations without oral self-corrections or command mode,
-        # deterministic + phonetic lexicon already cleaned fillers, punctuation, and capitalization.
-        if (
-            not is_command_mode
-            and not has_compaction_triggers
-            and pipeline_mode != "multimodal_audio"
-            and (det_text or "").strip()
-        ):
-            return det_text, 0, "turbo_local", "deterministic+lexicon", matched_words
-
         if is_command_mode and selected_context:
             user_prompt = f"CONSIGNE VOCALE DICTÉE :\n{det_text or raw_text}"
+        elif local_fr and det_text:
+            user_prompt = f"Dictée : {det_text}"
         elif det_text or raw_text:
             user_prompt = (
                 f"<dictation>\n{det_text or raw_text}\n</dictation>\n"
@@ -330,7 +376,7 @@ class LLMPolishEngine:
                 )
             if provider == "gemini" and gemini_key and gemini_key != self._gemini_depleted_key:
                 try:
-                    include_audio = (pipeline_mode == "multimodal_audio") or not (det_text or raw_text).strip()
+                    include_audio = pipeline_mode == "multimodal_audio"
                     model = settings.get("gemini_model") or "gemini-3.5-flash"
                     out = self._call_gemini(
                         api_key=gemini_key,
@@ -339,10 +385,13 @@ class LLMPolishEngine:
                         user_prompt=user_prompt,
                         audio_rel_path=audio_rel_path if include_audio else None,
                     )
+                    heard_audio = bool(include_audio and audio_rel_path and (DATA_DIR / audio_rel_path).exists())
                     actual_model = self._last_gemini_model_used or model
                     latency_ms = int((time.perf_counter() - t0) * 1000)
                     final_out, extra_matched = _post_rule_pass(out)
-                    final_out = self._guard_against_truncation(det_text, final_out, is_command_mode, has_compaction_triggers)
+                    final_out = self._guard_against_truncation(
+                        det_text, final_out, is_command_mode, has_compaction_triggers, heard_audio=heard_audio
+                    )
                     return final_out or det_text, latency_ms, "gemini", actual_model, list(set(matched_words + extra_matched))
                 except Exception:
                     pass
@@ -356,11 +405,16 @@ class LLMPolishEngine:
                 )
                 latency_ms = int((time.perf_counter() - t0) * 1000)
                 final_out, extra_matched = _post_rule_pass(out)
+                proposed = final_out
                 final_out = self._guard_against_truncation(det_text, final_out, is_command_mode, has_compaction_triggers)
+                if local_fr and (not faithful_local_result(det_text, proposed) or (final_out != proposed) or (
+                    repaired and re.findall(r"\w+", det_text.casefold()) != re.findall(r"\w+", final_out.casefold())
+                )):
+                    return det_text, latency_ms, "turbo_local", MODEL_REJECTED, matched_words
                 return final_out or det_text, latency_ms, "ollama", model, list(set(matched_words + extra_matched))
 
             if provider == "deepseek" and api_keys.get("DEEPSEEK_API_KEY") and not self._is_provider_cooled_down("deepseek", api_keys["DEEPSEEK_API_KEY"]):
-                model = settings.get("deepseek_model") or "deepseek-chat"
+                model = cloud_model("deepseek", settings.get("deepseek_model"))
                 out = self._call_openai_compatible(
                     url="https://api.deepseek.com/chat/completions",
                     api_key=api_keys["DEEPSEEK_API_KEY"],
@@ -375,7 +429,7 @@ class LLMPolishEngine:
                 return final_out or det_text, latency_ms, "deepseek", model, list(set(matched_words + extra_matched))
 
             if provider == "claude" and api_keys.get("ANTHROPIC_API_KEY") and not self._is_provider_cooled_down("claude", api_keys["ANTHROPIC_API_KEY"]):
-                model = settings.get("claude_model") or "claude-3-5-haiku-latest"
+                model = cloud_model("claude", settings.get("claude_model"))
                 out = self._call_claude(
                     api_key=api_keys["ANTHROPIC_API_KEY"],
                     model=model,
@@ -388,7 +442,7 @@ class LLMPolishEngine:
                 return final_out or det_text, latency_ms, "claude", model, list(set(matched_words + extra_matched))
 
             if provider == "openai" and api_keys.get("OPENAI_API_KEY") and not self._is_provider_cooled_down("openai", api_keys["OPENAI_API_KEY"]):
-                model = settings.get("openai_model") or "gpt-4o-mini"
+                model = cloud_model("openai", settings.get("openai_model"))
                 out = self._call_openai_compatible(
                     url="https://api.openai.com/v1/chat/completions",
                     api_key=api_keys["OPENAI_API_KEY"],
@@ -440,7 +494,7 @@ class LLMPolishEngine:
             # Local Ollama GPU when in Command Mode (`is_command_mode`).
             if self._ollama_available is not False and (det_text or raw_text).strip():
                 if not is_command_mode:
-                    return det_text, 0, "turbo_local", "deterministic+lexicon", matched_words
+                    return det_text, 0, "turbo_local", PROVIDER_FALLBACK, matched_words
 
                 model = settings.get("ollama_model") or DEFAULT_OLLAMA_MODEL
                 try:
@@ -457,7 +511,7 @@ class LLMPolishEngine:
                     if is_command_mode and selected_context:
                         fb_out = apply_selection_instruction_fallback(selected_context, det_text or raw_text, dictionary_items)
                         return fb_out, 0, "turbo_local", "selection_rewrite_fallback", matched_words
-                    return det_text, 0, "turbo_local", "deterministic+lexicon", matched_words
+                    return det_text, 0, "turbo_local", PROVIDER_FALLBACK, matched_words
 
         except Exception:
             # Never lose the user's dictation if network or API fails
@@ -467,7 +521,7 @@ class LLMPolishEngine:
             fb_out = apply_selection_instruction_fallback(selected_context, det_text or raw_text, dictionary_items)
             return fb_out, 0, "turbo_local", "selection_rewrite_fallback", matched_words
 
-        return det_text, 0, "turbo_local", "deterministic+lexicon", matched_words
+        return det_text, 0, "turbo_local", PROVIDER_FALLBACK, matched_words
 
     def _call_ollama(
         self,
@@ -632,7 +686,7 @@ class LLMPolishEngine:
                     self.last_cloud_warning = (
                         "Ta clé Google AI Studio (format AQ. valide) est bien authentifiée, mais le projet Google Cloud associé "
                         "est en mode prépayé avec 0 crédit restant sur ai.studio/projects (HTTP 402). "
-                        "Kaona utilise automatiquement ton moteur local en attendant."
+                        "Kaolu Voice utilise automatiquement ton moteur local en attendant."
                     )
                 else:
                     self.last_cloud_warning = err_msg
@@ -657,15 +711,7 @@ class LLMPolishEngine:
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        payload = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "temperature": 0.15,
-            "max_tokens": 2048,
-        }
+        payload = chat_payload(provider_tag, model, system_prompt, user_prompt, 0.15, 2048)
         resp = self._client.post(url, headers=headers, json=payload)
         if resp.status_code in (401, 402, 403):
             self._mark_provider_cooldown(provider_tag, api_key)
@@ -686,13 +732,7 @@ class LLMPolishEngine:
             "anthropic-version": "2023-06-01",
             "Content-Type": "application/json",
         }
-        payload = {
-            "model": model,
-            "max_tokens": 2048,
-            "temperature": 0.15,
-            "system": system_prompt,
-            "messages": [{"role": "user", "content": user_prompt}],
-        }
+        payload = chat_payload("claude", model, system_prompt, user_prompt, 0.15, 2048)
         resp = self._client.post("https://api.anthropic.com/v1/messages", headers=headers, json=payload)
         if resp.status_code in (401, 402, 403):
             self._mark_provider_cooldown("claude", api_key)
@@ -708,20 +748,38 @@ class LLMPolishEngine:
         llm_text: str,
         is_command_mode: bool,
         has_compaction_triggers: bool = False,
+        heard_audio: bool = False,
     ) -> str:
         """
         Ensures that in standard dictation mode (not Command Mode), the LLM never accidentally
-        summarizes, condenses, or drops clauses from the user's dictation.
+        summarizes, condenses, or drops clauses from the user's dictation, changes a number, loses a
+        negation or answers the sentence instead of copying it (see meaning_guard).
         Only allows >16% word reduction when an explicit oral self-cancellation marker
         ('en fait je voulais dire', 'non attends', 'oublie ça', 'scratch that') is present.
+        `heard_audio`: the model listened to the recording, so it may correct the transcript; only
+        the length is checked.
         """
         if is_command_mode or not llm_text.strip():
             return llm_text or det_text
         det_words = det_text.split()
         llm_words = llm_text.split()
         has_explicit_backtracking = bool(COMPLEX_BACKTRACKING_RE.search(det_text))
+        if has_compaction_triggers and _TYPED_REPAIR.search(det_text):
+            # A shorter result is safe here only if every other token survives.
+            expected = _TYPED_REPAIR.sub(lambda m: re.split(_REPAIR, m[0], flags=re.I)[-1], det_text)
+            if re.findall(r"\w+", expected.casefold()) == re.findall(r"\w+", llm_text.casefold()):
+                return llm_text
+            det_checked = expected
+        else:
+            det_checked = det_text
+        if det_text.strip() and not heard_audio and changes_meaning(det_checked, llm_text, retraction=has_explicit_backtracking):
+            return det_text
         min_ratio = 0.68 if has_explicit_backtracking else 0.84
-        if len(det_words) >= 6 and len(llm_words) < len(det_words) * min_ratio:
+        if (
+            len(det_words) >= 6
+            and len(llm_words) < len(det_words) * min_ratio
+            and spoken_length(llm_text) < spoken_length(det_text) * min_ratio
+        ):
             return det_text
         return llm_text
 
@@ -905,20 +963,12 @@ class LLMPolishEngine:
                     ds_key = (api_keys.get("DEEPSEEK_API_KEY") or "").strip()
                     if not ds_key or self._is_provider_cooled_down("deepseek", ds_key):
                         continue
-                    model = req_mod if is_primary_choice else (settings.get("deepseek_model") or "deepseek-chat")
+                    model = cloud_model("deepseek", req_mod if is_primary_choice else settings.get("deepseek_model"))
                     headers = {
                         "Authorization": f"Bearer {ds_key}",
                         "Content-Type": "application/json",
                     }
-                    payload = {
-                        "model": model,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                        "temperature": 0.2,
-                        "max_tokens": max_tokens,
-                    }
+                    payload = chat_payload("deepseek", model, system_prompt, user_prompt, 0.2, max_tokens)
                     resp = self._deep_client.post(
                         "https://api.deepseek.com/chat/completions",
                         headers=headers,
@@ -954,7 +1004,7 @@ class LLMPolishEngine:
                     cl_key = (api_keys.get("ANTHROPIC_API_KEY") or "").strip()
                     if not cl_key or self._is_provider_cooled_down("claude", cl_key):
                         continue
-                    model = req_mod if is_primary_choice else (settings.get("claude_model") or "claude-3-5-haiku-latest")
+                    model = cloud_model("claude", req_mod if is_primary_choice else settings.get("claude_model"))
                     out = self._call_claude(
                         api_key=cl_key,
                         model=model,
@@ -968,7 +1018,7 @@ class LLMPolishEngine:
                     xai_key = (api_keys.get("XAI_API_KEY") or "").strip()
                     if not xai_key or self._is_provider_cooled_down("xai", xai_key):
                         continue
-                    model = req_mod if is_primary_choice else (settings.get("xai_model") or "grok-3-mini-fast")
+                    model = cloud_model("xai", req_mod if is_primary_choice else settings.get("xai_model"))
                     out = self._call_openai_compatible(
                         url="https://api.x.ai/v1/chat/completions",
                         api_key=xai_key,
@@ -984,7 +1034,7 @@ class LLMPolishEngine:
                     oa_key = (api_keys.get("OPENAI_API_KEY") or "").strip()
                     if not oa_key or self._is_provider_cooled_down("openai", oa_key):
                         continue
-                    model = req_mod if is_primary_choice else (settings.get("openai_model") or "gpt-4o-mini")
+                    model = cloud_model("openai", req_mod if is_primary_choice else settings.get("openai_model"))
                     out = self._call_openai_compatible(
                         url="https://api.openai.com/v1/chat/completions",
                         api_key=oa_key,
@@ -1024,6 +1074,13 @@ class LLMPolishEngine:
                 continue
 
         return None, "Local", "deterministic", int((time.perf_counter() - t0) * 1000)
+
+    @staticmethod
+    def _sounds_alike(heard: str, corrected: str) -> bool:
+        def letters(text: str) -> str:
+            return "".join(ch for ch in unicodedata.normalize("NFKD", text.casefold()) if ch.isalnum())
+
+        return difflib.SequenceMatcher(None, letters(heard), letters(corrected), autojunk=False).ratio() >= 0.75
 
     def polish_live_preview(
         self,
@@ -1085,6 +1142,8 @@ class LLMPolishEngine:
         words = det_clean.split()
         if (
             bool(settings.get("strict_local_only", False))
+            or settings.get("dictation_cleanup") == "instant"
+            or settings.get("llm_provider") == "ollama"
             or not bool(settings.get("live_pill_realtime_correction", True))
             or settings.get("pipeline_mode") == "local_offline"
             or len(words) < 3
@@ -1124,6 +1183,9 @@ class LLMPolishEngine:
             cw = c.split()
             if len(cw) < max(1, int(len(words) * 0.72)) or len(cw) > len(words) + 6:
                 return None
+            # A spelling fix keeps the sound of the sentence; other words are not a correction.
+            if not self._sounds_alike(det_clean, c):
+                return None
             # Re-apply deterministic dictionary rules so exact user spellings always win
             post_det, _ = apply_deterministic_rules(
                 c,
@@ -1144,7 +1206,7 @@ class LLMPolishEngine:
                 gemini_key
                 and self._is_valid_gemini_key_format(gemini_key)
                 and gemini_key != self._gemini_depleted_key
-                and provider in ("gemini", "ollama")
+                and provider == "gemini"
             ):
                 now_mono = time.monotonic()
                 live_cands = [
@@ -1187,9 +1249,9 @@ class LLMPolishEngine:
                                 return valid, True
 
             for prov_tag, prov_key, url, mod in (
-                ("xai", "XAI_API_KEY", "https://api.x.ai/v1/chat/completions", settings.get("xai_model") or "grok-3-mini-fast"),
-                ("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/chat/completions", settings.get("deepseek_model") or "deepseek-chat"),
-                ("openai", "OPENAI_API_KEY", "https://api.openai.com/v1/chat/completions", settings.get("openai_model") or "gpt-4o-mini"),
+                ("xai", "XAI_API_KEY", "https://api.x.ai/v1/chat/completions", cloud_model("xai", settings.get("xai_model"))),
+                ("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/chat/completions", cloud_model("deepseek", settings.get("deepseek_model"))),
+                ("openai", "OPENAI_API_KEY", "https://api.openai.com/v1/chat/completions", cloud_model("openai", settings.get("openai_model"))),
             ):
                 ak = (api_keys.get(prov_key) or "").strip()
                 if not ak or self._is_provider_cooled_down(prov_tag, ak):
@@ -1197,15 +1259,7 @@ class LLMPolishEngine:
                 resp = self._live_http.post(
                     url,
                     headers={"Authorization": f"Bearer {ak}", "Content-Type": "application/json"},
-                    json={
-                        "model": mod,
-                        "messages": [
-                            {"role": "system", "content": sys_prompt},
-                            {"role": "user", "content": usr_prompt},
-                        ],
-                        "temperature": 0.05,
-                        "max_tokens": 320,
-                    },
+                    json=chat_payload(prov_tag, mod, sys_prompt, usr_prompt, 0.05, 320),
                 )
                 if resp.status_code in (401, 402, 403, 429):
                     self._mark_provider_cooldown(prov_tag, ak, seconds=300.0 if resp.status_code == 429 else 1800.0)

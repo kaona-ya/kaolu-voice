@@ -167,15 +167,24 @@ public enum KaonaNetworkGate {
         return SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Strict mode: the audio must never leave the phone. Forces on-device recognition and returns
-    /// `true`, or returns `false` when this recognizer can't run on the device (language not
-    /// installed): the caller must not start the request and should say why
-    /// (`KaonaL10n.tr("strict.no_dictation")`). Outside strict mode: changes nothing, returns `true`.
-    public static func applyRecognitionPolicy(to request: SFSpeechRecognitionRequest, recognizer: SFSpeechRecognizer?) -> Bool {
-        guard isStrictMode else { return true }
+    /// Strict mode, or `onDeviceOnly` (what is dictated into a password field): the audio must never leave
+    /// the phone. Forces on-device recognition and returns `true`, or returns `false` when this recognizer
+    /// can't run on the device (language not installed): the caller must not start the request and should
+    /// say why (`KaonaL10n.tr("strict.no_dictation")`, `KaonaL10n.tr("err.password_engine")`).
+    /// Otherwise: changes nothing, returns `true`.
+    public static func applyRecognitionPolicy(
+        to request: SFSpeechRecognitionRequest, recognizer: SFSpeechRecognizer?, onDeviceOnly: Bool = false
+    ) -> Bool {
+        guard isStrictMode || onDeviceOnly else { return true }
         guard let recognizer = recognizer, recognizer.supportsOnDeviceRecognition else { return false }
         request.requiresOnDeviceRecognition = true
         return true
+    }
+
+    /// Whether Apple's recognition may listen, and stays on this iPhone, for one of these languages.
+    public static func recognizesOnDevice(_ localeIds: [String]) -> Bool {
+        SFSpeechRecognizer.authorizationStatus() == .authorized
+            && localeIds.contains { SFSpeechRecognizer(locale: Locale(identifier: $0))?.supportsOnDeviceRecognition == true }
     }
 }
 

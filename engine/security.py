@@ -2,9 +2,9 @@
 
 Every HTTP request and the /ws WebSocket must carry the local token, created at each engine
 launch and written to a file of the user's profile that only the Kaona interface reads:
-  - Windows: %LOCALAPPDATA%\\KaonaSpeech\\engine-token
-  - macOS:   ~/Library/Application Support/KaonaSpeech/engine-token
-  - other:   ~/.config/kaona-speech/engine-token
+  - Windows: %LOCALAPPDATA%\\KaoluVoice\\engine-token
+  - macOS:   ~/Library/Application Support/KaoluVoice/engine-token
+  - other:   ~/.config/kaolu-voice/engine-token
   (KAONA_TOKEN_FILE overrides the path.)
 
 The token goes in the `X-Kaona-Token` header. A browser cannot set headers on a WebSocket, so
@@ -26,7 +26,10 @@ import os
 import secrets
 import sys
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Iterable, List, Optional
+
+from . import app_paths
+from .brand import FOLDER
 
 TOKEN_HEADER = "x-kaona-token"
 MOBILE_TOKEN_HEADER = "x-kaona-mobile-token"
@@ -43,7 +46,7 @@ SUITE_SCOPED_PATHS = frozenset({
     "/api/suite/vram/release",
 })
 
-# Origins of the interface & local Kaona Suite desktop apps (Electron / Tauri / Vite loopback).
+# Origins of the interface & local Kaolu Suite desktop apps (Electron / Tauri / Vite loopback).
 DEFAULT_ALLOWED_ORIGINS = (
     "null",
     "file://",
@@ -73,6 +76,33 @@ def allowed_origins() -> list:
     return list(DEFAULT_ALLOWED_ORIGINS) + extra
 
 
+DEFAULT_ENGINE_PORT = 18765
+
+
+def engine_port(env: Optional[dict] = None) -> int:
+    """Engine port from KAONA_PORT (1024-65535), the default otherwise.
+
+    Electron passes the same value to the engine and to the interface, so a test
+    build can run beside the installed app without sharing its port.
+    """
+    raw = str((os.environ if env is None else env).get("KAONA_PORT", "") or "").strip()
+    if raw.isdigit() and 1024 <= int(raw) <= 65535:
+        return int(raw)
+    if raw:
+        print(f"[Kaolu Voice] KAONA_PORT invalide ({raw!r}) : port {DEFAULT_ENGINE_PORT} utilisé.", flush=True)
+    return DEFAULT_ENGINE_PORT
+
+
+def pill_window_title(port: Optional[int] = None) -> str:
+    """Title of the Electron pill window, which the engine finds with FindWindowW.
+
+    On a test port it carries the port (electron/engine-port.cjs does the same), so two
+    instances never move or restyle each other's pill.
+    """
+    port = engine_port() if port is None else port
+    return f"{FOLDER}PillOverlay" if port == DEFAULT_ENGINE_PORT else f"{FOLDER}PillOverlay-{port}"
+
+
 def is_loopback_host(host: str) -> bool:
     return host.strip().lower() in {"127.0.0.1", "localhost", "::1", "[::1]"}
 
@@ -81,12 +111,14 @@ def default_token_file() -> Path:
     override = os.environ.get("KAONA_TOKEN_FILE")
     if override:
         return Path(override)
-    if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
-        return base / "KaonaSpeech" / "engine-token"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "KaonaSpeech" / "engine-token"
-    return Path.home() / ".config" / "kaona-speech" / "engine-token"
+    return app_paths.token_dir() / "engine-token"
+
+
+def former_token_files() -> List[Path]:
+    """Where programs installed before the change of name read the token (engine/app_paths.py)."""
+    if os.environ.get("KAONA_TOKEN_FILE"):
+        return []
+    return [folder / "engine-token" for folder in app_paths.former_token_dirs()]
 
 
 def generate_token() -> str:
@@ -96,6 +128,12 @@ def generate_token() -> str:
 def write_token_file(token: str, path: Optional[Path] = None) -> Path:
     """Write the token, readable by the current user only (0600; on Windows the profile's
     LOCALAPPDATA folder is already private to the user)."""
+    if path is None:
+        for former in former_token_files():
+            try:
+                write_token_file(token, former)
+            except OSError:
+                pass
     path = Path(path or default_token_file())
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -116,6 +154,9 @@ def write_token_file(token: str, path: Optional[Path] = None) -> Path:
 
 def remove_token_file(token: str, path: Optional[Path] = None) -> None:
     """Remove the file only if it still holds our token (another engine may have replaced it)."""
+    if path is None:
+        for former in former_token_files():
+            remove_token_file(token, former)
     path = Path(path or default_token_file())
     try:
         if path.read_text(encoding="ascii").strip() == token:
@@ -140,7 +181,7 @@ def _hostname(host_header: str) -> str:
 
 class EngineAccessMiddleware:
     """Pure ASGI middleware, to be the outermost layer (add it after CORSMiddleware).
-    It also covers the static mounts (/audio, /vision_captures) and the Kaona ID routes."""
+    It also covers the static mounts (/audio, /vision_captures) and the Kaolu Account routes."""
 
     def __init__(self, app, token: str, origins: Optional[Iterable[str]] = None,
                  mobile_token_env: str = "KAONA_MOBILE_TOKEN",
@@ -180,7 +221,7 @@ class EngineAccessMiddleware:
                 return await self.app(scope, receive, send)
             return await self._deny(kind, send, 403, "Accès réseau refusé.")
 
-        # Loopback: Host must be a loopback name (DNS rebinding), Origin one of the interface's or local Kaona Suite.
+        # Loopback: Host must be a loopback name (DNS rebinding), Origin one of the interface's or local Kaolu Suite.
         if _hostname(headers.get("host", "")) not in LOOPBACK_HOSTNAMES:
             return await self._deny(kind, send, 403, "Hôte refusé.")
         if origin is not None and origin not in self.origins:
@@ -203,7 +244,7 @@ class EngineAccessMiddleware:
             bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else None
             ok = _same(supplied, self.suite_token) or _same(bearer, self.suite_token)
         if not ok and path == MOBILE_PATH:
-            # A client on the same machine (Kaona Speech Mac) may use the mobile token instead.
+            # A client on the same machine (Kaolu Voice Mac) may use the mobile token instead.
             ok = _same(headers.get(MOBILE_TOKEN_HEADER), self._mobile_token())
         if not ok:
             return await self._deny(kind, send, 401, "Jeton manquant ou invalide.")

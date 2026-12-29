@@ -3,7 +3,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import psutil
 
 from ..brain.lexicon import COMMON_FRENCH_STOPWORDS
@@ -148,8 +148,8 @@ def get_active_window_info() -> Dict[str, Any]:
             friendly = "Uppwind"
         elif "pogosphere" in title_low:
             friendly = "Pogosphere"
-        elif "kaona" in title_low:
-            friendly = "Kaona"
+        elif "kaolu voice" in title_low or "kaona" in title_low:
+            friendly = "Kaolu Voice"
         elif "gmail" in title_low or "mail" in title_low:
             friendly = "Gmail"
         elif "discord" in title_low:
@@ -237,8 +237,8 @@ def is_cursor_in_editable_text_field(
     """
     Determines whether the user's cursor is currently inside an editable text area where `Ctrl+V`
     can deposit text, or if the user dictated while focused on the Desktop, Taskbar, File Explorer
-    (without a rename/search box), Kaona Speech's own non-input window, or a non-text utility app.
-    When this returns `False`, Kaona Speech displays the Floating Temporary Notepad
+    (without a rename/search box), Kaolu Voice's own non-input window, or a non-text utility app.
+    When this returns `False`, Kaolu Voice displays the Floating Temporary Notepad
     above the pill instead of pasting into thin air!
     """
     if win_info is None:
@@ -261,7 +261,7 @@ def is_cursor_in_editable_text_field(
     exe_low = (win_info.get("app_exe") or "").lower()
 
     # Only the floating pill or vision overlay windows themselves are non-editable overlays
-    if "kaonaspeechpilloverlay" in title_low or "kaonaspeechvisionoverlay" in title_low:
+    if "kaoluvoicepilloverlay" in title_low or "kaoluvoicevisionoverlay" in title_low:
         return False
 
     if exe_low in NON_TEXT_APP_EXES:
@@ -349,6 +349,129 @@ SKIP_UIA_EXES: Set[str] = {
     "chrome.exe",
     "msedge.exe",
 }
+
+
+# Browsers of the list above. The others are editors and chat apps, where signing in happens in the browser.
+BROWSER_EXES: Set[str] = {"brave.exe", "chrome.exe", "msedge.exe"}
+
+ES_PASSWORD = 0x20
+OBJID_CLIENT = 0xFFFFFFFC
+ROLE_SYSTEM_DOCUMENT = 15
+STATE_SYSTEM_BUSY = 0x800
+STATE_SYSTEM_PROTECTED = 0x20000000
+
+
+def _focused_control_hwnd(hwnd: int) -> int:
+    gti = _GUITHREADINFO()
+    gti.cbSize = ctypes.sizeof(_GUITHREADINFO)
+    tid = user32.GetWindowThreadProcessId(hwnd, None)
+    return int(gti.hwndFocus or 0) if tid and user32.GetGUIThreadInfo(tid, ctypes.byref(gti)) else 0
+
+
+def _is_win32_password_box(hwnd: int) -> bool:
+    if not hwnd:
+        return False
+    buf = ctypes.create_unicode_buffer(128)
+    user32.GetClassNameW(hwnd, buf, 128)
+    return "edit" in buf.value.lower() and bool(user32.GetWindowLongW(hwnd, -16) & ES_PASSWORD)
+
+
+def _focused_accessible_is_password(node: Any, as_accessible: Callable[[Any], Any]) -> Optional[bool]:
+    """
+    Goes down from a Chromium window to its focused element: a few calls, whatever the size of the page.
+    None: the browser has not described its page yet. Its name is asked for, which some wait for before they start.
+    """
+    for _ in range(16):
+        child = node.accFocus
+        if child is None:
+            return False
+        if isinstance(child, int):
+            state = node.accState(child)
+            if state & STATE_SYSTEM_PROTECTED:
+                return True
+            if state & STATE_SYSTEM_BUSY and node.accRole(child) == ROLE_SYSTEM_DOCUMENT:
+                node.accName(child)
+                return None
+            return False
+        node = as_accessible(child)
+        if node.accState(0) & STATE_SYSTEM_PROTECTED:
+            return True
+    return False
+
+
+def _wake_browser(hwnd: int) -> None:
+    """A Chromium browser describes its pages once UI Automation has looked inside the one on screen."""
+    import uiautomation as auto
+
+    pages: List[int] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+    def _child(child: int, _: Any) -> int:
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(ctypes.c_void_p(child), buf, 64)
+        if buf.value == "Chrome_RenderWidgetHostHWND" and user32.IsWindowVisible(ctypes.c_void_p(child)):
+            pages.append(child)
+        return 1
+
+    user32.EnumChildWindows(ctypes.c_void_p(hwnd), _child, None)
+    with auto.UIAutomationInitializerInThread():
+        for page in pages:
+            view = auto.ControlFromHandle(page)
+            if view:
+                view.GetFirstChildControl()
+
+
+def _chromium_field_is_password(hwnd: int) -> Optional[bool]:
+    import comtypes
+    import comtypes.client
+
+    comtypes.CoInitializeEx()
+    try:
+        interface = comtypes.client.GetModule("oleacc.dll").IAccessible
+        window = ctypes.POINTER(interface)()
+        ctypes.oledll.oleacc.AccessibleObjectFromWindow(
+            ctypes.c_void_p(hwnd), OBJID_CLIENT, ctypes.byref(interface._iid_), ctypes.byref(window)
+        )
+        answer = _focused_accessible_is_password(window, lambda child: child.QueryInterface(interface))
+        if answer is None:
+            _wake_browser(hwnd)
+        return answer
+    finally:
+        window = None  # released while COM is still open on this thread
+        comtypes.CoUninitialize()
+
+
+def focused_field_is_password(win_info: Optional[Dict[str, Any]] = None, ask_browsers: bool = True) -> Optional[bool]:
+    """
+    Is the text cursor of this window in a password field? Never raises. None: the browser has not answered yet.
+    `ask_browsers=False` leaves BROWSER_EXES alone: once asked, they describe every page until they close, which
+    slows heavy pages down.
+    """
+    info = win_info or get_active_window_info()
+    hwnd = int(info.get("hwnd") or 0)
+    exe_low = str(info.get("app_exe") or "").lower()
+    if not hwnd:
+        return False
+    try:
+        if _is_win32_password_box(_focused_control_hwnd(hwnd)):
+            return True
+    except Exception:
+        pass
+    if exe_low in BROWSER_EXES and ask_browsers:
+        try:
+            return _chromium_field_is_password(hwnd)
+        except Exception:
+            return None
+    if exe_low in SKIP_UIA_EXES:
+        return False
+    try:
+        import uiautomation as auto
+
+        with auto.UIAutomationInitializerInThread():
+            ctrl = auto.GetFocusedControl()
+            return bool(ctrl and ctrl.IsPassword)
+    except Exception:
+        return False
 
 
 def try_read_uia_selection_and_context(win_info: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:

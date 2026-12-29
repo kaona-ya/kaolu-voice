@@ -1,5 +1,5 @@
 """
-Kaona Speech — Local PC Agent Executor (`engine/brain/pc_agent.py`)
+Kaolu Voice — Local PC Agent Executor (`engine/brain/pc_agent.py`)
 
 Security Model (what the code really does):
   1. Network & Auth Boundary (`mobile_gateway.py`):
@@ -24,12 +24,12 @@ Security Model (what the code really does):
            `vol_up`, `vol_down`) via Win32 `keybd_event` — works even when screen is locked!
          * `lock_pc`: Locks the Windows workstation (`user32.LockWorkStation()`).
          * `pc_status`: Headless telemetry (CPU, RAM, uptime, active app) — works when locked!
-     - Tier 2 (Headless Kaona Memory & MCP Actions — Works 100% with Locked Screen):
-         * `create_note`: Saves a structured note in PC Kaona Memory + SQLite.
+     - Tier 2 (Headless Kaolu Memory & MCP Actions — Works 100% with Locked Screen):
+         * `create_note`: Saves a structured note in PC Kaolu Memory + SQLite.
          * `ask_memory`: Queries past conferences, dictations, and notes on the PC GPU/LLM.
      - Tier 3 (Human-in-the-Loop Queue for Unlisted / Complex Tasks):
          * Never executes arbitrary shell commands autonomously. Queues the request safely as a
-           pending approval card/note in Kaona Speech Desktop.
+           pending approval card/note in Kaolu Voice Desktop.
 """
 
 from __future__ import annotations
@@ -551,7 +551,7 @@ class ZeroTrustPcAgent:
         self,
         instruction: str,
         language: str = "fr",
-        source: str = "Kaona Speech iOS",
+        source: str = "Kaolu Voice iOS",
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
         clean_instr = (instruction or "").strip()
@@ -717,7 +717,7 @@ class ZeroTrustPcAgent:
                 kind_filter="all",
             )
             reply = str(ans.get("answer") or "").strip() or (
-                "Aucun résultat trouvé dans Kaona Memory." if is_fr else "No result found in Kaona Memory."
+                "Aucun résultat trouvé dans Kaolu Memory." if is_fr else "No result found in Kaolu Memory."
             )
             result = {"ok": True, "action": "ask_memory", "locked": locked, "message": f"🧠 {reply}"}
 
@@ -779,15 +779,15 @@ class ZeroTrustPcAgent:
     # ------------------------------------------------------------------
 
     SPOKEN_REPO_ALIASES: List[Tuple[Tuple[str, ...], str]] = [
-        (("kaona speech", "kaona-flow", "kaonaflow"), "kaona-flow"),
-        (("kaona wheel", "kaona reel", "kaona-wheel", "kaonawheel"), "kaona-wheel"),
-        (("kaona darkroom", "kaona-darkroom", "darkroom"), "kaona-darkroom"),
-        (("kaona os", "kaona-os"), "kaona-os"),
-        (("kaona capture", "kaona-capture"), "kaona-capture"),
+        (("kaolu voice", "kaolu-voice", "kaoluvoice", "kaona flow", "kaona speech", "kaona-flow", "kaonaflow"), "kaona-flow"),
+        (("kaolu ring", "kaolu-ring", "kaolu wheel", "kaolu-wheel", "kaona wheel", "kaona reel", "kaona-wheel", "kaonawheel"), "kaona-wheel"),
+        (("kaolu lab", "kaolu-lab", "kaona darkroom", "kaona-darkroom", "darkroom"), "kaona-darkroom"),
+        (("kaolu suite", "kaolu-suite", "kaona os", "kaona-os"), "kaona-os"),
+        (("kaolu capture", "kaolu-capture", "kaolu clip", "kaolu-clip", "kaona capture", "kaona-capture"), "kaona-capture"),
         (("kaona video", "kaona-video"), "kaona-video"),
-        (("kaona player", "kaona-player"), "kaona-player"),
+        (("kaolu player", "kaolu-player", "kaona player", "kaona-player"), "kaona-player"),
         (("kaona music", "kaona app", "kaona-app"), "kaona-app"),
-        (("kaona pdf", "kaona-pdf"), "kaona-pdf"),
+        (("kaolu files", "kaolu-files", "kaona pdf", "kaona-pdf"), "kaona-pdf"),
         (("kaona sample", "kaona-sample"), "kaona-sample"),
         (("kaona create", "kaona-create"), "kaona-create"),
         (("kaona handoff", "kaona-handoff"), "kaona-handoff"),
@@ -814,7 +814,7 @@ class ZeroTrustPcAgent:
         repos: List[Dict[str, Any]] = []
         seen_paths = set()
 
-        priority_prefixes = ("kaona-", "pogosphere", "uppwind")
+        priority_prefixes = ("kaolu-", "kaona-", "pogosphere", "uppwind")
         for root_p in roots:
             try:
                 for entry in root_p.iterdir():
@@ -1067,7 +1067,7 @@ class ZeroTrustPcAgent:
     ) -> Dict[str, Optional[str]]:
         """
         Detects if the user naturally mentioned the target agent ('Claude Code', 'Antigravity', 'Cursor')
-        or repository ('PogoSphere', 'Kaona Speech', 'Kaona Wheel', 'Uppwind', etc.) in his spoken stream.
+        or repository ('PogoSphere', 'Kaolu Voice', 'Kaolu Ring', 'Uppwind', etc.) in his spoken stream.
         """
         low = (raw_text or "").lower()
         detected_agent: Optional[str] = None
@@ -1394,7 +1394,7 @@ class ZeroTrustPcAgent:
                 "hostname": hostname,
                 "message": (
                     f"🔒 {hostname} est verrouillé : ton prompt est copié dans le presse-papiers Windows "
-                    f"et épinglé dans tes Notes Kaona ({repo_label}) !"
+                    f"et épinglé dans tes Notes Kaolu ({repo_label}) !"
                 ),
             }
 

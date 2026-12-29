@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kaolu Voice</string>
+    <string name="ime_service_label">Clavier Kaolu Voice</string>
+    <string name="ime_subtype_label">Dictée</string>
+    <string name="accessibility_service_label">Kaolu Voice : écrire au curseur</string>
+    <string name="accessibility_service_description">Permet à la bulle Kaolu Voice d\'écrire ta dictée dans l\'appli que tu utilises. Le service lit le nom de l\'appli au premier plan : il s\'affiche sur la bulle, est gardé avec la dictée dans ton historique, et part avec elle vers ton ordinateur jumelé si tu en as un, et vers ton Compte Kaolu si tu synchronises ton historique. Il lit le texte du champ où tu dictes, pour insérer au curseur, puis pendant 45 secondes les changements que tu fais dans ce même champ, pour te proposer des mots de dictionnaire. Ce texte reste sur ton téléphone. Les champs qu\'Android signale comme mots de passe ne sont ni lus ni remplis.</string>
+</resources>

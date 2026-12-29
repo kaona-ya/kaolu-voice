@@ -1,4 +1,4 @@
-"""Textes des App Intents de Kaona Flow iPhone : jamais « Apple » ni « Siri ».
+"""Textes des App Intents de Kaolu Voice iPhone : jamais « Apple » ni « Siri ».
 
 Apple refuse ces deux mots dans les titres, descriptions, paramètres et raccourcis des App Intents.
 """

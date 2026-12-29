@@ -1,7 +1,7 @@
-"""Ed25519 signature of Kaona Flow updates (suite key).
+"""Ed25519 signature of Kaolu Voice updates (suite key).
 
 Why: the manifest (version, URL, SHA-256) comes from kaona-api. Whoever controls that server
-could point every Kaona Flow at a file of their choice with its matching SHA-256. A signature
+could point every Kaolu Voice at a file of their choice with its matching SHA-256. A signature
 made offline, with a private key that never sits on a server, closes that gap.
 
 Format, the same for the whole Kaona Electron suite:
@@ -149,7 +149,7 @@ def ed25519_verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
     return _point_equal(sb, _edwards_add(r, ha))
 
 
-# --- Kaona Flow update format -------------------------------------------------------------
+# --- Kaolu Voice update format -------------------------------------------------------------
 
 
 def signed_message(version: str, sha256_hex: str) -> bytes:

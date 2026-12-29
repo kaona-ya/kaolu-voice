@@ -35,6 +35,29 @@ def _register_nvidia_cuda_dlls() -> None:
 _register_nvidia_cuda_dlls()
 
 
+def _register_cpp_runtime() -> None:
+    """
+    CTranslate2 and ONNX Runtime need the Microsoft C++ runtime (msvcp140.dll…), which a new
+    Windows does not have. The msvc-runtime package puts it at the root of the virtual
+    environment; Windows only looks there once the folder is declared.
+    """
+    if sys.platform != "win32":
+        return
+    if (Path(sys.prefix) / "msvcp140.dll").is_file():
+        try:
+            os.add_dll_directory(sys.prefix)
+        except OSError:
+            pass
+
+
+_register_cpp_runtime()
+
+
+def _transcription_threads() -> int:
+    """Threads for a transcription without a graphics card: past 8 it gets slower, not faster."""
+    return min(8, max(4, os.cpu_count() or 4))
+
+
 def _is_corrupted_model_error(err: Exception) -> bool:
     msg = str(err or "").lower()
     markers = (
@@ -68,6 +91,9 @@ def _resolve_default_whisper_cache_dir(preferred: Optional[str] = None) -> Path:
 
 GPU_MIN_DEADLINE_SEC = 6.0
 GPU_BUSY_COOLDOWN_SEC = 180
+# Audio kept around each stretch of speech the VAD finds. Below 400 ms (faster-whisper's
+# default) Whisper drops word onsets and endings.
+VAD_SPEECH_PAD_MS = 400
 
 
 class LocalWhisperEngine:
@@ -103,7 +129,7 @@ class LocalWhisperEngine:
         self._load_error: Optional[str] = None
         self._last_load_ms: int = 0
         self.last_used_ts: float = 0.0
-        self.last_low_conf_words: List[str] = []
+        self._confidence = threading.local()
         self._cancel_download_event = threading.Event()
         self._download_lock = threading.Lock()
         self._download_state: Dict[str, Any] = {
@@ -213,7 +239,7 @@ class LocalWhisperEngine:
                 device_used = "CUDA GPU"
             except Exception:
                 # Automatic lightweight local CPU fallback so dictation works on any PC without GPU or API key
-                cpu_threads = max(4, (os.cpu_count() or 4))
+                cpu_threads = _transcription_threads()
                 cpu_model_name = "small" if self.model_name == "large-v3-turbo" else self.model_name
                 try:
                     model = WhisperModel(
@@ -376,7 +402,7 @@ class LocalWhisperEngine:
                 log_prob_threshold=-1.0,
                 no_speech_threshold=0.62,
                 vad_filter=True,
-                vad_parameters={"min_silence_duration_ms": 380, "speech_pad_ms": 200},
+                vad_parameters={"min_silence_duration_ms": 380, "speech_pad_ms": VAD_SPEECH_PAD_MS},
                 initial_prompt=initial_prompt if lang_arg == "fr" else None,
                 condition_on_previous_text=False,
             )
@@ -400,6 +426,11 @@ class LocalWhisperEngine:
         """How long the GPU may take before the CPU model takes over: far above the normal 0.2 s, never under 6 s."""
         return max(GPU_MIN_DEADLINE_SEC, 0.6 * audio_sec)
 
+    @property
+    def last_low_conf_words(self) -> List[str]:
+        # A late GPU result must never overwrite a CPU fallback or a preview.
+        return getattr(self._confidence, "words", [])
+
     def transcribe(
         self,
         audio_16k: np.ndarray,
@@ -409,6 +440,8 @@ class LocalWhisperEngine:
         allow_auto_lang: bool = False,
         whispering_mode: bool = False,
         fast_preview: bool = False,
+        word_confidence: bool = False,
+        app_name: str = "",
     ) -> Tuple[str, int]:
         """
         Same as `_transcribe_impl`, but when the CUDA model is shared with another heavy GPU job and does not
@@ -421,7 +454,17 @@ class LocalWhisperEngine:
             allow_auto_lang=allow_auto_lang,
             whispering_mode=whispering_mode,
             fast_preview=fast_preview,
+            word_confidence=word_confidence and not fast_preview,
+            app_name=app_name,
         )
+        self._confidence.words = []
+
+        def cpu_result():
+            cpu = self._get_cpu_engine()
+            result = cpu._transcribe_impl(audio_16k, **kwargs)
+            self._confidence.words = getattr(cpu, "last_low_conf_words", [])
+            return result
+
         on_cuda = self._model is not None and "CUDA" in self._device_used
         if self._force_cpu or fast_preview or audio_16k.size < 1600 or (self._model is not None and not on_cuda):
             return self._transcribe_impl(audio_16k, **kwargs)
@@ -429,7 +472,7 @@ class LocalWhisperEngine:
         audio_sec = float(audio_16k.size) / 16000.0
         if time.time() < self._gpu_busy_until:
             try:
-                return self._get_cpu_engine()._transcribe_impl(audio_16k, **kwargs)
+                return cpu_result()
             except Exception:
                 self._gpu_busy_until = 0.0  # no CPU model available: use the GPU again
 
@@ -439,6 +482,7 @@ class LocalWhisperEngine:
         def _run() -> None:
             try:
                 box["res"] = self._transcribe_impl(audio_16k, **kwargs)
+                box["words"] = self.last_low_conf_words
             except BaseException as err:  # noqa: BLE001 - handed back to the caller
                 box["err"] = err
             finally:
@@ -449,7 +493,7 @@ class LocalWhisperEngine:
         wait = None if self._model is None else self.gpu_deadline_sec(audio_sec)
         if not done.wait(wait):
             try:
-                cpu_res = self._get_cpu_engine()._transcribe_impl(audio_16k, **kwargs)
+                cpu_res = cpu_result()
             except Exception:
                 cpu_res = None
             if cpu_res is not None:
@@ -457,7 +501,7 @@ class LocalWhisperEngine:
                 self._gpu_busy_events += 1
                 try:
                     print(
-                        f"[Kaona] GPU occupé par un autre programme (> {wait:.0f} s) : transcription sur le processeur "
+                        f"[Kaolu Voice] GPU occupé par un autre programme (> {wait:.0f} s) : transcription sur le processeur "
                         f"pendant {GPU_BUSY_COOLDOWN_SEC // 60} min."
                     )
                 except Exception:
@@ -466,6 +510,7 @@ class LocalWhisperEngine:
             done.wait()
         if "err" in box:
             raise box["err"]
+        self._confidence.words = box["words"]
         return box["res"]
 
     def _transcribe_impl(
@@ -477,6 +522,8 @@ class LocalWhisperEngine:
         allow_auto_lang: bool = False,
         whispering_mode: bool = False,
         fast_preview: bool = False,
+        word_confidence: bool = False,
+        app_name: str = "",
     ) -> Tuple[str, int]:
         """
         Transcribes 16 kHz float32 audio array on the local GPU/CPU ASR engine.
@@ -485,7 +532,7 @@ class LocalWhisperEngine:
         for real-time live pill streaming so `stop_dictation` never blocks on GPU preview passes.
         Returns (raw_transcript, latency_ms).
         """
-        self.last_low_conf_words = []
+        self._confidence.words = []
         self.last_detected_language = "fr"
         if audio_16k.size < 1600:
             return "", 0
@@ -498,6 +545,7 @@ class LocalWhisperEngine:
         initial_prompt, hotwords = build_whisper_prompt_and_hotwords(
             dictionary_items=dictionary_items,
             ax_context=ax_context,
+            app_name=app_name,
         )
         is_bilingual_fr_en = language in ("fr+en", "bilingual", "", None)
         if allow_auto_lang or language == "auto":
@@ -511,9 +559,9 @@ class LocalWhisperEngine:
             use_multilingual = False
 
         vad_params = (
-            {"threshold": 0.24, "min_silence_duration_ms": 520, "speech_pad_ms": 320}
+            {"threshold": 0.24, "min_silence_duration_ms": 520, "speech_pad_ms": VAD_SPEECH_PAD_MS}
             if whispering_mode
-            else {"min_silence_duration_ms": 380, "speech_pad_ms": 200}
+            else {"min_silence_duration_ms": 380, "speech_pad_ms": VAD_SPEECH_PAD_MS}
         )
         no_speech_thresh = 0.85 if whispering_mode else 0.78
         total_dur_sec = float(proc_audio.size) / 16000.0
@@ -539,7 +587,7 @@ class LocalWhisperEngine:
                 vad_parameters=vad_params,
                 initial_prompt=initial_prompt if lang_arg == "fr" else None,
                 hotwords=hotwords,
-                word_timestamps=False,
+                word_timestamps=word_confidence and not fast_preview,
                 condition_on_previous_text=False,
             )
             seg_list = list(segments)
@@ -548,6 +596,7 @@ class LocalWhisperEngine:
                 self.last_detected_language = str(det_lang).lower()
 
             kept_segments: List[Tuple[float, float, str]] = []
+            uncertain = {}
             for seg in seg_list:
                 if not seg.text or not seg.text.strip():
                     continue
@@ -562,6 +611,11 @@ class LocalWhisperEngine:
                 if seg_dur < 4.0 and comp_ratio > 2.8:
                     continue
                 kept_segments.append((s_start, s_end, seg.text.strip()))
+                if word_confidence and not fast_preview:
+                    for word in getattr(seg, "words", None) or ():
+                        token = word.word.strip().strip(".,!?;:…()«»").lower()
+                        if len(token) >= 2 and word.probability < 0.60 and len(uncertain) < 32:
+                            uncertain[token] = None
 
             # Anti-Truncation Acoustic Gap Guard (skip on throwaway fast_preview passes):
             final_pieces: List[str] = []
@@ -588,7 +642,7 @@ class LocalWhisperEngine:
                     if rec_txt:
                         final_pieces.append(rec_txt)
 
-            self.last_low_conf_words = []
+            self._confidence.words = list(uncertain)
 
         raw_text = " ".join(final_pieces).strip()
         self.last_used_ts = time.time()

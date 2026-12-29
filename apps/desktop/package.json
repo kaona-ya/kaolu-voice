@@ -1,9 +1,9 @@
 {
-  "name": "kaona-speech",
-  "version": "2.6.1",
+  "name": "kaolu-voice",
+  "version": "2.12.0",
   "private": true,
   "license": "FSL-1.1-ALv2",
-  "description": "Kaona Flow — Dictée Vocale IA Locale & Studio Vocal",
+  "description": "Kaolu Voice — Dictée Vocale IA Locale & Studio Vocal",
   "author": "Lucas Moreau (Kaonaya)",
   "main": "electron/main.cjs",
   "scripts": {
@@ -16,7 +16,7 @@
     "dev": "concurrently -k \"npm:dev:vite\" \"npm:dev:electron\"",
     "build": "vite build",
     "start": "electron .",
-    "test": "node scripts/check-no-emoji.mjs && node scripts/check-shortcuts.mjs && node scripts/check-app-shortcuts.mjs && node scripts/check-appearance.mjs && node scripts/check-shell.mjs && node scripts/check-watchers.mjs && node scripts/check-pack.mjs && node scripts/check-clipboard.mjs && node scripts/check-clipboard-relay.mjs && node scripts/check-updates.mjs && node scripts/check-msix.mjs && node scripts/check-bundle-strings.mjs && node scripts/check-light-theme.mjs && node scripts/check-i18n-dict-bug.mjs && node --test scripts/web-dictation.test.mjs ../../installer/publish-endpoint.test.mjs",
+    "test": "node scripts/check-no-emoji.mjs && node scripts/check-shortcuts.mjs && node scripts/check-app-shortcuts.mjs && node scripts/check-appearance.mjs && node scripts/check-shell.mjs && node scripts/check-watchers.mjs && node scripts/check-engine-launch.mjs && node scripts/check-pack.mjs && node scripts/check-clipboard.mjs && node scripts/check-clipboard-local.mjs && node scripts/check-updates.mjs && node scripts/check-msix.mjs && node scripts/check-bundle-strings.mjs && node scripts/check-light-theme.mjs && node scripts/check-i18n-dict-bug.mjs && node scripts/check-screen-texts.mjs && node scripts/check-app-names.mjs && node scripts/check-undefined.mjs && node scripts/check-type-scale.mjs && node scripts/check-escape.mjs && node scripts/check-account-choice.mjs && node --test tests/phone-drop.test.mjs tests/migration.test.mjs tests/former-name.test.mjs tests/engine-port.test.mjs scripts/web-dictation.test.mjs ../../installer/publish-endpoint.test.mjs",
     "test:lan:electron": "node scripts/test-lan-electron.mjs",
     "verify:motion": "node scripts/verify-motion-flow.mjs",
     "dist:win": "powershell -NoProfile -ExecutionPolicy Bypass -File ../../installer/build_win_release.ps1",
@@ -26,7 +26,7 @@
   },
   "build": {
     "appId": "com.kaona.speech",
-    "productName": "Kaona Flow",
+    "productName": "Kaolu Voice",
     "copyright": "© Lucas Moreau (Kaonaya)",
     "nsis": {
       "oneClick": false,
@@ -37,7 +37,7 @@
     "appx": {
       "identityName": "Kaonaya.KaonaFlow",
       "applicationId": "KaonaFlow",
-      "displayName": "Kaona Flow",
+      "displayName": "Kaolu Voice",
       "publisher": "CN=Kaonaya",
       "publisherDisplayName": "Kaonaya",
       "backgroundColor": "transparent",
@@ -51,14 +51,14 @@
       "addAutoLaunchExtension": false,
       "minVersion": "10.0.17763.0",
       "maxVersionTested": "10.0.19041.0",
-      "artifactName": "Kaona Flow_${version}_x64.msix"
+      "artifactName": "Kaolu Voice_${version}_x64.msix"
     },
     "win": {
       "target": [
         "nsis"
       ],
       "verifyUpdateCodeSignature": true,
-      "executableName": "Kaona Speech"
+      "executableName": "Kaolu Voice"
     },
     "mac": {
       "category": "public.app-category.productivity",
@@ -89,7 +89,7 @@
     "rcedit": "^5.0.2",
     "tailwindcss": "^4.0.6",
     "typescript": "^5.7.3",
-    "vite": "^6.1.0",
+    "vite": "^6.4.6",
     "wait-on": "^8.0.2"
   }
 }

@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -17,13 +18,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -32,7 +37,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Core Kaona Flow Audio Capture, Spectrum Analyzer, Deterministic Rules,
+ * Core Kaolu Voice Audio Capture, Spectrum Analyzer, Deterministic Rules,
  * Post-Dictation Auto-Learn Diff Detector & Triple Transcription Router:
  *  1. PC ContinuityMic Gateway (LAN / VPN Whisper GPU)
  *  2. Autonomous Mobile Cloud AI (Gemini 2.5 Flash / Groq Whisper / OpenAI Whisper)
@@ -40,7 +45,15 @@ import kotlin.math.sqrt
  */
 object KaonaSpeechEngine {
 
+    /** How long the paired computer has to answer, before a dictation as when it is sent. */
+    private const val PC_CONNECT_MS = 1500
     private const val SAMPLE_RATE = 16000
+
+    /** How long the paired computer, or the phone itself, is left aside after it could not write a password down. */
+    private const val ASIDE_MS = 5 * 60_000L
+
+    /** About 0.12 s of 16 kHz 16-bit sound: nothing is said in less. */
+    private const val MIN_SOUND_BYTES = 4000
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newCachedThreadPool()
 
@@ -57,6 +70,7 @@ object KaonaSpeechEngine {
     private var offlineFinalCallback: ((TranscriptionOutcome) -> Unit)? = null
     private var offlineStartMs: Long = 0L
     private var offlineTargetApp: String = "Android"
+    private var offlineSaveToHistory: Boolean = false
 
     private val dismissedAutoLearnOriginals = HashSet<String>()
 
@@ -66,11 +80,80 @@ object KaonaSpeechEngine {
         val routeUsed: String,
         val latencyMs: Int,
         val deliveredToPc: Boolean = false,
-        val errorMessage: String = ""
+        val errorMessage: String = "",
+        /** No engine received it: [sendAgain] sends the same dictation. */
+        val kept: Boolean = false,
+        /** The status the online service refused with, 0 otherwise. */
+        val refusedCode: Int = 0
     )
 
+    /** Also true when the recognition of the phone ended by itself: its words wait for [stopAndTranscribe]. */
     val isRecording: Boolean
-        get() = activeRecording
+        get() = activeRecording || offlineEndedEarly != null
+
+    private class Recorded(val number: Int, val wavBytes: ByteArray, val targetApp: String, val toHistory: Boolean)
+
+    /** The last dictation that was not written down. */
+    private val kept = KaonaKeptDictation().apply {
+        onChange = { mainHandler.post { keptListeners.forEach { it() } } }
+    }
+    private val keptListeners = CopyOnWriteArraySet<() -> Unit>()
+
+    /** The keyboard and the bubble offer the same dictation: each one is told when the other sends or removes it. */
+    fun registerKeptListener(listener: () -> Unit) {
+        keptListeners.add(listener)
+    }
+
+    fun unregisterKeptListener(listener: () -> Unit) {
+        keptListeners.remove(listener)
+    }
+
+    val hasKeptDictation: Boolean
+        get() = kept.waits
+
+    fun forgetKeptDictation() = kept.forget()
+
+    /** The words of an ordinary dictation came in front of a password field: they wait for [sendAgain]. */
+    fun keepWords(outcome: TranscriptionOutcome, targetApp: String) {
+        if (!outcome.ok || outcome.deliveredToPc || outcome.text.isBlank()) return
+        kept.keepWritten(dictationNumber.get(), outcome.text, targetApp)
+    }
+
+    /** The app the dictation under way started in. */
+    private var recordingTargetApp: String = "Android"
+
+    @Volatile
+    private var offlineEndedEarly: TranscriptionOutcome? = null
+
+    /** The dictation under way started in a password field. */
+    @Volatile
+    private var privateRecording: Boolean = false
+
+    val isPrivateRecording: Boolean
+        get() = privateRecording
+
+    private val starts = AtomicInteger()
+
+    /** Which dictation is under way, or null: the one that began it may not be the one that stops it. */
+    val underWay: Int?
+        get() = if (isRecording) starts.get() else null
+
+    /** When the paired computer could not write a password down, and the phone could do it instead. */
+    @Volatile
+    private var computerAsideSince: Long? = null
+
+    /** When the phone did not have the language of a password. */
+    @Volatile
+    private var phoneAsideSince: Long? = null
+
+    private fun isAside(since: Long?): Boolean = since != null && SystemClock.elapsedRealtime() - since < ASIDE_MS
+
+    /** The phone can write a password down with its on-device recognition. */
+    private fun phoneListens(context: Context): Boolean =
+        !isAside(phoneAsideSince) && KaonaPhoneRecognition.listensOnDevice(context)
+
+    /** Changes at each dictation: an answer that comes late never stops the next one. */
+    private val dictationNumber = AtomicInteger()
 
     /**
      * Checks whether a host belongs strictly to RFC1918 LAN, loopback, mDNS (.local),
@@ -109,29 +192,60 @@ object KaonaSpeechEngine {
     /**
      * Starts 16 kHz mono PCM voice capture (or Android offline SpeechRecognizer if Strict Local
      * is active without a reachable LAN/VPN PC gateway).
+     * [isPrivate]: started in a password field. Android's recognizer can end by itself, before
+     * [stopAndTranscribe] says so. While a dictation waits, an ordinary one does not start: [onError] says why.
      */
     fun startRecording(
         context: Context,
         targetApp: String,
+        isPrivate: Boolean = false,
         onLevels: (FloatArray) -> Unit,
         onError: (String) -> Unit
     ): Boolean {
         if (activeRecording) return true
+        // Words the phone recognized, for which Stop was not pressed, wait too.
+        if (!isPrivate && offlineEndedEarly != null && !kept.waits) keepRecording(context) {}
+        if (kept.refuses(isPrivate)) {
+            onError(KaonaI18n.t(context, if (kept.waits) "dictation_kept" else "transcribing"))
+            return false
+        }
+        starts.incrementAndGet()
+        offlineEndedEarly = null
+        privateRecording = isPrivate
+        recordingTargetApp = targetApp
         val appCtx = context.applicationContext
         val strictLocal = KaonaConfigStore.isStrictLocalOnly(appCtx)
         val cont = KaonaConfigStore.getContinuityConfig(appCtx)
 
-        // If Strict Local is ON and no LAN/VPN PC is configured, use Android Offline SpeechRecognizer directly
         val hasLocalPcCandidate = cont.hasGateway && (
             isPrivateLanOrTailscaleHost(cont.host) || isPrivateLanOrTailscaleHost(cont.tailscaleUrl)
             )
-        if (strictLocal && !hasLocalPcCandidate) {
-            return startAndroidOfflineRecognizer(appCtx, targetApp, onLevels, onError)
+
+        // Nothing can write it down: said before they speak.
+        val engine = if (isPrivate) {
+            KaonaDictationPlan.engineOfPassword(
+                hasComputer = if (strictLocal) hasLocalPcCandidate else cont.hasGateway,
+                computerFailed = isAside(computerAsideSince),
+                phoneListens = phoneListens(appCtx)
+            )
+        } else {
+            KaonaDictationPlan.engine(KaonaConfigStore.getRoutingMode(appCtx), cont.hasGateway, cloudReady(appCtx))
         }
+        if ((isPrivate || !strictLocal) && engine == KaonaDictationPlan.Engine.NONE) {
+            onError(if (isPrivate) KaonaI18n.t(appCtx, "password_engine") else noEngine(appCtx, computerSilent = false))
+            return false
+        }
+
+        // If Strict Local is ON and no LAN/VPN PC is configured, use Android Offline SpeechRecognizer directly
+        if (engine == KaonaDictationPlan.Engine.ONLY_PHONE || (!isPrivate && strictLocal && !hasLocalPcCandidate)) {
+            return startAndroidOfflineRecognizer(appCtx, targetApp, isPrivate, onLevels, onError)
+        }
+
+        val number = dictationNumber.incrementAndGet()
 
         // If Strict Local is ON and PC is configured, verify fast TCP reachability (450 ms);
         // if PC is asleep/away, gracefully fall back to Android Offline SpeechRecognizer!
-        if (strictLocal && hasLocalPcCandidate) {
+        if (!isPrivate && strictLocal && hasLocalPcCandidate) {
             // Start AudioRecord immediately so zero initial syllables are clipped,
             // and if PC turns out unreachable at stop-time we notify cleanly — OR if SpeechRecognizer is available,
             // check fast socket in background right now.
@@ -139,9 +253,10 @@ object KaonaSpeechEngine {
                 val reachable = quickTcpCheck(cont)
                 if (!reachable && activeRecording && !usingOfflineSpeechRecognizer) {
                     mainHandler.post {
-                        if (activeRecording) {
+                        if (activeRecording && dictationNumber.get() == number) {
+                            activeRecording = false
                             stopRawAudioRecordQuietly()
-                            startAndroidOfflineRecognizer(appCtx, targetApp, onLevels, onError)
+                            startAndroidOfflineRecognizer(appCtx, targetApp, false, onLevels, onError)
                         }
                     }
                 }
@@ -154,7 +269,7 @@ object KaonaSpeechEngine {
             AudioFormat.ENCODING_PCM_16BIT
         )
         if (minBuf <= 0) {
-            onError("Audio hardware unavailable")
+            onError(KaonaI18n.t(appCtx, "mic_failed"))
             return false
         }
 
@@ -168,7 +283,7 @@ object KaonaSpeechEngine {
             )
             if (rec.state != AudioRecord.STATE_INITIALIZED) {
                 rec.release()
-                onError("Microphone initialization failed")
+                onError(KaonaI18n.t(appCtx, "mic_failed"))
                 return false
             }
 
@@ -179,6 +294,9 @@ object KaonaSpeechEngine {
             rec.startRecording()
             audioRecord = rec
             activeRecording = true
+            if ((isPrivate || !strictLocal) && engine == KaonaDictationPlan.Engine.ONLY_COMPUTER) {
+                stopIfComputerCannot(appCtx, cont, isPrivate, number, onError)
+            }
 
             worker.execute {
                 val shortBuf = ShortArray(512) // ~32 ms @ 16 kHz -> ~31 fps spectrum
@@ -206,22 +324,84 @@ object KaonaSpeechEngine {
             }
             true
         } catch (se: SecurityException) {
-            onError(KaonaI18n.t(appCtx, "perm_mic"))
+            onError(KaonaI18n.t(appCtx, "mic_missing"))
             false
-        } catch (e: Exception) {
-            onError(e.message ?: "Microphone error")
+        } catch (_: Exception) {
+            onError(KaonaI18n.t(appCtx, "mic_failed"))
             false
         }
+    }
+
+    /**
+     * Only the computer can write this dictation down: asks it while the person starts speaking, so that
+     * nothing is cut when it answers, and stops at once when it does not.
+     */
+    private fun stopIfComputerCannot(
+        appCtx: Context,
+        cont: KaonaConfigStore.ContinuityConfig,
+        isPrivate: Boolean,
+        number: Int,
+        onError: (String) -> Unit
+    ) {
+        worker.execute {
+            val problem = computerProblem(appCtx, cont, isPrivate) ?: return@execute
+            mainHandler.post {
+                if (activeRecording && dictationNumber.get() == number) {
+                    cancelRecording()
+                    onError(problem)
+                }
+            }
+        }
+    }
+
+    /** Why the paired computer cannot write a dictation down now, or null when it can. */
+    private fun computerProblem(context: Context, cont: KaonaConfigStore.ContinuityConfig, isPrivate: Boolean): String? {
+        val urls = buildPcCandidateUrls(cont, strictLocalOnly = KaonaConfigStore.isStrictLocalOnly(context))
+        if (!isPrivate) {
+            val answers = atOnce(urls) { answersOnNetwork(it, cont, PC_CONNECT_MS) }.any { it }
+            return if (answers) null else noEngine(context, computerSilent = true)
+        }
+        val auth = gatewayAuth(context, cont) ?: return passwordProblem(context, mustUpdate = false)
+        val pings = atOnce(urls) { pingBlocking(context, it, auth, PC_CONNECT_MS) }.filterNotNull()
+        if (pings.any { KaonaPcDictation.keepsNothingOfPrivateDictations(it) }) {
+            computerAsideSince = null
+            return null
+        }
+        return passwordProblem(context, mustUpdate = pings.isNotEmpty())
+    }
+
+    /**
+     * What to say when the paired computer cannot write a password down. The phone listens the next time, if it
+     * can: what was already said is not guessed. [mustUpdate]: the computer answers, and would keep it.
+     */
+    private fun passwordProblem(context: Context, mustUpdate: Boolean): String {
+        if (phoneListens(context)) {
+            computerAsideSince = SystemClock.elapsedRealtime()
+            return KaonaI18n.t(context, "password_phone_next")
+        }
+        return KaonaI18n.t(context, if (mustUpdate) "pc_private_update" else "password_engine")
+    }
+
+    private fun <T> atOnce(urls: List<String>, ask: (String) -> T): List<T> =
+        urls.map { url -> worker.submit(Callable { ask(url) }) }.map { it.get() }
+
+    /** What to do so that a dictation can be written down. [computerSilent]: the paired computer was asked. */
+    private fun noEngine(context: Context, computerSilent: Boolean): String {
+        val cloud = cloudRefusal(context)
+        if (!computerSilent) return cloud ?: KaonaI18n.t(context, "engine_none")
+        return KaonaI18n.t(context, "pc_no_answer") + " " + (cloud ?: KaonaI18n.t(context, "engine_add_key"))
     }
 
     private fun startAndroidOfflineRecognizer(
         appCtx: Context,
         targetApp: String,
+        isPrivate: Boolean,
         onLevels: (FloatArray) -> Unit,
         onError: (String) -> Unit
     ): Boolean {
-        if (!SpeechRecognizer.isRecognitionAvailable(appCtx)) {
-            onError("Offline SpeechRecognizer unavailable on device")
+        val listens = if (isPrivate) KaonaPhoneRecognition.listensOnDevice(appCtx) else SpeechRecognizer.isRecognitionAvailable(appCtx)
+        if (!listens) {
+            onError(KaonaI18n.t(appCtx, if (isPrivate) "password_engine" else "recognizer_none"))
             return false
         }
         activeRecording = true
@@ -229,11 +409,12 @@ object KaonaSpeechEngine {
         offlinePartialText = ""
         offlineTargetApp = targetApp
         offlineStartMs = System.currentTimeMillis()
+        val number = dictationNumber.incrementAndGet()
 
         mainHandler.post {
             try {
                 speechRecognizer?.destroy()
-                val sr = SpeechRecognizer.createSpeechRecognizer(appCtx)
+                val sr = KaonaPhoneRecognition.create(appCtx, onDevice = isPrivate)
                 speechRecognizer = sr
                 sr.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {}
@@ -251,59 +432,31 @@ object KaonaSpeechEngine {
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
-                        val cb = offlineFinalCallback
-                        offlineFinalCallback = null
-                        activeRecording = false
-                        usingOfflineSpeechRecognizer = false
-                        val fallback = applyLocalKaonaRules(appCtx, offlinePartialText)
-                        val elapsed = (System.currentTimeMillis() - offlineStartMs).toInt()
-                        try {
-                            sr.destroy()
-                        } catch (_: Exception) {
-                        }
-                        speechRecognizer = null
-                        if (cb != null) {
-                            if (fallback.isNotBlank()) {
-                                KaonaConfigStore.addHistory(appCtx, fallback, offlineTargetApp, "android-offline", elapsed)
-                                cb(TranscriptionOutcome(true, fallback, "android-offline", elapsed))
-                            } else {
-                                cb(TranscriptionOutcome(false, "", "android-offline", elapsed, errorMessage = KaonaI18n.t(appCtx, "no_speech")))
-                            }
+                        if (dictationNumber.get() == number) {
+                            val cannot = isPrivate && KaonaPhoneRecognition.lacksLanguage(error)
+                            if (cannot) phoneAsideSince = SystemClock.elapsedRealtime()
+                            val silent = if (cannot) "password_engine" else "no_speech"
+                            offlineEnded(appCtx, sr, offlinePartialText, isPrivate, onError, silent)
+                        } else {
+                            keptWordsEnded(appCtx, sr, number, "")
                         }
                     }
 
                     override fun onResults(results: Bundle?) {
-                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val raw = matches?.firstOrNull()?.trim().orEmpty().ifBlank { offlinePartialText }
-                        val finalTxt = applyLocalKaonaRules(appCtx, raw)
-                        val elapsed = (System.currentTimeMillis() - offlineStartMs).toInt()
-                        val cb = offlineFinalCallback
-                        offlineFinalCallback = null
-                        activeRecording = false
-                        usingOfflineSpeechRecognizer = false
-                        try {
-                            sr.destroy()
-                        } catch (_: Exception) {
+                        val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()?.trim().orEmpty()
+                        if (dictationNumber.get() == number) {
+                            val said = words.ifBlank { offlinePartialText }
+                            offlineEnded(appCtx, sr, said, isPrivate, onError)
+                        } else {
+                            keptWordsEnded(appCtx, sr, number, words)
                         }
-                        speechRecognizer = null
-                        if (finalTxt.isNotBlank()) {
-                            KaonaConfigStore.addHistory(appCtx, finalTxt, offlineTargetApp, "android-offline", elapsed)
-                        }
-                        cb?.invoke(
-                            TranscriptionOutcome(
-                                ok = finalTxt.isNotBlank(),
-                                text = finalTxt,
-                                routeUsed = "android-offline",
-                                latencyMs = elapsed,
-                                errorMessage = if (finalTxt.isBlank()) KaonaI18n.t(appCtx, "no_speech") else ""
-                            )
-                        )
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {
                         val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()?.trim().orEmpty()
-                        if (p.isNotBlank()) offlinePartialText = p
+                        if (p.isNotBlank() && dictationNumber.get() == number) offlinePartialText = p
                     }
 
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -318,17 +471,111 @@ object KaonaSpeechEngine {
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
                 sr.startListening(intent)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 activeRecording = false
                 usingOfflineSpeechRecognizer = false
-                onError(e.message ?: "Offline recognizer failed")
+                onError(KaonaI18n.t(appCtx, "recognizer_failed"))
             }
         }
         return true
     }
 
-    fun cancelRecording() {
+    /** The recognition of the phone is over: stopped by the person, or by itself. */
+    private fun offlineEnded(
+        appCtx: Context,
+        sr: SpeechRecognizer,
+        words: String,
+        isPrivate: Boolean,
+        onError: (String) -> Unit,
+        silent: String = "no_speech"
+    ) {
+        val cb = offlineFinalCallback
+        offlineFinalCallback = null
         activeRecording = false
+        usingOfflineSpeechRecognizer = false
+        offlinePartialText = ""
+        try {
+            sr.destroy()
+        } catch (_: Exception) {
+        }
+        speechRecognizer = null
+        val text = cleaned(appCtx, words, isPrivate)
+        val outcome = TranscriptionOutcome(
+            ok = text.isNotBlank(),
+            text = text,
+            routeUsed = "android-offline",
+            latencyMs = (System.currentTimeMillis() - offlineStartMs).toInt(),
+            errorMessage = if (text.isBlank()) KaonaI18n.t(appCtx, silent) else ""
+        )
+        when {
+            cb != null -> {
+                if (outcome.ok && offlineSaveToHistory) {
+                    KaonaConfigStore.addHistory(appCtx, text, offlineTargetApp, outcome.routeUsed, outcome.latencyMs)
+                }
+                cb(outcome)
+            }
+            KaonaDictationPlan.waitsForStop(isPrivate) -> offlineEndedEarly = outcome
+            else -> onError(outcome.errorMessage.ifBlank { KaonaI18n.t(appCtx, "recognizer_failed") })
+        }
+    }
+
+    /** Called when the phone's recognition of a kept dictation is over, with or without more words. */
+    private var onKeptWords: () -> Unit = {}
+
+    /**
+     * Stops listening before Stop was pressed: what was said waits for [sendAgain]. A dictation made in a
+     * password field is forgotten. [onLastWords]: the phone's recognition is over.
+     */
+    fun keepRecording(context: Context, onLastWords: () -> Unit) {
+        val appCtx = context.applicationContext
+        val ended = offlineEndedEarly
+        val number = dictationNumber.get()
+        if (privateRecording || !isRecording) {
+            cancelRecording()
+        } else if (ended != null) {
+            cancelRecording()
+            kept.keepWords(number, ended.text, recordingTargetApp, complete = true)
+        } else if (usingOfflineSpeechRecognizer) {
+            kept.keepWords(number, applyLocalKaonaRules(appCtx, offlinePartialText), recordingTargetApp, complete = false)
+            onKeptWords = onLastWords
+            dictationNumber.incrementAndGet()
+            activeRecording = false
+            usingOfflineSpeechRecognizer = false
+            offlinePartialText = ""
+            offlineFinalCallback = null
+            mainHandler.post {
+                val sr = speechRecognizer
+                try {
+                    sr?.stopListening()
+                } catch (_: Exception) {
+                }
+                mainHandler.postDelayed({ keptWordsEnded(appCtx, sr, number, "") }, 3500L)
+            }
+        } else {
+            val sound = synchronized(pcmStream) { pcmStream.toByteArray() }
+            cancelRecording()
+            if (sound.size >= MIN_SOUND_BYTES) {
+                kept.keepSound(number, buildWavHeader(sound, SAMPLE_RATE), recordingTargetApp, toHistory = true)
+            }
+        }
+    }
+
+    private fun keptWordsEnded(appCtx: Context, sr: SpeechRecognizer?, number: Int, words: String) {
+        try {
+            sr?.destroy()
+        } catch (_: Exception) {
+        }
+        if (speechRecognizer === sr) speechRecognizer = null
+        if (kept.lastWords(number, applyLocalKaonaRules(appCtx, words))) onKeptWords()
+    }
+
+    /** Stops the dictation under way and forgets all of it. */
+    fun cancelRecording() {
+        dictationNumber.incrementAndGet()
+        activeRecording = false
+        privateRecording = false
+        offlineEndedEarly = null
+        offlinePartialText = ""
         offlineFinalCallback = null
         stopRawAudioRecordQuietly()
         if (usingOfflineSpeechRecognizer) {
@@ -363,45 +610,58 @@ object KaonaSpeechEngine {
     }
 
     /**
-     * Stops active recording and routes audio through the configured Kaona Flow pipeline.
+     * Stops active recording and routes audio through the configured Kaolu Voice pipeline.
+     * [isPrivate]: dictated into a password field. Kept neither here nor on the paired computer, and not
+     * handed over when the caller does not know that it is private.
      */
     fun stopAndTranscribe(
         context: Context,
         targetApp: String,
         saveToHistory: Boolean = true,
+        isPrivate: Boolean = false,
         onComplete: (TranscriptionOutcome) -> Unit
     ) {
         val appCtx = context.applicationContext
+        val keeps = saveToHistory && !isPrivate
+        if (!KaonaDictationPlan.handsOver(startedPrivate = privateRecording, stoppedPrivate = isPrivate)) cancelRecording()
         if (!activeRecording) {
+            val ended = offlineEndedEarly
+            offlineEndedEarly = null
+            if (ended != null && ended.ok && keeps) {
+                KaonaConfigStore.addHistory(appCtx, ended.text, targetApp, ended.routeUsed, ended.latencyMs)
+            }
             mainHandler.post {
-                onComplete(TranscriptionOutcome(false, "", "none", 0, errorMessage = "Not recording"))
+                onComplete(ended ?: TranscriptionOutcome(false, "", "none", 0, errorMessage = KaonaI18n.t(appCtx, "no_speech")))
             }
             return
         }
 
         if (usingOfflineSpeechRecognizer) {
+            val number = dictationNumber.get()
+            offlineSaveToHistory = keeps
             offlineFinalCallback = onComplete
             mainHandler.post {
                 try {
                     speechRecognizer?.stopListening()
                 } catch (_: Exception) {
-                    onComplete(TranscriptionOutcome(false, "", "android-offline", 0, errorMessage = "Recognizer error"))
+                    onComplete(TranscriptionOutcome(false, "", "android-offline", 0, errorMessage = KaonaI18n.t(appCtx, "recognizer_failed")))
                 }
                 // Safety timeout in case OEM recognizer doesn't fire onResults promptly
                 mainHandler.postDelayed({
                     val pendingCb = offlineFinalCallback
-                    if (pendingCb != null) {
+                    if (pendingCb != null && dictationNumber.get() == number) {
                         offlineFinalCallback = null
                         activeRecording = false
                         usingOfflineSpeechRecognizer = false
-                        val txt = applyLocalKaonaRules(appCtx, offlinePartialText)
+                        val txt = cleaned(appCtx, offlinePartialText, isPrivate)
+                        offlinePartialText = ""
                         val elapsed = (System.currentTimeMillis() - offlineStartMs).toInt()
                         try {
                             speechRecognizer?.destroy()
                         } catch (_: Exception) {
                         }
                         speechRecognizer = null
-                        if (txt.isNotBlank() && saveToHistory) {
+                        if (txt.isNotBlank() && keeps) {
                             KaonaConfigStore.addHistory(appCtx, txt, targetApp, "android-offline", elapsed)
                         }
                         pendingCb(
@@ -428,8 +688,7 @@ object KaonaSpeechEngine {
             pcmStream.reset()
         }
 
-        // Minimum ~0.15s of 16kHz 16-bit audio = 4800 bytes
-        if (pcmBytes.size < 4000) {
+        if (pcmBytes.size < MIN_SOUND_BYTES) {
             mainHandler.post {
                 onComplete(
                     TranscriptionOutcome(
@@ -444,23 +703,74 @@ object KaonaSpeechEngine {
             return
         }
 
+        val number = dictationNumber.get()
         worker.execute {
-            val t0 = System.currentTimeMillis()
-            val wavBytes = buildWavHeader(pcmBytes, SAMPLE_RATE)
-            val outcome = routeAndTranscribeBlocking(appCtx, wavBytes, targetApp, t0)
-            if (outcome.ok && outcome.text.isNotBlank() && saveToHistory) {
-                KaonaConfigStore.addHistory(
-                    appCtx,
-                    outcome.text,
-                    targetApp,
-                    outcome.routeUsed,
-                    outcome.latencyMs
-                )
-            }
-            mainHandler.post { onComplete(outcome) }
+            val recorded = Recorded(number, buildWavHeader(pcmBytes, SAMPLE_RATE), targetApp, keeps)
+            transcribeRecorded(appCtx, recorded, isPrivate, onComplete)
         }
     }
 
+    /** Sends again the dictation that waits. One the phone already wrote down is given as it is. */
+    fun sendAgain(context: Context, onComplete: (TranscriptionOutcome) -> Unit) {
+        val again = kept.take() ?: return
+        val appCtx = context.applicationContext
+        if (again.sound == null) {
+            if (again.toHistory) KaonaConfigStore.addHistory(appCtx, again.words, again.targetApp, "android-offline", 0)
+            mainHandler.post { onComplete(TranscriptionOutcome(true, again.words, "android-offline", 0)) }
+            return
+        }
+        worker.execute {
+            val recorded = Recorded(again.number, again.sound, again.targetApp, again.toHistory)
+            transcribeRecorded(appCtx, recorded, false, onComplete)
+        }
+    }
+
+    private fun transcribeRecorded(
+        appCtx: Context,
+        recorded: Recorded,
+        isPrivate: Boolean,
+        onComplete: (TranscriptionOutcome) -> Unit
+    ) {
+        val t0 = System.currentTimeMillis()
+        val outcome =
+            if (isPrivate) transcribePasswordBlocking(appCtx, recorded.wavBytes, recorded.targetApp, t0)
+            else routeAndTranscribeBlocking(appCtx, recorded.wavBytes, recorded.targetApp, t0)
+        if (outcome.ok && outcome.text.isNotBlank() && recorded.toHistory) {
+            KaonaConfigStore.addHistory(appCtx, outcome.text, recorded.targetApp, outcome.routeUsed, outcome.latencyMs)
+        }
+        val heardNothing = outcome.errorMessage == KaonaI18n.t(appCtx, "no_speech")
+        val stays = KaonaDictationPlan.keeps(outcome.ok, heardNothing, isPrivate) &&
+            kept.keepSound(recorded.number, recorded.wavBytes, recorded.targetApp, recorded.toHistory)
+        mainHandler.post { onComplete(outcome.copy(kept = stays)) }
+    }
+
+    /** The sound of a password goes to the paired computer, which keeps nothing of it, or to no one. */
+    private fun transcribePasswordBlocking(
+        context: Context,
+        wavBytes: ByteArray,
+        targetApp: String,
+        t0: Long
+    ): TranscriptionOutcome {
+        val cont = KaonaConfigStore.getContinuityConfig(context)
+        val lang = KaonaI18n.resolveLocale(context)
+        var mustUpdate = false
+        for (baseUrl in buildPcCandidateUrls(cont, strictLocalOnly = KaonaConfigStore.isStrictLocalOnly(context))) {
+            val pcRes = transcribeViaPcGateway(
+                context, baseUrl, cont, wavBytes, targetApp, lang, connectTimeoutMs = PC_CONNECT_MS, isPrivate = true
+            ) ?: continue
+            if (pcRes.routeUsed != "pc:update") return pcRes
+            mustUpdate = true
+        }
+        return TranscriptionOutcome(
+            ok = false,
+            text = "",
+            routeUsed = "password",
+            latencyMs = (System.currentTimeMillis() - t0).toInt(),
+            errorMessage = passwordProblem(context, mustUpdate)
+        )
+    }
+
+    /** An ordinary dictation: see [transcribePasswordBlocking] for the other ones. */
     private fun routeAndTranscribeBlocking(
         context: Context,
         wavBytes: ByteArray,
@@ -476,7 +786,9 @@ object KaonaSpeechEngine {
         if (strictLocal || routingMode == "strict_local") {
             val candidateUrls = buildPcCandidateUrls(cont, strictLocalOnly = true)
             for (baseUrl in candidateUrls) {
-                val pcRes = transcribeViaPcGateway(context, baseUrl, cont, wavBytes, targetApp, lang, connectTimeoutMs = 2500)
+                val pcRes = transcribeViaPcGateway(
+                    context, baseUrl, cont, wavBytes, targetApp, lang, connectTimeoutMs = 2500
+                )
                 if (pcRes != null) return pcRes
             }
             return TranscriptionOutcome(
@@ -484,7 +796,7 @@ object KaonaSpeechEngine {
                 text = "",
                 routeUsed = "strict_local",
                 latencyMs = (System.currentTimeMillis() - t0).toInt(),
-                errorMessage = "Strict Local: PC LAN unreachable"
+                errorMessage = KaonaI18n.t(context, "pc_no_answer")
             )
         }
 
@@ -492,7 +804,9 @@ object KaonaSpeechEngine {
         if (routingMode == "auto_hybrid" && cont.hasGateway) {
             val candidateUrls = buildPcCandidateUrls(cont, strictLocalOnly = false)
             for (baseUrl in candidateUrls) {
-                val pcRes = transcribeViaPcGateway(context, baseUrl, cont, wavBytes, targetApp, lang, connectTimeoutMs = 1500)
+                val pcRes = transcribeViaPcGateway(
+                    context, baseUrl, cont, wavBytes, targetApp, lang, connectTimeoutMs = PC_CONNECT_MS
+                )
                 if (pcRes != null && (pcRes.ok || pcRes.deliveredToPc)) {
                     return pcRes
                 }
@@ -502,7 +816,65 @@ object KaonaSpeechEngine {
         }
 
         // 3. Standalone Autonomous Mobile Cloud AI (Gemini -> Groq Whisper -> OpenAI Whisper)
-        return transcribeViaAutonomousCloudAi(context, wavBytes, lang, t0)
+        val cloud = transcribeViaAutonomousCloudAi(context, wavBytes, lang, t0)
+        if (cloud.routeUsed !in setOf("unconfigured", "cloud:off")) return cloud
+        val computerAsked = routingMode == "auto_hybrid" && cont.hasGateway
+        return cloud.copy(errorMessage = noEngine(context, computerSilent = computerAsked))
+    }
+
+    /**
+     * Transcribes one passage of a meeting (Réunions tab): same routes and same Strict Local rule
+     * as a dictation, but the computer is only asked to transcribe, never to type the text or to
+     * save it as a note, and nothing is added to the dictation history.
+     */
+    internal fun transcribeMeetingPassageBlocking(context: Context, wavBytes: ByteArray): TranscriptionOutcome {
+        val appCtx = context.applicationContext
+        val t0 = System.currentTimeMillis()
+        val strictLocal = KaonaConfigStore.isStrictLocalOnly(appCtx)
+        val routingMode = KaonaConfigStore.getRoutingMode(appCtx)
+        val cont = KaonaConfigStore.getContinuityConfig(appCtx)
+        val lang = KaonaI18n.resolveLocale(appCtx)
+        val target = "Kaolu Voice · Réunion"
+
+        if (strictLocal || routingMode == "strict_local") {
+            for (baseUrl in buildPcCandidateUrls(cont, strictLocalOnly = true)) {
+                val pcRes = transcribeViaPcGateway(appCtx, baseUrl, cont, wavBytes, target, lang, 2500, transcribeOnly = true)
+                if (pcRes != null) return pcRes
+            }
+            return TranscriptionOutcome(false, "", "strict_local", (System.currentTimeMillis() - t0).toInt(), errorMessage = KaonaI18n.t(appCtx, "pc_no_answer"))
+        }
+        if (routingMode == "auto_hybrid" && cont.hasGateway) {
+            for (baseUrl in buildPcCandidateUrls(cont, strictLocalOnly = false)) {
+                val pcRes = transcribeViaPcGateway(appCtx, baseUrl, cont, wavBytes, target, lang, 1500, transcribeOnly = true)
+                if (pcRes != null && pcRes.ok) return pcRes
+                if (pcRes?.routeUsed == "pc:unpaired") break
+            }
+        }
+        return transcribeViaAutonomousCloudAi(appCtx, wavBytes, lang, t0)
+    }
+
+    /** Whether a meeting passage has somewhere to be transcribed (a paired computer or a key). */
+    fun hasMeetingTranscriptionRoute(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        val cont = KaonaConfigStore.getContinuityConfig(appCtx)
+        if (KaonaConfigStore.isStrictLocalOnly(appCtx) || KaonaConfigStore.getRoutingMode(appCtx) == "strict_local") {
+            return cont.hasGateway
+        }
+        if (KaonaConfigStore.getRoutingMode(appCtx) == "auto_hybrid" && cont.hasGateway) return true
+        return cloudReady(appCtx)
+    }
+
+    private fun cloudReady(context: Context): Boolean =
+        KaonaConfigStore.hasCloudKey(context) && KaonaConfigStore.getCloudAiAnswer(context) == true
+
+    /** Whether the sound of an ordinary dictation may go to an AI service, the first choice or not. */
+    fun mayUseOnlineAi(context: Context): Boolean =
+        !KaonaConfigStore.isStrictLocalOnly(context) && cloudReady(context)
+
+    /** Why the audio may not go to an AI service with the saved key: null when it may, or without a key. */
+    fun cloudRefusal(context: Context): String? {
+        if (!KaonaConfigStore.hasCloudKey(context) || KaonaConfigStore.getCloudAiAnswer(context) == true) return null
+        return KaonaI18n.t(context, if (KaonaConfigStore.getCloudAiAnswer(context) == null) "cloud_ai_ask" else "cloud_ai_off")
     }
 
     private fun buildPcCandidateUrls(
@@ -606,20 +978,33 @@ object KaonaSpeechEngine {
     }
 
     private fun quickTcpCheck(cont: KaonaConfigStore.ContinuityConfig): Boolean {
-        val urls = buildPcCandidateUrls(cont, strictLocalOnly = true)
-        for (u in urls) {
-            try {
-                val parsed = Uri.parse(u)
-                val h = parsed.host ?: continue
-                val p = if (parsed.port > 0) parsed.port else cont.port
-                Socket().use { sock ->
-                    sock.connect(InetSocketAddress(h, p), 450)
-                    return true
-                }
-            } catch (_: Exception) {
-            }
+        return buildPcCandidateUrls(cont, strictLocalOnly = true).any { answersOnNetwork(it, cont, 450) }
+    }
+
+    private fun answersOnNetwork(url: String, cont: KaonaConfigStore.ContinuityConfig, timeoutMs: Int): Boolean = try {
+        val parsed = Uri.parse(url)
+        val port = if (parsed.port > 0) parsed.port else cont.port
+        Socket().use { it.connect(InetSocketAddress(parsed.host.orEmpty().ifEmpty { throw IOException("no host") }, port), timeoutMs) }
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun serviceName(routeLabel: String): String = when (routeLabel) {
+        "cloud:groq" -> "Groq"
+        "cloud:openai" -> "OpenAI"
+        else -> routeLabel
+    }
+
+    /** Why an online service did not answer, in the app's language; [code] 0 means it was not reached. */
+    fun serviceError(context: Context, service: String, code: Int, body: String = ""): String {
+        val key = when {
+            code == 0 -> "service_offline"
+            code == 401 || code == 403 || body.contains("API_KEY_INVALID") -> "service_refused"
+            code == 429 -> "service_busy"
+            else -> "service_failed"
         }
-        return false
+        return KaonaI18n.t(context, key).replace("%s", service).replace("%d", code.toString())
     }
 
     fun pingPcGateway(context: Context, onResult: (Boolean, String) -> Unit) {
@@ -628,7 +1013,7 @@ object KaonaSpeechEngine {
         val strictLocal = KaonaConfigStore.isStrictLocalOnly(appCtx)
         val urls = buildPcCandidateUrls(cont, strictLocal)
         if (urls.isEmpty()) {
-            mainHandler.post { onResult(false, "No PC IP/Host configured") }
+            mainHandler.post { onResult(false, KaonaI18n.t(appCtx, "ping_no_host")) }
             return
         }
         worker.execute {
@@ -658,15 +1043,34 @@ object KaonaSpeechEngine {
                     }
                     val ms = System.currentTimeMillis() - start
                     mainHandler.post {
-                        onResult(true, "✓ Reachable at $base (${ms} ms)")
+                        onResult(true, KaonaI18n.t(appCtx, "ping_ok").replace("%d", ms.toString()))
                     }
                     return@execute
                 } catch (_: Exception) {
                 }
             }
             mainHandler.post {
-                onResult(false, "✕ Unreachable (${urls.first()})")
+                onResult(false, KaonaI18n.t(appCtx, "pc_no_answer"))
             }
+        }
+    }
+
+    /** The computer's reply to a signed ping, once its own signature is verified; null without one. */
+    private fun pingBlocking(context: Context, baseUrl: String, auth: GatewayAuth, connectTimeoutMs: Int): JSONObject? {
+        var conn: HttpURLConnection? = null
+        return try {
+            var nonce: String? = null
+            conn = openGatewayConnection("$baseUrl${KaonaPcDictation.PING_PATH}", auth).apply {
+                requestMethod = "GET"
+                connectTimeout = connectTimeoutMs
+                readTimeout = 3000
+                nonce = KaonaGatewaySigner.sign(this, auth.secret, KaonaPcDictation.PING_PATH, ByteArray(0), auth.deviceId)
+            }
+            readGatewayReply(context, conn, nonce, auth).body?.let { JSONObject(String(it, Charsets.UTF_8)) }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -677,37 +1081,34 @@ object KaonaSpeechEngine {
         wavBytes: ByteArray,
         targetApp: String,
         lang: String,
-        connectTimeoutMs: Int
+        connectTimeoutMs: Int,
+        transcribeOnly: Boolean = false,
+        isPrivate: Boolean = false
     ): TranscriptionOutcome? {
         val t0 = System.currentTimeMillis()
-        val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
-        val action = cont.continuityAction
-
-        val routePath = if (action == "inject_pc" || action == "save_note") {
-            "/api/mobile/continuity"
-        } else {
-            "/api/mobile/transcribe"
-        }
-        val endpoint = "$baseUrl$routePath"
-
-        val payload = if (action == "inject_pc" || action == "save_note") {
-            JSONObject()
-                .put("audio_base64", b64)
-                .put("audio_wav_base64", b64)
-                .put("filename", "android.wav")
-                .put("action", action)
-                .put("language", lang)
-        } else {
-            JSONObject()
-                .put("audio_wav_base64", b64)
-                .put("audio_base64", b64)
-                .put("app_name", targetApp)
-                .put("device_name", "Kaona Flow · Android")
-                .put("language", lang)
-        }
-
-        val bodyBytes = payload.toString().toByteArray(Charsets.UTF_8)
         val auth = gatewayAuth(context, cont) ?: return null
+        if (isPrivate) {
+            val ping = pingBlocking(context, baseUrl, auth, connectTimeoutMs) ?: return null
+            if (!KaonaPcDictation.keepsNothingOfPrivateDictations(ping)) {
+                return TranscriptionOutcome(
+                    ok = false,
+                    text = "",
+                    routeUsed = "pc:update",
+                    latencyMs = (System.currentTimeMillis() - t0).toInt(),
+                    errorMessage = KaonaI18n.t(context, "pc_private_update")
+                )
+            }
+        }
+        val asked = KaonaPcDictation.request(
+            audioBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP),
+            action = if (transcribeOnly) "transcribe" else cont.continuityAction,
+            targetApp = targetApp,
+            lang = lang,
+            isPrivate = isPrivate
+        )
+        val endpoint = "$baseUrl${asked.path}"
+
+        val bodyBytes = asked.payload.toString().toByteArray(Charsets.UTF_8)
         var conn: HttpURLConnection? = null
         return try {
             var nonce: String? = null
@@ -717,7 +1118,7 @@ object KaonaSpeechEngine {
                 readTimeout = 28000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                nonce = KaonaGatewaySigner.sign(this, auth.secret, routePath, bodyBytes, auth.deviceId)
+                nonce = KaonaGatewaySigner.sign(this, auth.secret, asked.path, bodyBytes, auth.deviceId)
             }
             conn.outputStream.use { it.write(bodyBytes) }
             // Raw body, signature verified before any text is used.
@@ -741,14 +1142,14 @@ object KaonaSpeechEngine {
                 .ifBlank { json.optString("final_text", "") }
                 .ifBlank { json.optString("raw_text", "") }
                 .ifBlank { json.optString("text", "") }
-            val cleaned = applyLocalKaonaRules(context, rawText)
+            val cleaned = cleaned(context, rawText, isPrivate)
             val latency = json.optInt("total_latency_ms", (System.currentTimeMillis() - t0).toInt())
 
-            if (action == "inject_pc" || action == "save_note") {
+            if (asked.actsOnComputer) {
                 TranscriptionOutcome(
                     ok = true,
                     text = cleaned,
-                    routeUsed = "pc:$action",
+                    routeUsed = "pc:${cont.continuityAction}",
                     latencyMs = latency,
                     deliveredToPc = true
                 )
@@ -768,6 +1169,7 @@ object KaonaSpeechEngine {
         }
     }
 
+    /** Never for a password: see [transcribePasswordBlocking]. */
     private fun transcribeViaAutonomousCloudAi(
         context: Context,
         wavBytes: ByteArray,
@@ -781,7 +1183,17 @@ object KaonaSpeechEngine {
                 text = "",
                 routeUsed = "strict_local",
                 latencyMs = 0,
-                errorMessage = "Blocked by 100% Strict Local Shield"
+                errorMessage = KaonaI18n.t(context, "strict_local_on")
+            )
+        }
+
+        cloudRefusal(context)?.let { reason ->
+            return TranscriptionOutcome(
+                ok = false,
+                text = "",
+                routeUsed = "cloud:off",
+                latencyMs = (System.currentTimeMillis() - t0).toInt(),
+                errorMessage = reason
             )
         }
 
@@ -800,7 +1212,7 @@ object KaonaSpeechEngine {
                 context = context,
                 endpoint = "https://api.groq.com/openai/v1/audio/transcriptions",
                 apiKey = groqKey,
-                model = "whisper-large-v3-turbo",
+                model = KaonaCloudModels.GROQ_SPEECH,
                 routeLabel = "cloud:groq",
                 wavBytes = wavBytes,
                 lang = lang,
@@ -810,17 +1222,20 @@ object KaonaSpeechEngine {
             if (res.ok || openaiKey.isBlank()) return res
         }
         if (openaiKey.isNotBlank()) {
-            return transcribeWithMultipartWhisper(
+            fun ask(speechModel: String) = transcribeWithMultipartWhisper(
                 context = context,
                 endpoint = "https://api.openai.com/v1/audio/transcriptions",  // /openai/ est le préfixe de Groq, pas d'OpenAI
                 apiKey = openaiKey,
-                model = "whisper-1",
+                model = speechModel,
                 routeLabel = "cloud:openai",
                 wavBytes = wavBytes,
                 lang = lang,
                 dictHints = dictHints,
                 t0 = t0
             )
+            val res = ask(KaonaCloudModels.OPENAI_SPEECH)
+            val before = KaonaCloudModels.speechFallback(KaonaCloudModels.OPENAI_SPEECH, res.refusedCode)
+            return if (before == null) res else ask(before)
         }
 
         return TranscriptionOutcome(
@@ -828,7 +1243,7 @@ object KaonaSpeechEngine {
             text = "",
             routeUsed = "unconfigured",
             latencyMs = (System.currentTimeMillis() - t0).toInt(),
-            errorMessage = "Configure PC Gateway or Gemini/Groq/OpenAI key in Settings"
+            errorMessage = KaonaI18n.t(context, "engine_none")
         )
     }
 
@@ -836,15 +1251,15 @@ object KaonaSpeechEngine {
         val terms = LinkedHashSet<String>()
         terms.addAll(
             listOf(
-                "Kaona Flow",
-                "Kaona Files",
-                "Kaona Lens",
-                "Kaona Studio",
-                "Kaona Frame",
-                "Kaona Player",
-                "Kaona Capture",
-                "Kaona Wheel",
-                "Kaona Clipboard",
+                "Kaolu Voice",
+                "Kaolu Files",
+                "Kaolu Cam",
+                "Kaolu Suite",
+                "Kaolu Lab",
+                "Kaolu Player",
+                "Kaolu Capture",
+                "Kaolu Ring",
+                "Kaolu Clipboard",
                 "Uppwind",
                 "Uppwind Studio",
                 "Claude Code",
@@ -875,7 +1290,7 @@ object KaonaSpeechEngine {
             append("Output ONLY the final transcribed text, with zero commentary, quotes, or markdown. ")
             append("If the audio contains only silence or background noise with no speech, output an empty string. ")
             append("Preferred interface language hint: $lang (keep whichever language is actually spoken). ")
-            append("Preferred spelling for proper nouns and domains: $dictHints.")
+            if (dictHints.isNotBlank()) append("Preferred spelling for proper nouns and domains: $dictHints.")
         }
 
         val parts = JSONArray()
@@ -896,6 +1311,11 @@ object KaonaSpeechEngine {
                 JSONObject()
                     .put("temperature", 0.1)
                     .put("maxOutputTokens", 1024)
+                    .apply {
+                        if (KaonaCloudModels.geminiThinks(model)) {
+                            put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                        }
+                    }
             )
 
         var conn: HttpURLConnection? = null
@@ -918,7 +1338,7 @@ object KaonaSpeechEngine {
                     text = "",
                     routeUsed = "cloud:gemini",
                     latencyMs = (System.currentTimeMillis() - t0).toInt(),
-                    errorMessage = "Gemini HTTP $code"
+                    errorMessage = serviceError(context, "Gemini", code, respText)
                 )
             }
             val json = JSONObject(respText)
@@ -946,7 +1366,7 @@ object KaonaSpeechEngine {
                 text = "",
                 routeUsed = "cloud:gemini",
                 latencyMs = (System.currentTimeMillis() - t0).toInt(),
-                errorMessage = e.message ?: "Gemini network error"
+                errorMessage = serviceError(context, "Gemini", 0)
             )
         } finally {
             conn?.disconnect()
@@ -985,14 +1405,7 @@ object KaonaSpeechEngine {
                     dos.writeBytes(crlf)
                 }
 
-                writeField("model", model)
-                writeField("response_format", "json")
-                if (dictHints.isNotBlank()) {
-                    writeField("prompt", dictHints)
-                }
-                if (lang.length == 2) {
-                    writeField("language", lang)
-                }
+                KaonaCloudModels.speechFields(model, lang, dictHints).forEach { (name, value) -> writeField(name, value) }
 
                 dos.writeBytes("--$boundary$crlf")
                 dos.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"android.wav\"$crlf")
@@ -1012,7 +1425,8 @@ object KaonaSpeechEngine {
                     text = "",
                     routeUsed = routeLabel,
                     latencyMs = (System.currentTimeMillis() - t0).toInt(),
-                    errorMessage = "$routeLabel HTTP $code"
+                    errorMessage = serviceError(context, serviceName(routeLabel), code, respText),
+                    refusedCode = code
                 )
             }
             val json = JSONObject(respText)
@@ -1032,7 +1446,7 @@ object KaonaSpeechEngine {
                 text = "",
                 routeUsed = routeLabel,
                 latencyMs = (System.currentTimeMillis() - t0).toInt(),
-                errorMessage = e.message ?: "Whisper network error"
+                errorMessage = serviceError(context, serviceName(routeLabel), 0)
             )
         } finally {
             conn?.disconnect()
@@ -1040,6 +1454,10 @@ object KaonaSpeechEngine {
     }
 
     // --- Deterministic Kaona Rules, Domains, Proper Nouns & Snippets ---
+
+    /** A private dictation meets neither the snippets nor the dictionary: it stays as heard. */
+    private fun cleaned(context: Context, heard: String, isPrivate: Boolean): String =
+        if (isPrivate) heard.trim() else applyLocalKaonaRules(context, heard)
 
     fun applyLocalKaonaRules(context: Context, rawText: String): String {
         var out = rawText.trim()
@@ -1069,18 +1487,19 @@ object KaonaSpeechEngine {
             Regex("""(?i)(?<![/\._\-\w])(?:Upwind|Up\s+Wind|Eupwind|Opwind|Appwind)\s+Link(?![.\-_\w])""") to "Uppwind Link",
             Regex("""(?i)(?<![/\._\-\w])(?:Upwind|Up\s+Wind|Eupwind|Opwind|Appwind)\s+OS(?![.\-_\w])""") to "Uppwind OS",
             Regex("""(?i)(?<![/\._\-\w])(?:Upwind|Up\s+Wind|Eupwind|Opwind|Appwind)(?![.\-_\w])""") to "Uppwind",
-            // Suite Kaona (fiches 02 et 05) : chaque nom garde le sien. « Kaona Files » (ex-PDF) ne
-            // doit jamais devenir « Kaona Lens » (l'app photo iOS), ni l'inverse.
-            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+(?:Flow|Flot|Flo)\b""") to "Kaona Flow",
-            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+(?:Speech|Speach|Spitch)\b""") to "Kaona Speech",
-            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+(?:Files|File|Fils|Phile|Philes|PDF)\b""") to "Kaona Files",
-            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+(?:Lens|Lense|Lenz)\b""") to "Kaona Lens",
-            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+Studio\b""") to "Kaona Studio",
-            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+Frame\b""") to "Kaona Frame",
-            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+Player\b""") to "Kaona Player",
-            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+Capture\b""") to "Kaona Capture",
-            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+Wheel\b""") to "Kaona Wheel",
-            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+Clipboard\b""") to "Kaona Clipboard",
+            // Suite Kaona (fiches 02 et 05) : chaque nom garde le sien. « Kaolu Files » (ex-PDF) ne
+            // doit jamais devenir « Kaolu Cam » (l'app photo iOS), ni l'inverse.
+            Regex("""(?i)\b[KC]a[oh]\s?l(?:u|ou)\b""") to "Kaolu",
+            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona|Kaolu|Kao)\s+(?:Voice|Flow|Flot|Flo|Speak)\b""") to "Kaolu Voice",
+            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+(?:Speech|Speach|Spitch)\b""") to "Kaolu Voice",
+            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+(?:Files|File|Fils|Phile|Philes|PDF)\b""") to "Kaolu Files",
+            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+(?:Lens|Lense|Lenz)\b""") to "Kaolu Cam",
+            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+Studio\b""") to "Kaolu Suite",
+            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+Frame\b""") to "Kaolu Lab",
+            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+Player\b""") to "Kaolu Player",
+            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona|Kaolu|Kao)\s+(?:Capture|Clip)\b""") to "Kaolu Capture",
+            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona|Kaolu|Kao)\s+(?:Ring|Wheel)\b""") to "Kaolu Ring",
+            Regex("""(?i)\b(?:Kona|Carina|Kahona|Kaona)\s+Clipboard\b""") to "Kaolu Clipboard",
             Regex("""(?i)\b(?:Cloud\s+Code|Claude\s+Code)\b""") to "Claude Code",
             Regex("""(?i)\b(?:anti-gravité|anti-gravity|anti\s+gravity)\b""") to "Antigravity"
         )
@@ -1207,7 +1626,7 @@ object KaonaSpeechEngine {
             }
         }
 
-        // Push to Kaona ID Cloud Vault (automatically skipped if strictLocalOnly)
+        // Push to Kaolu Account Cloud Vault (automatically skipped if strictLocalOnly)
         KaonaIdClient.pushSingleDictionaryEntryAsync(appCtx, orig, corr)
     }
 

@@ -1,4 +1,5 @@
 import React from "react";
+import { BRAND } from "./brand";
 import { FloatingPill } from "./components/FloatingPill";
 import { Dashboard } from "./components/Dashboard";
 import { VisionOverlay } from "./components/VisionOverlay";
@@ -9,7 +10,7 @@ export const App: React.FC = () => {
   const windowType = params.get("window") || "dashboard";
 
   if (windowType === "pill") {
-    document.title = "KaonaSpeechPillOverlay";
+    document.title = `${BRAND.folder}PillOverlay`;
     return (
       <I18nProvider>
         <FloatingPill />
@@ -18,7 +19,7 @@ export const App: React.FC = () => {
   }
 
   if (windowType === "vision") {
-    document.title = "KaonaSpeechVisionOverlay";
+    document.title = `${BRAND.folder}VisionOverlay`;
     return (
       <I18nProvider>
         <VisionOverlay />
@@ -26,7 +27,7 @@ export const App: React.FC = () => {
     );
   }
 
-  document.title = "Kaona Flow";
+  document.title = BRAND.app;
   return (
     <I18nProvider>
       <Dashboard />

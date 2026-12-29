@@ -1,4 +1,6 @@
 import asyncio
+import functools
+import uuid
 import os
 import sys
 import time
@@ -35,14 +37,16 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from engine import security as engine_security
+
+# Title of the Electron pill window, found with FindWindowW (see engine_security.pill_window_title).
+PILL_WINDOW_TITLE = engine_security.pill_window_title()
 from engine.storage.db import AUDIO_DIR, DATA_DIR, DEFAULT_OLLAMA_MODEL, DatabaseManager, detect_system_ui_language
-from engine.storage.wispr_importer import analyze_wispr_profile, import_from_wispr_flow
 from engine.audio.maudio_shield import (
     inspect_windows_mmdevice_rate,
     list_input_devices,
     reset_maudio_usb_port_elevated,
 )
-from engine.audio.recorder import AudioRecorder
+from engine.audio.recorder import AudioRecorder, restore_interrupted_dictations
 from engine.recovery_guard import RecoveryTracker
 from engine.audio.loopback_recorder import SystemLoopbackRecorder
 from engine.audio.audio_ducker import AudioDucker
@@ -69,10 +73,10 @@ from engine.osbind import (
     capture_screen_rectangle,
     capture_selected_text_non_destructive,
     disable_uipi_bridge,
-    discover_project_roots,
     enable_uipi_bridge,
     extract_window_ax_context,
     finalize_live_cursor_session,
+    focused_field_is_password,
     format_text_for_cursor_context,
     get_active_window_info,
     get_uipi_bridge_status,
@@ -88,8 +92,17 @@ from engine.osbind import (
     snapshot_clipboard,
     try_read_uia_selection_and_context,
 )
+from engine.shared.workspace import add_project_names
 from engine.brain.asr_whisper import LocalWhisperEngine
 from engine.brain.llm_polish import LLMPolishEngine, TranslationUnavailable, is_untranslated
+from engine.brain.learned_variants import (
+    CONFIRMATIONS_NEEDED,
+    LEARNING_MODES,
+    activate as activate_learned_variant,
+    known_terms as learned_known_terms,
+    learning_mode,
+    observe_correction,
+)
 from engine.brain.prompts import (
     VOICE_COMMANDS_CATALOG,
     _strip_whisper_hallucinations_and_loops,
@@ -137,9 +150,9 @@ from engine.mcp_server import (
 )
 from engine.mobile_gateway import MobilePairingGateway
 
-KAONA_VERSION = "2.6.1"
+KAONA_VERSION = "2.12.0"
 KAONA_BUILD_TAG = (
-    "2026.11.11 • Kaona Memory (Ctrl+K) • Studio Voice GTCRN • Continuity Mic QR • "
+    "2026.11.11 • Kaolu Memory (Ctrl+K) • Studio Voice GTCRN • Continuity Mic QR • "
     "Serveur MCP • Compression Opus • Notes hybrides • Doublage Vocal GPU"
 )
 
@@ -180,7 +193,8 @@ class WSConnectionManager:
             asyncio.run_coroutine_threadsafe(self.broadcast(payload), self.loop)
 
 
-from engine.shared.hotkeys_core import align_rewrite_shortcuts, mirror_rewrite_shortcut
+from engine.shared.hotkeys_core import align_rewrite_shortcuts, mirror_rewrite_shortcut, shortcuts_disabled
+from engine.shared.password_field import PasswordFieldWatch
 
 
 class KaonaCoordinator:
@@ -247,6 +261,7 @@ class KaonaCoordinator:
         self._abort_live_preview = threading.Event()
         self._active_sv_stream: Optional[Any] = None
         self._streamed_segments: List[str] = []
+        self._committed_chunk_idx = 0
         self._streamed_low_conf: List[str] = []
 
         # Quick Rephrase (`Alt+;` & `Alt+Shift+;`) multi-variation history state
@@ -301,6 +316,7 @@ class KaonaCoordinator:
         self._pill_custom_pos: Optional[Tuple[int, int]] = None
         self._live_typing_lock = threading.Lock()
         self._context_enriched_ev = threading.Event()
+        self._field_watch: Optional[PasswordFieldWatch] = None  # the dictation in progress
         self._live_typing_session: Dict[str, Any] = {
             "enabled": False,
             "aborted": False,
@@ -346,6 +362,7 @@ class KaonaCoordinator:
             pass
 
     def _on_uipi_admin_blocked(self, target_hwnd: int, text: str) -> None:
+        """`text` waits in the clipboard. Empty for a private dictation: nothing is there to paste."""
         app_label = (
             (self.target_win_info or {}).get("app_name")
             or (self.last_external_win_info or {}).get("app_name")
@@ -358,6 +375,7 @@ class KaonaCoordinator:
                 "hwnd": int(target_hwnd or 0),
                 "app_name": app_label,
                 "text": text,
+                "in_clipboard": bool(text),
             }
         )
 
@@ -375,6 +393,168 @@ class KaonaCoordinator:
                 "clipboard_snap": None,
                 "last_inject_ts": 0.0,
             }
+
+    def _new_field_watch(self) -> PasswordFieldWatch:
+        """Watches the field of one dictation, in browsers too: words kept on this computer count as well."""
+        watch = PasswordFieldWatch(
+            ask=lambda win: focused_field_is_password(win, ask_browsers=True),
+            on_private=lambda: self._hush_dictation(watch),
+        )
+        return watch
+
+    def _hush_dictation(self, watch: PasswordFieldWatch) -> None:
+        """This dictation goes into a password field: its backup stops and its live text goes."""
+        with self._lock:
+            if self._field_watch is not watch:
+                return
+            self.recorder.pause_backup(discard=self._active_conference_id is None)
+        self.ws_manager.broadcast_threadsafe({"type": "live_transcript", "committed": "", "partial": "", "text": ""})
+
+    def _dictation_window(self) -> Dict[str, Any]:
+        """The window the words go to: the one in front, or the last one used when it is the pill."""
+        win = get_active_window_info()
+        title_low = (win.get("window_title") or "").lower()
+        if win.get("hwnd") and "kaoluvoicepilloverlay" not in title_low and "kaoluvoicevisionoverlay" not in title_low:
+            return win
+        return dict(self.last_external_win_info or win)
+
+    def _finish_private_dictation(
+        self, win_info: Dict[str, Any], t_start: float, conference_audio: Optional[np.ndarray] = None
+    ) -> Dict[str, Any]:
+        """A dictation into a password field: heard on this computer, typed as heard, kept nowhere."""
+        try:
+            audio_16k = conference_audio
+            if audio_16k is None:
+                audio_16k, _, _, _ = self.recorder.stop_recording(keep_audio=False)
+            self.audio_ducker.unduck_async()
+            raw_text, asr_latency_ms = "", 0
+            if audio_16k.size >= 2800:
+                settings = self.db.get_settings()
+                style_language = str((self.active_style or {}).get("language") or "default").strip()
+                if style_language == "default" or not settings.get("style_detection_enabled", True):
+                    style_language = ""
+                if settings.get("studio_voice_enabled", False):
+                    try:
+                        audio_16k, _ = self.studio_voice.enhance_16k(
+                            audio_16k,
+                            strength=float(settings.get("studio_voice_strength", 0.85)),
+                            active_mic_name=(getattr(self.recorder, "_active_device", None) or {}).get("name"),
+                        )
+                    except Exception:
+                        pass
+                got_stream_lock = self._streaming_asr_lock.acquire(timeout=2.5)
+                try:
+                    raw_text, asr_latency_ms = self.whisper.transcribe(
+                        audio_16k=audio_16k,
+                        dictionary_items=self.db.list_dictionary(),
+                        language=style_language or settings.get("whisper_language", "fr+en"),
+                        whispering_mode=bool(settings.get("whispering_mode", False)),
+                    )
+                finally:
+                    if got_stream_lock:
+                        self._streaming_asr_lock.release()
+            return self._deliver_private_dictation(raw_text, win_info, asr_latency_ms, t_start)
+        except Exception as err:
+            self._drop_live_typed_text()
+            self._back_to_rest()
+            payload = {"type": "state_changed", "state": "error", "error": str(err), "recoverable": None}
+            self.ws_manager.broadcast_threadsafe(payload)
+            return payload
+
+    def _deliver_private_dictation(
+        self,
+        raw_text: str,
+        win_info: Dict[str, Any],
+        asr_latency_ms: int,
+        t_start: float,
+        audio_rel_path: Optional[str] = None,
+        pending_rec: Optional[Dict[str, Any]] = None,
+        vision_capture: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Types the words exactly as heard. What was already saved, before the field was known, is deleted."""
+        self._forget_dictation(audio_rel_path, pending_rec, vision_capture)
+        self._drop_live_typed_text()
+        words = (raw_text or "").strip()
+        pasted = bool(
+            words
+            and inject_text_at_cursor(
+                text=words,
+                target_hwnd=win_info.get("hwnd"),
+                is_terminal=bool(win_info.get("is_terminal")),
+                private=True,
+            )
+        )
+        conf_id = self._back_to_rest()
+        self._ensure_pill_topmost_win32(win_info.get("hwnd"), click_through=True)
+        if conf_id is not None:
+            self._show_conference_again(conf_id, delay=1.1 if pasted else 0.0)
+            if not pasted:
+                return {"status": "not_pasted" if words else "empty_speech", "recoverable": None}
+        payload = {
+            "type": "state_changed",
+            "state": "injected" if pasted else "idle",
+            "asr_latency_ms": asr_latency_ms,
+            "llm_latency_ms": 0,
+            "total_latency_ms": int((time.perf_counter() - t_start) * 1000),
+            "sub_dictation_in_conference": conf_id is not None,
+            "conference_id": conf_id,
+        }
+        self.ws_manager.broadcast_threadsafe(payload)
+        return payload
+
+    def _forget_dictation(
+        self,
+        audio_rel_path: Optional[str],
+        pending_rec: Optional[Dict[str, Any]],
+        vision_capture: Optional[Dict[str, Any]],
+    ) -> None:
+        """Deletes the sound, the recovery entry and the screen capture of a dictation."""
+        self.recorder.forget_recording(audio_rel_path)
+        if pending_rec and pending_rec.get("id"):
+            self.db.delete_recoverable_dictation(pending_rec["id"])
+        if vision_capture and vision_capture.get("image_rel_path"):
+            (DATA_DIR / vision_capture["image_rel_path"]).unlink(missing_ok=True)
+
+    def _back_to_rest(self) -> Optional[str]:
+        """The dictation is over: idle, or back to the conference in progress, whose id is returned."""
+        with self._lock:
+            if self._active_conference_id is not None:
+                self.state = "listening"
+                self.current_mode = "conference"
+            else:
+                self.state = "idle"
+            return self._active_conference_id
+
+    def _show_conference_again(self, conf_id: str, delay: float = 1.1) -> None:
+        """Once the pill has confirmed a dictation, it shows the conference in progress again."""
+
+        def _later() -> None:
+            time.sleep(delay)
+            with self._lock:
+                if self._active_conference_id == conf_id and not self._sub_dictation_active:
+                    self.ws_manager.broadcast_threadsafe(
+                        {
+                            "type": "state_changed",
+                            "state": "listening",
+                            "mode": "conference",
+                            "app_name": self._conf_title,
+                            "window_title": f"Participants : {', '.join(self._conf_participants)}",
+                            "style_id": "conference",
+                            "style_name": "Mode Conférence",
+                            "conference_id": conf_id,
+                        }
+                    )
+
+        threading.Thread(target=_later, daemon=True).start()
+
+    def _drop_live_typed_text(self) -> None:
+        """Ends live typing and gives the clipboard back, without a key press: that text is not in the password field."""
+        with self._live_typing_lock:
+            sess = self._live_typing_session
+            snap = sess.get("clipboard_snap") if sess.get("clipboard_saved") else None
+        if snap is not None:
+            restore_clipboard(snap)
+        self._reset_live_typing_session()
 
     def _rollback_live_typed_text(self, restore_clip: bool = True) -> None:
         with self._live_typing_lock:
@@ -529,16 +709,9 @@ class KaonaCoordinator:
     def startup(self, loop: asyncio.AbstractEventLoop) -> None:
         self.ws_manager.loop = loop
         try:
-            interrupted = self.recorder.recover_interrupted_session()
-            if interrupted and interrupted.get("audio_path"):
-                self.db.add_recoverable_dictation(
-                    audio_path=interrupted["audio_path"],
-                    duration_sec=interrupted.get("duration_sec", 0.0),
-                    reason=interrupted.get("reason", "Interrompue par redémarrage"),
-                    app_name="Session interrompue",
-                )
-        except Exception:
-            pass
+            restore_interrupted_dictations(self.recorder, self.db)
+        except Exception as err:
+            print(f"[startup] reprise des dictées impossible : {type(err).__name__}", flush=True)
         try:
             self.recorder.start_warm_standby()
         except Exception as e:
@@ -546,8 +719,11 @@ class KaonaCoordinator:
         self.whisper.preload_async()
         if bool(self.db.get_settings().get("studio_voice_enabled", True)):
             self.studio_voice.preload_async()
-        self.llm.warmup_ollama_async(self.db.get_settings().get("ollama_model", DEFAULT_OLLAMA_MODEL))
-        self.hotkeys.start()
+        self.llm.prepare_dictation_model(self.db.get_settings())
+        if shortcuts_disabled():
+            print("[hotkeys] KAONA_SHORTCUTS=off : aucun raccourci global, crochet clavier non installé.", flush=True)
+        else:
+            self.hotkeys.start()
         self._start_external_window_tracker()
         # Recovery entries whose dictation is still being transcribed: they are written BEFORE Whisper runs
         # (crash safety), so they must not be offered as "interrupted" nor retrieved (second Whisper run on a busy GPU).
@@ -583,7 +759,7 @@ class KaonaCoordinator:
 
     def _start_vram_governor(self) -> None:
         """
-        Periodically checks GPU VRAM usage and idle duration so Kaona Speech automatically
+        Periodically checks GPU VRAM usage and idle duration so Kaolu Voice automatically
         releases VRAM when idle or when sibling Kaona apps (Video, Darkroom, Create, Capture)
         put high memory pressure on the GPU.
         """
@@ -624,8 +800,8 @@ class KaonaCoordinator:
                     cls_name = (win.get("class_name") or "").strip()
                     if (
                         hwnd != 0
-                        and "kaonaspeechpilloverlay" not in title_low
-                        and "kaonaspeechvisionoverlay" not in title_low
+                        and "kaoluvoicepilloverlay" not in title_low
+                        and "kaoluvoicevisionoverlay" not in title_low
                         and cls_name not in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd")
                     ):
                         with self._lock:
@@ -669,8 +845,17 @@ class KaonaCoordinator:
             }
         )
 
-    def _on_auto_learn_suggestion(self, original: str, corrected: str) -> None:
-        if not self.db.get_settings().get("auto_learn_dictionary", True):
+    def _on_auto_learn_suggestion(
+        self, original: str, corrected: str, dictation_id: Optional[str] = None, verified: bool = False
+    ) -> None:
+        """Single entry point for learned corrections (field observer, history edits, other platforms).
+
+        `verified` means the edit was read back from the same text field or made in the history,
+        never rebuilt from keystrokes. Only verified edits of a known dictation count towards an
+        automatic rule; every other one only shows the usual suggestion.
+        """
+        settings = self.db.get_settings()
+        if not settings.get("auto_learn_dictionary", True):
             return
         orig_clean = " ".join((original or "").strip().split())
         corr_clean = " ".join((corrected or "").strip().split())
@@ -698,18 +883,29 @@ class KaonaCoordinator:
                     return
         except Exception:
             pass
-        # Never auto-save into the live dictionary without explicit user click on the Pill popup
+        try:
+            outcome = observe_correction(self.db, settings, orig_clean, corr_clean, dictation_id, verified) or {}
+        except Exception:
+            outcome = {}
+        saved = outcome.get("rule")
+        # Otherwise nothing reaches the dictionary without a click on the pill.
         self._pill_fallback_popup_until = time.time() + 24.0
         self._ensure_pill_topmost_win32(click_through=False)
         self.ws_manager.broadcast_threadsafe(
             {
                 "type": "auto_learn_candidate",
-                "id": None,
-                "original": orig_clean,
-                "corrected": corr_clean,
-                "auto_saved": False,
+                "id": saved.get("id") if saved else None,
+                "original": saved.get("word") if saved else orig_clean,
+                "corrected": saved.get("replacement") if saved else corr_clean,
+                "auto_saved": bool(saved),
+                "needs_review": outcome.get("status") == "pending",
+                "reason": outcome.get("reason", ""),
             }
         )
+        if outcome.get("status") == "pending":
+            self.ws_manager.broadcast_threadsafe({"type": "learned_variants_updated"})
+        if saved:
+            self.ws_manager.broadcast_threadsafe({"type": "dictionary_updated", "item": saved})
 
     def start_dictation(self, mode: str = "dictation", force_selection_check: bool = False) -> Dict[str, Any]:
         cancel_active_auto_learn_observation()
@@ -759,9 +955,12 @@ class KaonaCoordinator:
                 if st_duck.get("auto_duck_audio", False):
                     self.audio_ducker.duck_async(float(st_duck.get("auto_duck_level", 0.15)))
 
+            self._field_watch = watch = self._new_field_watch()
             self._abort_live_preview.clear()
             self._context_enriched_ev.clear()
             self._streamed_segments = []
+            session_segments = self._streamed_segments
+            self._committed_chunk_idx = 0
             self._streamed_low_conf = []
             self._active_sv_stream = None
             if not is_in_conf:
@@ -815,27 +1014,31 @@ class KaonaCoordinator:
                 title_low = (win.get("window_title") or "").lower()
                 # If the Pill or Vision overlay momentarily held focus, immediately restore focus to the last clicked app window!
                 if (
-                    "kaonaspeechpilloverlay" in title_low
-                    or "kaonaspeechvisionoverlay" in title_low
+                    "kaoluvoicepilloverlay" in title_low
+                    or "kaoluvoicevisionoverlay" in title_low
                     or not win.get("hwnd")
                 ) and self.last_external_win_info.get("hwnd"):
                     win = dict(self.last_external_win_info)
                     _force_foreground_window(int(win["hwnd"]))
 
                 target_hwnd = win.get("hwnd")
+                private = watch.look(win)
+                if not private and not watch.open:
+                    # A browser describes its pages only once asked: the answer comes while the person speaks.
+                    threading.Thread(target=watch.settle, args=(win, 4.0), daemon=True, name="FieldSettle").start()
                 self._ensure_pill_topmost_win32(target_hwnd, click_through=True)
                 profiles = self.db.list_style_profiles()
                 matched_style = match_style_profile(win, profiles)
-                uia_ctx = try_read_uia_selection_and_context()
+                uia_ctx = {} if private else try_read_uia_selection_and_context()
                 sel = uia_ctx.get("selected_text")
-                if not sel and force_selection_check:
+                if not sel and force_selection_check and not private:
                     sel = capture_selected_text_non_destructive(force_ctrl_c_fallback=True)
 
                 with self._lock:
                     self.target_win_info = win
                     if (
-                        "kaonaspeechpilloverlay" not in (win.get("window_title") or "").lower()
-                        and "kaonaspeechvisionoverlay" not in (win.get("window_title") or "").lower()
+                        "kaoluvoicepilloverlay" not in (win.get("window_title") or "").lower()
+                        and "kaoluvoicevisionoverlay" not in (win.get("window_title") or "").lower()
                     ):
                         self.last_external_win_info = win
                     self.active_style = matched_style
@@ -864,7 +1067,7 @@ class KaonaCoordinator:
                     }
                 )
 
-                ax_terms = extract_window_ax_context(target_hwnd, max_ms=42)
+                ax_terms = [] if private else extract_window_ax_context(target_hwnd, max_ms=42)
                 with self._lock:
                     self.current_ax_context = ax_terms
                 self._ensure_pill_topmost_win32(target_hwnd)
@@ -874,13 +1077,15 @@ class KaonaCoordinator:
         threading.Thread(target=_enrich_context_bg, daemon=True, name="ContextEnricher").start()
 
         # 4. Continuous Background Streaming ASR + Real-Time Self-Correction Worker:
-        #    - Keeps a generous 10.5s–16.5s active sliding window so Whisper continuously re-evaluates
+        #    - Reads everything said since the last accepted segment again, so Whisper re-evaluates
         #      and self-corrects earlier words as full sentence context arrives
         #    - Applies StudioVoice (GTCRN) + deterministic dictionary/self-repair rules (< 1 ms) on every tick
         #    - Runs a non-blocking contextual AI orthography/homophone pass (~220 ms) when enabled
         def _live_streaming_asr_worker() -> None:
             last_peek_chunk_idx = 0
+            refresh_at = 0.0
             last_emitted_combined = ""
+            last_reading = ""
             ai_state: Dict[str, Any] = {
                 "busy": False,
                 "last_ts": 0.0,
@@ -941,7 +1146,8 @@ class KaonaCoordinator:
                             win_info=self.target_win_info or {},
                             ax_context=ax_ctx,
                         )
-                        if not applied or not corr_p or self.state != "listening":
+                        watch.look(self._dictation_window())
+                        if not applied or not corr_p or self.state != "listening" or not watch.open:
                             return
                         if partial_txt:
                             ai_state["corrected_map"][partial_txt] = corr_p
@@ -1001,13 +1207,14 @@ class KaonaCoordinator:
 
             sv_stream_ref = self._active_sv_stream
             sv_fed_chunk_idx = 0
+            min_segment_sec = 8.0
 
             while True:
                 time.sleep(0.18)
-                if self._abort_live_preview.is_set():
+                if self._abort_live_preview.is_set() or watch.private:
                     break
                 with self._lock:
-                    if self.state != "listening":
+                    if self.state != "listening" or self._streamed_segments is not session_segments:
                         break
                     ax_snapshot = list(self.current_ax_context)
 
@@ -1037,8 +1244,12 @@ class KaonaCoordinator:
                 # Prepare config, audio chunks, resampling & StudioVoice OUTSIDE _streaming_asr_lock
                 # so stop_dictation_and_inject() never stalls on CPU DSP or DB reads!
                 try:
-                    st_cfg = self.db.get_settings()
-                    d_items = self.db.list_dictionary()
+                    # Poll configuration at most once per second, not every
+                    # 180 ms. Final decoding still reads current settings.
+                    if time.monotonic() >= refresh_at:
+                        st_cfg = self.db.get_settings()
+                        d_items = self.db.list_dictionary()
+                        refresh_at = time.monotonic() + 1.0
                     style_lang_live = str((self.active_style or {}).get("language") or "default").strip()
                     w_lang = (
                         style_lang_live
@@ -1051,8 +1262,20 @@ class KaonaCoordinator:
                     mic_nm = (getattr(self.recorder, "_active_device", None) or {}).get("name")
 
                     prev_streamed_chunk = self.recorder._streamed_chunk_idx
-                    seg_16k = self.recorder.pop_completed_speech_segment(min_chunk_sec=8.0, max_chunk_sec=15.0)
+                    if prev_streamed_chunk != self._committed_chunk_idx:
+                        # An empty/failed segment must not create a hole in the prefix: it goes back,
+                        # and is read again with at least 8 s of what follows.
+                        unread_chunks = prev_streamed_chunk - self._committed_chunk_idx
+                        min_segment_sec = max(0, unread_chunks) * 0.02 + 8.0
+                        self.recorder.give_back_segment(self._committed_chunk_idx)
+                        prev_streamed_chunk = self.recorder._streamed_chunk_idx
+                        if prev_streamed_chunk != self._committed_chunk_idx:
+                            break
+                    seg_16k = self.recorder.pop_completed_speech_segment(
+                        min_chunk_sec=min_segment_sec, max_chunk_sec=15.0
+                    )
                     if seg_16k is not None and seg_16k.size >= 4000:
+                        segment_end = self.recorder._streamed_chunk_idx
                         if use_sv:
                             used_cached_sv = False
                             if sv_stream_ref is not None:
@@ -1072,9 +1295,18 @@ class KaonaCoordinator:
                                     )
                                 except Exception:
                                     pass
-                        if not self._streaming_asr_lock.acquire(timeout=0.25):
-                            continue
+                        # The segment is already popped: wait for the decoder instead of
+                        # skipping it, which would hand the rest of the take to the final pass.
+                        got_lock = False
+                        while self.state == "listening" and not self._abort_live_preview.is_set():
+                            if self._streaming_asr_lock.acquire(timeout=0.25):
+                                got_lock = True
+                                break
+                        if not got_lock:
+                            break
                         try:
+                            if self._abort_live_preview.is_set() or self._streamed_segments is not session_segments:
+                                break
                             if getattr(self.whisper, "_model", None) is None:
                                 continue
                             part_text, _ = self.whisper.transcribe(
@@ -1083,17 +1315,33 @@ class KaonaCoordinator:
                                 language=w_lang,
                                 ax_context=ax_snapshot,
                                 whispering_mode=w_whisper,
+                                app_name=(self.target_win_info or {}).get("app_name", ""),
+                                word_confidence=st_cfg.get("dictation_word_confidence") is True,
                                 fast_preview=False,
                             )
-                            # Append even if state just transitioned to "processing" while Whisper was decoding this popped chunk!
-                            if part_text and part_text.strip() and self.state in ("listening", "processing"):
+                            # Publish the transcript and its audio boundary atomically.
+                            with self._lock:
+                                if self.state != "listening" or self._streamed_segments is not session_segments:
+                                    break
+                                if not part_text or not part_text.strip():
+                                    continue
+                                min_segment_sec = 8.0
                                 self._streamed_segments.append(part_text.strip())
                                 self._streamed_low_conf.extend(self.whisper.last_low_conf_words)
-                                last_peek_chunk_idx = self.recorder._streamed_chunk_idx
+                                self._committed_chunk_idx = segment_end
+                                last_peek_chunk_idx = segment_end
+                                last_reading = ""
                         finally:
                             self._streaming_asr_lock.release()
 
-                        if self.state == "listening" and not self._abort_live_preview.is_set() and self._streamed_segments:
+                        # Shown, typed and sent to a language model only when the field is known to be an ordinary one.
+                        watch.look(self._dictation_window())
+                        if (
+                            watch.open
+                            and self.state == "listening"
+                            and not self._abort_live_preview.is_set()
+                            and self._streamed_segments
+                        ):
                             raw_joined = self._join_streamed_asr_segments(self._streamed_segments)
                             live_joined = _clean_live_det(raw_joined, d_items, st_cfg, ax_snapshot)
                             last_emitted_combined = live_joined
@@ -1115,13 +1363,16 @@ class KaonaCoordinator:
                     ):
                         with self.recorder._lock:
                             cur_total_chunks = len(self.recorder._recorded_chunks)
-                        if (cur_total_chunks - last_peek_chunk_idx) >= 22:
+                        on_cuda = "CUDA" in str(getattr(self.whisper, "_device_used", ""))
+                        limit_sec = self.recorder.LIVE_PREVIEW_SEC if on_cuda else self.recorder.LIVE_PREVIEW_CPU_SEC
+                        unread_sec = (cur_total_chunks - self.recorder._streamed_chunk_idx) * 0.02
+                        if (cur_total_chunks - last_peek_chunk_idx) >= 22 and unread_sec <= limit_sec:
                             peek_16k: Optional[np.ndarray] = None
                             if use_sv and sv_stream_ref is not None:
                                 enh_so_far = sv_stream_ref.get_enhanced_so_far()
                                 start_s = max(
                                     self.recorder._streamed_chunk_idx * 320,
-                                    enh_so_far.size - int(5.5 * 16000),
+                                    enh_so_far.size - int(self.recorder.LIVE_PREVIEW_SEC * 16000),
                                 )
                                 if (enh_so_far.size - start_s) >= int(0.55 * 16000):
                                     cand = enh_so_far[start_s:]
@@ -1130,7 +1381,7 @@ class KaonaCoordinator:
                                         last_peek_chunk_idx = cur_total_chunks
                             if peek_16k is None:
                                 peek_16k, peek_total = self.recorder.peek_unstreamed_speech_tail(
-                                    min_sec=0.55, max_sec=5.5
+                                    min_sec=0.55, max_sec=self.recorder.LIVE_PREVIEW_SEC
                                 )
                                 last_peek_chunk_idx = peek_total
                                 if peek_16k is not None and peek_16k.size >= 3200 and use_sv and sv_stream_ref is None:
@@ -1161,12 +1412,19 @@ class KaonaCoordinator:
                                             language=w_lang,
                                             ax_context=ax_snapshot,
                                             whispering_mode=w_whisper,
+                                            app_name=(self.target_win_info or {}).get("app_name", ""),
                                             fast_preview=True,
                                         )
                                 finally:
                                     self._streaming_asr_lock.release()
 
-                                clean_tail_p = _clean_live_det(tail_preview or "", d_items, st_cfg, ax_snapshot)
+                                watch.look(self._dictation_window())
+                                if not watch.open:
+                                    continue
+                                reading = _clean_live_det(tail_preview or "", d_items, st_cfg, ax_snapshot)
+                                # A single reading guesses at the first moments and at the word being said.
+                                clean_tail_p = self._agreed_words(last_reading, reading)
+                                last_reading = reading
                                 if clean_tail_p and self.state == "listening" and not self._abort_live_preview.is_set():
                                     cached_corr_p = ai_state["corrected_map"].get(clean_tail_p)
                                     shown_partial = cached_corr_p or clean_tail_p
@@ -1205,7 +1463,7 @@ class KaonaCoordinator:
 
     def _get_active_monitor_pill_bounds_win32(self, target_hwnd: Optional[int] = None) -> Dict[str, Any]:
         """
-        Computes the ideal (x, y, width=720, height=340) bounds for `KaonaSpeechPillOverlay`
+        Computes the ideal (x, y, width=720, height=340) bounds for `KaoluVoicePillOverlay`
         on the monitor containing the mouse cursor (or custom dragged position), using Win32 `GetMonitorInfoW`
         and respecting `self._cached_pill_screen_anchor`.
         """
@@ -1269,7 +1527,7 @@ class KaonaCoordinator:
         pill_w = 720
         pill_h = 340
         try:
-            pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+            pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
             if pill_hwnd:
                 rect = (ctypes.c_long * 4)()
                 if u32.GetWindowRect(pill_hwnd, ctypes.byref(rect)):
@@ -1349,7 +1607,7 @@ class KaonaCoordinator:
 
             self._get_active_monitor_pill_bounds_win32()
             u32 = ctypes.windll.user32
-            pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+            pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
             if not pill_hwnd:
                 return {"ok": False, "error": "Pill window not found"}
 
@@ -1466,7 +1724,7 @@ class KaonaCoordinator:
             import ctypes
             u32 = ctypes.windll.user32
             hwnd_topmost = ctypes.c_void_p(-1)
-            pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+            pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
             if pill_hwnd:
                 rect = (ctypes.c_long * 4)()
                 u32.GetWindowRect(pill_hwnd, ctypes.byref(rect))
@@ -1491,7 +1749,7 @@ class KaonaCoordinator:
         save: bool = False,
     ) -> Dict[str, Any]:
         """
-        Moves `KaonaSpeechPillOverlay` immediately via Win32 `SetWindowPos` using physical coordinates
+        Moves `KaoluVoicePillOverlay` immediately via Win32 `SetWindowPos` using physical coordinates
         and updates `self._pill_custom_pos` ONLY when actual movement coordinates (`x, y` or `dx, dy`) are provided.
         """
         try:
@@ -1499,7 +1757,7 @@ class KaonaCoordinator:
             self._get_active_monitor_pill_bounds_win32()
             u32 = ctypes.windll.user32
             hwnd_topmost = ctypes.c_void_p(-1)
-            pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+            pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
             if dragging:
                 self._pill_dragging_until = time.time() + 1.2
             elif not self._pill_drag_active:
@@ -1538,7 +1796,7 @@ class KaonaCoordinator:
     def reset_pill_position_win32(self) -> Dict[str, Any]:
         """
         Resets `self._pill_custom_pos` to `None`, persists `pill_position: {"x": None, "y": None}`,
-        and snaps `KaonaSpeechPillOverlay` back to the configured anchor on the active monitor.
+        and snaps `KaoluVoicePillOverlay` back to the configured anchor on the active monitor.
         """
         with self._pill_drag_lock:
             self._pill_drag_active = False
@@ -1551,7 +1809,7 @@ class KaonaCoordinator:
             import ctypes
             u32 = ctypes.windll.user32
             hwnd_topmost = ctypes.c_void_p(-1)
-            pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+            pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
             if pill_hwnd:
                 rect = (ctypes.c_long * 4)()
                 u32.GetWindowRect(pill_hwnd, ctypes.byref(rect))
@@ -1573,7 +1831,7 @@ class KaonaCoordinator:
     ) -> bool:
         """
         Returns True when the pill is currently being dragged OR when the cursor `(rel_x, rel_y)`
-        relative to `KaonaSpeechPillOverlay` is inside an interactive `[data-pill-hit]` element
+        relative to `KaoluVoicePillOverlay` is inside an interactive `[data-pill-hit]` element
         (such as the draggable pill capsule, live streaming bubble, `Stop`, `Cancel`, or an open popup card).
         """
         if self._pill_drag_active or time.time() < self._pill_dragging_until:
@@ -1606,7 +1864,7 @@ class KaonaCoordinator:
 
     def _ensure_pill_topmost_win32(self, target_hwnd: Optional[int] = None, click_through: bool = True) -> None:
         """
-        Ensures the Floating Pill overlay window (`KaonaSpeechPillOverlay`) is visible,
+        Ensures the Floating Pill overlay window (`KaoluVoicePillOverlay`) is visible,
         positioned at its custom or bottom-center location, and elevated above all windows.
         """
         try:
@@ -1619,7 +1877,7 @@ class KaonaCoordinator:
             bounds = self._get_active_monitor_pill_bounds_win32(target_hwnd)
             u32 = ctypes.windll.user32
             hwnd_topmost = ctypes.c_void_p(-1)
-            pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+            pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
             if not pill_hwnd:
                 return
 
@@ -1669,7 +1927,7 @@ class KaonaCoordinator:
         1. Respects the two separate visibility settings:
            - `show_pill_in_dictation` (during dictation)
            - `show_pill_outside_dictation` (outside dictation / idle)
-        2. Keeps `KaonaSpeechPillOverlay` at the user's custom dragged position (or bottom-center of active monitor if default).
+        2. Keeps `KaoluVoicePillOverlay` at the user's custom dragged position (or bottom-center of active monitor if default).
         3. Guarantees 100% click-through outside `[data-pill-hit]` elements while allowing smooth dragging and clicks on the pill.
         """
         def _guardian() -> None:
@@ -1692,7 +1950,7 @@ class KaonaCoordinator:
                 try:
                     if self._pill_focusable_keyboard:
                         continue
-                    pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+                    pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
                     if not pill_hwnd:
                         continue
                     if pill_hwnd != last_affinity_hwnd:
@@ -1784,7 +2042,7 @@ class KaonaCoordinator:
             import ctypes
             self._get_active_monitor_pill_bounds_win32()
             u32 = ctypes.windll.user32
-            pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+            pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
             if pill_hwnd and viewport_w > 100 and viewport_h > 50:
                 wrect = (ctypes.c_long * 4)()
                 if u32.GetWindowRect(pill_hwnd, ctypes.byref(wrect)):
@@ -1821,7 +2079,7 @@ class KaonaCoordinator:
             import ctypes
             u32 = ctypes.windll.user32
             hwnd_topmost = ctypes.c_void_p(-1)
-            pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+            pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
             if pill_hwnd and time.time() >= self._pill_dragging_until:
                 if not self._pill_overlay_visible and self.state == "idle" and not self._cached_show_pill_outside_dictation:
                     GWL_EXSTYLE = -20
@@ -1857,7 +2115,7 @@ class KaonaCoordinator:
 
     def reload_pill_window_win32(self) -> Dict[str, Any]:
         """
-        Triggers a clean reload of `KaonaSpeechPillOverlay` via WebSocket without mutating
+        Triggers a clean reload of `KaoluVoicePillOverlay` via WebSocket without mutating
         GWL_EXSTYLE or stealing focus.
         """
         self.ws_manager.broadcast_threadsafe({"type": "reload_window"})
@@ -1866,13 +2124,13 @@ class KaonaCoordinator:
     def set_pill_focusable_win32(self, focusable: bool, click_through: bool = False) -> Dict[str, Any]:
         """
         Toggles keyboard focusability and Win32 kernel click-through (`WS_EX_TRANSPARENT`)
-        on `KaonaSpeechPillOverlay` via Win32 `GWL_EXSTYLE` WITHOUT ever setting `WS_DISABLED`.
+        on `KaoluVoicePillOverlay` via Win32 `GWL_EXSTYLE` WITHOUT ever setting `WS_DISABLED`.
         """
         try:
             import ctypes
 
             u32 = ctypes.windll.user32
-            pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+            pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
             if not pill_hwnd:
                 return {"ok": False}
 
@@ -1913,7 +2171,7 @@ class KaonaCoordinator:
         try:
             import ctypes
             u32 = ctypes.windll.user32
-            pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+            pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
             rect = (ctypes.c_long * 4)()
             if pill_hwnd:
                 u32.GetWindowRect(pill_hwnd, ctypes.byref(rect))
@@ -1938,6 +2196,23 @@ class KaonaCoordinator:
             }
         except Exception as e:
             return {"ok": False, "error": str(e)}
+
+    @staticmethod
+    def _agreed_words(previous: str, current: str) -> str:
+        """The first words of `current` that the previous reading also gave, case and punctuation aside."""
+        def key(word: str) -> str:
+            return "".join(ch for ch in word.casefold() if ch.isalnum())
+
+        words = current.split()
+        before = [key(word) for word in previous.split() if key(word)]
+        kept = agreed = 0
+        for i, word in enumerate(words):
+            if key(word):  # a lone "?" or "!" says nothing: it follows its word
+                if agreed == len(before) or key(word) != before[agreed]:
+                    break
+                agreed += 1
+            kept = i + 1
+        return " ".join(words[:kept]) if agreed else ""
 
     @staticmethod
     def _join_streamed_asr_segments(parts: List[str]) -> str:
@@ -2057,7 +2332,7 @@ class KaonaCoordinator:
         t0 = time.perf_counter()
         live_win = get_active_window_info()
         title_low = (live_win.get("window_title") or "").lower()
-        if "kaonaspeechpilloverlay" in title_low or "kaonaspeechvisionoverlay" in title_low:
+        if "kaoluvoicepilloverlay" in title_low or "kaoluvoicevisionoverlay" in title_low:
             if self.last_external_win_info.get("hwnd"):
                 live_win = dict(self.last_external_win_info)
         else:
@@ -2365,7 +2640,7 @@ class KaonaCoordinator:
 
         live_win = get_active_window_info()
         title_low = (live_win.get("window_title") or "").lower()
-        if "kaonaspeechpilloverlay" in title_low or "kaonaspeechvisionoverlay" in title_low:
+        if "kaoluvoicepilloverlay" in title_low or "kaoluvoicevisionoverlay" in title_low:
             if self.last_external_win_info.get("hwnd"):
                 live_win = dict(self.last_external_win_info)
 
@@ -2498,6 +2773,11 @@ class KaonaCoordinator:
 
     def cancel_dictation(self) -> Dict[str, Any]:
         self.audio_ducker.unduck_async()
+        watch = self._field_watch
+        if watch is not None:
+            watch.look(self._dictation_window())
+        # A dismissed dictation is kept only when it is known not to go into a password field.
+        keep = watch is None or watch.open
         with self._lock:
             if self.vision_aware_active:
                 self.vision_aware_active = False
@@ -2510,9 +2790,13 @@ class KaonaCoordinator:
                 # Never cancel or stop an active conference on Escape / Shift+Escape!
                 return {"status": "conference_continues", "conference_id": self._active_conference_id}
 
+            self._field_watch = None
             if in_conf and is_sub:
-                self._sub_dictation_active = False
                 sub_start = self._sub_dictation_start_chunk
+                if not keep:
+                    self.recorder.silence_since(sub_start)
+                    self.recorder.resume_backup()
+                self._sub_dictation_active = False
                 self.current_mode = "conference"
                 self.state = "listening"
                 self.hotkeys.set_handsfree_state(False)
@@ -2527,7 +2811,7 @@ class KaonaCoordinator:
                 conf_parts = []
                 self._abort_live_preview.set()
                 self._active_sv_stream = None
-                audio_rel_path, duration_sec = self.recorder.cancel_recording()
+                audio_rel_path, duration_sec = self.recorder.cancel_recording(keep_audio=keep)
                 partial_text = " ".join(self._streamed_segments).strip()
                 self._streamed_segments = []
                 self._streamed_low_conf = []
@@ -2536,8 +2820,11 @@ class KaonaCoordinator:
                 self.hotkeys.set_handsfree_state(False)
 
         if in_conf and is_sub:
-            _, audio_rel_path, duration_sec = self.recorder.extract_sub_dictation_audio(sub_start)
-            partial_text = ""
+            audio_rel_path, duration_sec, partial_text = None, 0.0, ""
+            if keep:
+                _, audio_rel_path, duration_sec = self.recorder.extract_sub_dictation_audio(sub_start)
+        elif not keep:
+            self._drop_live_typed_text()
         else:
             # Erase any live-typed preview from the active editor and restore pre-dictation clipboard on Shift+Escape
             self._rollback_live_typed_text(restore_clip=True)
@@ -2596,6 +2883,7 @@ class KaonaCoordinator:
                                 "status": "saved_dismissed",
                             }
                         )
+                        self.recorder.mark_delivered(rel_p)
                         if r_entry and r_entry.get("id"):
                             self.db.delete_recoverable_dictation(r_entry["id"])
                         self.ws_manager.broadcast_threadsafe({"type": "history_updated", "entry": hist_entry})
@@ -2629,9 +2917,19 @@ class KaonaCoordinator:
         return payload
 
     def stop_dictation_and_inject(self) -> Dict[str, Any]:
+        t_start = time.perf_counter()
+        watch = self._field_watch or self._new_field_watch()
+        # Before the microphone stops: what goes into a password field never reaches the disk.
+        if self._sub_dictation_active:
+            # The conference reads the microphone again right after: it waits for the answer.
+            watch.settle(self._dictation_window(), 1.5)
+        elif self.state == "listening" and self._active_conference_id is None:
+            watch.look(self._dictation_window())
+        private_audio: Optional[np.ndarray] = None
         with self._lock:
             if self.state != "listening":
                 return {"status": "not_listening"}
+            self._field_watch = None
             was_vision_aware = self.vision_aware_active
             vision_bounds_snapshot = dict(self.vision_aware_bounds)
             if self.vision_aware_active:
@@ -2647,8 +2945,13 @@ class KaonaCoordinator:
             else:
                 should_stop_conf = False
                 if in_conf and is_sub_dict:
-                    self._sub_dictation_active = False
                     sub_start_chunk = self._sub_dictation_start_chunk
+                    if watch.private:
+                        # Taken out of the conference before its transcription may read the microphone again.
+                        private_audio, _, _ = self.recorder.extract_sub_dictation_audio(sub_start_chunk, keep_audio=False)
+                        self.recorder.silence_since(sub_start_chunk)
+                        self.recorder.resume_backup()
+                    self._sub_dictation_active = False
                     conf_id_snapshot = self._active_conference_id
                     conf_title_snapshot = self._conf_title
                     conf_parts_snapshot = list(self._conf_participants)
@@ -2658,6 +2961,13 @@ class KaonaCoordinator:
                     conf_title_snapshot = ""
                     conf_parts_snapshot = []
                     self.state = "processing"
+                # Freeze a consistent prefix. A late decoder cannot move the
+                # tail boundary or publish text into the next dictation.
+                pre_parts = list(self._streamed_segments) if not in_conf else []
+                pre_low_conf = list(self._streamed_low_conf) if pre_parts else []
+                committed_chunk_idx = self._committed_chunk_idx if pre_parts else 0
+                self._streamed_segments = []
+                self._streamed_low_conf = []
                 self._abort_live_preview.set()
                 active_sv = self._active_sv_stream
                 self._active_sv_stream = None
@@ -2684,15 +2994,15 @@ class KaonaCoordinator:
         live_t_low = (live_win.get("window_title") or "").lower()
         if (
             live_win.get("hwnd")
-            and "kaonaspeechpilloverlay" not in live_t_low
-            and "kaonaspeechvisionoverlay" not in live_t_low
+            and "kaoluvoicepilloverlay" not in live_t_low
+            and "kaoluvoicevisionoverlay" not in live_t_low
         ):
             win_info = live_win
             self.last_external_win_info = dict(live_win)
         elif (
             not win_info.get("hwnd")
-            or "kaonaspeechpilloverlay" in (win_info.get("window_title") or "").lower()
-            or "kaonaspeechvisionoverlay" in (win_info.get("window_title") or "").lower()
+            or "kaoluvoicepilloverlay" in (win_info.get("window_title") or "").lower()
+            or "kaoluvoicevisionoverlay" in (win_info.get("window_title") or "").lower()
         ):
             if self.last_external_win_info.get("hwnd"):
                 win_info = dict(self.last_external_win_info)
@@ -2734,6 +3044,9 @@ class KaonaCoordinator:
             }
         )
 
+        if watch.private:
+            return self._finish_private_dictation(win_info, t_start, private_audio)
+
         # Capture the Vision-Aware rectangle immediately after hiding the selection overlay
         vision_capture_result: Optional[Dict[str, Any]] = None
         if was_vision_aware:
@@ -2751,7 +3064,6 @@ class KaonaCoordinator:
             except Exception:
                 vision_capture_result = None
 
-        t_start = time.perf_counter()
         settings = self.db.get_settings()
         is_multimodal_audio = settings.get("pipeline_mode") == "multimodal_audio"
         if in_conf and is_sub_dict:
@@ -2760,7 +3072,8 @@ class KaonaCoordinator:
         else:
             audio_16k, audio_rel_path, duration_sec, watchdog_recoveries = self.recorder.stop_recording(
                 defer_wav_write=(not is_multimodal_audio),
-                fast_tail_only=(not is_multimodal_audio and bool(self._streamed_segments)),
+                fast_tail_only=(not is_multimodal_audio and bool(pre_parts)),
+                committed_chunk_idx=committed_chunk_idx,
             )
         self.audio_ducker.unduck_async()
 
@@ -2831,11 +3144,19 @@ class KaonaCoordinator:
                         # full archival WAV is written in background by DeferredFullWavSave!
                         prev_tail = self.recorder.get_last_tail_16k()
                         if prev_tail is not None and prev_tail.size >= 1600:
-                            enh_tail, _ = self.studio_voice.enhance_16k(
-                                prev_tail,
-                                strength=float(settings.get("studio_voice_strength", 0.85)),
-                                active_mic_name=mic_name,
-                            )
+                            enh_tail = None
+                            lin_tail = getattr(self.recorder, "_last_linear_16k", None)
+                            if active_sv is not None and lin_tail is not None and lin_tail.size == prev_tail.size:
+                                # Already enhanced while speaking: only the last moments are left to do.
+                                enh_tail = active_sv.finalize_tail(lin_tail, committed_chunk_idx * 320)
+                                if enh_tail is not None:
+                                    enh_tail = self.recorder.normalize_16k(enh_tail)
+                            if enh_tail is None:
+                                enh_tail, _ = self.studio_voice.enhance_16k(
+                                    prev_tail,
+                                    strength=float(settings.get("studio_voice_strength", 0.85)),
+                                    active_mic_name=mic_name,
+                                )
                             self.recorder._last_tail_16k = enh_tail
                     else:
                         if active_sv is not None and not (in_conf and is_sub_dict):
@@ -2871,7 +3192,7 @@ class KaonaCoordinator:
                                     time.sleep(0.08)
                                     try:
                                         if p_out.suffix.lower() == ".wav":
-                                            self.recorder.write_wav_16k(p_out, buf_out)
+                                            self.recorder.rewrite_archive(p_out, buf_out)
                                     except Exception:
                                         pass
 
@@ -2891,11 +3212,6 @@ class KaonaCoordinator:
             # Step 1: Local GPU/CPU Whisper ASR
             got_stream_lock = self._streaming_asr_lock.acquire(timeout=2.5)
             try:
-                pre_parts = list(self._streamed_segments) if got_stream_lock else []
-                pre_low_conf = list(self._streamed_low_conf) if got_stream_lock else []
-                self._streamed_segments = []
-                self._streamed_low_conf = []
-
                 if audio_16k.size < 2800 or duration_sec < 0.22:
                     raw_text = ""
                     asr_latency_ms = 0
@@ -2909,6 +3225,8 @@ class KaonaCoordinator:
                         language=settings.get("whisper_language", "fr+en"),
                         ax_context=ax_ctx,
                         whispering_mode=whispering_enabled,
+                        app_name=win_info.get("app_name", ""),
+                        word_confidence=settings.get("dictation_word_confidence") is True,
                     )
                     low_conf_words = list(self.whisper.last_low_conf_words)
                     # Anti-truncation double safety net: if incremental streaming (`pre_parts`) captured
@@ -2916,6 +3234,7 @@ class KaonaCoordinator:
                     if pre_parts:
                         joined_pre_check = self._join_streamed_asr_segments(pre_parts)
                         if not raw_text.strip() or len(raw_text.split()) < len(joined_pre_check.split()) - 2:
+                            tail_conf = []
                             tail_16k = self.recorder.get_last_tail_16k()
                             if tail_16k is not None and tail_16k.size >= 3200:
                                 tail_text, tail_ms = self.whisper.transcribe(
@@ -2924,13 +3243,17 @@ class KaonaCoordinator:
                                     language=settings.get("whisper_language", "fr+en"),
                                     ax_context=ax_ctx,
                                     whispering_mode=whispering_enabled,
+                                    app_name=win_info.get("app_name", ""),
+                                    word_confidence=settings.get("dictation_word_confidence") is True,
                                 )
                                 if tail_text and tail_text.strip():
                                     pre_parts.append(tail_text.strip())
+                                tail_conf = self.whisper.last_low_conf_words
                                 asr_latency_ms += tail_ms
                             streamed_candidate = self._join_streamed_asr_segments(pre_parts)
                             if len(streamed_candidate.split()) > len(raw_text.split()):
                                 raw_text = streamed_candidate
+                                low_conf_words = pre_low_conf + tail_conf
                 else:
                     tail_16k = self.recorder.get_last_tail_16k()
                     if tail_16k is not None and tail_16k.size >= 3200:
@@ -2940,6 +3263,8 @@ class KaonaCoordinator:
                             language=settings.get("whisper_language", "fr+en"),
                             ax_context=ax_ctx,
                             whispering_mode=whispering_enabled,
+                            app_name=win_info.get("app_name", ""),
+                            word_confidence=settings.get("dictation_word_confidence") is True,
                         )
                         if tail_text and tail_text.strip():
                             pre_parts.append(tail_text.strip())
@@ -2971,8 +3296,27 @@ class KaonaCoordinator:
                 )
                 return {"status": "empty_speech", "recoverable": None}
 
+            # Asked again before anything reads the words: the person may have clicked into a password field since.
+            # A browser asked for the first time may still need a moment.
+            def _deliver_private() -> Dict[str, Any]:
+                if in_conf:
+                    self.recorder.silence_since(sub_start_chunk)
+                return self._deliver_private_dictation(
+                    raw_text, win_info, asr_latency_ms, t_start, audio_rel_path, pending_rec, vision_capture_result
+                )
+
+            if watch.settle_before_correction(win_info, max(0.3, 2.0 - duration_sec)):
+                return _deliver_private()
+            # Still no answer: the words are corrected on this computer only, typed, and kept nowhere.
+            stay_local = not watch.open
+            if stay_local:
+                settings = {**settings, "strict_local_only": True}
+                was_vision_aware = False
+
             # Step 1b: Check Spoken Quick Action Voice Commands (Create Note, Add Dictionary, Context Basket, Conference Bookmark, Search Google/Perplexity, Vision-Aware)
             qa_action, qa_arg = detect_quick_action_voice_command(raw_text, vc_cfg)
+            if stay_local and qa_action in ("vision_aware", "search_google", "search_perplexity"):
+                qa_action, qa_arg = None, ""
             if qa_action == "vision_aware":
                 was_vision_aware = True
                 if qa_arg:
@@ -3029,31 +3373,36 @@ class KaonaCoordinator:
                     webbrowser.open(url)
                     qa_summary = f"Recherche Perplexity ouverte : « {qa_arg} »"
 
-                if pending_rec and pending_rec.get("id"):
-                    self.db.delete_recoverable_dictation(pending_rec["id"])
                 self._rollback_live_typed_text(restore_clip=True)
-                qa_entry = self.db.add_history_entry(
-                    {
-                        "raw_text": raw_text,
-                        "polished_text": qa_summary,
-                        "selected_context": sel_ctx,
-                        "mode": "command",
-                        "pipeline_mode": "voice_macro",
-                        "llm_provider": "Macro Vocale",
-                        "llm_model": qa_action,
-                        "app_name": win_info.get("app_name", "Windows"),
-                        "app_exe": win_info.get("app_exe", ""),
-                        "window_title": win_info.get("window_title", ""),
-                        "style_id": "default",
-                        "audio_path": audio_rel_path,
-                        "duration_sec": duration_sec,
-                        "asr_latency_ms": asr_latency_ms,
-                        "llm_latency_ms": 0,
-                        "total_latency_ms": asr_latency_ms,
-                        "watchdog_recoveries": 0,
-                        "status": "success",
-                    }
-                )
+                qa_entry = None
+                if stay_local:
+                    self._forget_dictation(audio_rel_path, pending_rec, vision_capture_result)
+                else:
+                    if pending_rec and pending_rec.get("id"):
+                        self.db.delete_recoverable_dictation(pending_rec["id"])
+                    qa_entry = self.db.add_history_entry(
+                        {
+                            "raw_text": raw_text,
+                            "polished_text": qa_summary,
+                            "selected_context": sel_ctx,
+                            "mode": "command",
+                            "pipeline_mode": "voice_macro",
+                            "llm_provider": "Macro Vocale",
+                            "llm_model": qa_action,
+                            "app_name": win_info.get("app_name", "Windows"),
+                            "app_exe": win_info.get("app_exe", ""),
+                            "window_title": win_info.get("window_title", ""),
+                            "style_id": "default",
+                            "audio_path": audio_rel_path,
+                            "duration_sec": duration_sec,
+                            "asr_latency_ms": asr_latency_ms,
+                            "llm_latency_ms": 0,
+                            "total_latency_ms": asr_latency_ms,
+                            "watchdog_recoveries": 0,
+                            "status": "success",
+                        }
+                    )
+                    self.recorder.mark_delivered(audio_rel_path)
                 with self._lock:
                     self.state = "listening" if self._active_conference_id is not None else "idle"
                 self.ws_manager.broadcast_threadsafe(
@@ -3061,14 +3410,15 @@ class KaonaCoordinator:
                         "type": "state_changed",
                         "state": "injected",
                         "polished_text": qa_summary,
-                        "raw_text": raw_text,
+                        "raw_text": "" if stay_local else raw_text,
                         "asr_latency_ms": asr_latency_ms,
                         "llm_latency_ms": 0,
                         "total_latency_ms": asr_latency_ms,
                         "entry": qa_entry,
                     }
                 )
-                self.ws_manager.broadcast_threadsafe({"type": "history_updated", "entry": qa_entry})
+                if qa_entry:
+                    self.ws_manager.broadcast_threadsafe({"type": "history_updated", "entry": qa_entry})
                 return {"status": "quick_action_executed", "action": qa_action, "summary": qa_summary}
 
             # Step 1c: Auto-detect spoken selection-rewrite instruction OR spoken question over selected text
@@ -3099,30 +3449,35 @@ class KaonaCoordinator:
                     win_info=win_info,
                 )
                 set_clipboard_unicode(qa_ans)
-                if pending_rec and pending_rec.get("id"):
-                    self.db.delete_recoverable_dictation(pending_rec["id"])
-                sq_entry = self.db.add_history_entry(
-                    {
-                        "raw_text": raw_text,
-                        "polished_text": qa_ans,
-                        "selected_context": sel_ctx,
-                        "mode": "selection_qa",
-                        "pipeline_mode": "selection_qa",
-                        "llm_provider": qa_prov,
-                        "llm_model": f"Question Flash ({qa_mod})",
-                        "app_name": win_info.get("app_name", "Windows"),
-                        "app_exe": win_info.get("app_exe", ""),
-                        "window_title": win_info.get("window_title", ""),
-                        "style_id": "default",
-                        "audio_path": audio_rel_path,
-                        "duration_sec": duration_sec,
-                        "asr_latency_ms": asr_latency_ms,
-                        "llm_latency_ms": qa_lat,
-                        "total_latency_ms": asr_latency_ms + qa_lat,
-                        "watchdog_recoveries": watchdog_recoveries,
-                        "status": "success",
-                    }
-                )
+                sq_entry = None
+                if stay_local:
+                    self._forget_dictation(audio_rel_path, pending_rec, vision_capture_result)
+                else:
+                    if pending_rec and pending_rec.get("id"):
+                        self.db.delete_recoverable_dictation(pending_rec["id"])
+                    sq_entry = self.db.add_history_entry(
+                        {
+                            "raw_text": raw_text,
+                            "polished_text": qa_ans,
+                            "selected_context": sel_ctx,
+                            "mode": "selection_qa",
+                            "pipeline_mode": "selection_qa",
+                            "llm_provider": qa_prov,
+                            "llm_model": f"Question Flash ({qa_mod})",
+                            "app_name": win_info.get("app_name", "Windows"),
+                            "app_exe": win_info.get("app_exe", ""),
+                            "window_title": win_info.get("window_title", ""),
+                            "style_id": "default",
+                            "audio_path": audio_rel_path,
+                            "duration_sec": duration_sec,
+                            "asr_latency_ms": asr_latency_ms,
+                            "llm_latency_ms": qa_lat,
+                            "total_latency_ms": asr_latency_ms + qa_lat,
+                            "watchdog_recoveries": watchdog_recoveries,
+                            "status": "success",
+                        }
+                    )
+                    self.recorder.mark_delivered(audio_rel_path)
                 with self._lock:
                     self.state = "listening" if self._active_conference_id is not None else "idle"
                 self._ensure_pill_topmost_win32(win_info.get("hwnd"), click_through=False)
@@ -3150,7 +3505,8 @@ class KaonaCoordinator:
                         "entry": sq_entry,
                     }
                 )
-                self.ws_manager.broadcast_threadsafe({"type": "history_updated", "entry": sq_entry})
+                if sq_entry:
+                    self.ws_manager.broadcast_threadsafe({"type": "history_updated", "entry": sq_entry})
                 return {"status": "selection_qa_answered", "answer": qa_ans, "entry": sq_entry}
 
             # Step 2: Vision-Aware (`Alt+!`) builds a structured prompt from the selected screen area; otherwise standard polish
@@ -3212,10 +3568,14 @@ class KaonaCoordinator:
                     prov_used = tr_prov
                     model_used = f"Traduction {trans_target_lang.upper()} ({tr_mod})"
 
-            if matched_words:
-                self.db.increment_dictionary_usage(matched_words)
+            # The field may have changed while the words were being corrected.
+            if watch.settle_before_paste(win_info, t_start):
+                return _deliver_private()
+            # Kept only when every answer was "an ordinary field".
+            keep = watch.open
 
-            total_latency_ms = int((time.perf_counter() - t_start) * 1000)
+            if matched_words and keep:
+                self.db.increment_dictionary_usage(matched_words)
 
             # Build custom proper nouns set from user dictionary so mid-sentence injection preserves their capitalization
             custom_proper = {
@@ -3224,6 +3584,10 @@ class KaonaCoordinator:
                 if d.get("is_active", 1) and (d.get("replacement") or d.get("word")) and (d.get("replacement") or d.get("word"))[0].isupper()
             }
 
+            # The history entry id is known before injection so corrections observed in the field
+            # and edits made later in the history count as one dictation.
+            dictation_id = str(uuid.uuid4())
+            on_learned = functools.partial(self._on_auto_learn_suggestion, dictation_id=dictation_id) if keep else None
             # Step 3: Inject at cursor (or surgical LCP delta if `live_cursor_typing` already typed live words!)
             #         OR open Floating Temporary Notepad when no editable text field is focused
             with self._live_typing_lock:
@@ -3258,7 +3622,7 @@ class KaonaCoordinator:
                             final_text=applied_txt,
                             clipboard_snap=live_sess_snap.get("clipboard_snap") if had_live_clip else None,
                             target_hwnd=live_sess_snap.get("target_hwnd") or win_info.get("hwnd"),
-                            on_auto_learn_suggestion=self._on_auto_learn_suggestion,
+                            on_auto_learn_suggestion=on_learned,
                         )
                         self._reset_live_typing_session()
                     else:
@@ -3269,7 +3633,7 @@ class KaonaCoordinator:
                             text=polished_text,
                             target_hwnd=win_info.get("hwnd"),
                             is_terminal=bool(win_info.get("is_terminal")),
-                            on_auto_learn_suggestion=self._on_auto_learn_suggestion,
+                            on_auto_learn_suggestion=on_learned,
                             before_text=before_ctx,
                             after_text=after_ctx,
                             custom_proper_nouns=custom_proper,
@@ -3283,7 +3647,7 @@ class KaonaCoordinator:
                         text=polished_text,
                         target_hwnd=win_info.get("hwnd"),
                         is_terminal=bool(win_info.get("is_terminal")),
-                        on_auto_learn_suggestion=self._on_auto_learn_suggestion,
+                        on_auto_learn_suggestion=on_learned,
                         before_text=before_ctx,
                         after_text=after_ctx,
                         custom_proper_nouns=custom_proper,
@@ -3297,30 +3661,39 @@ class KaonaCoordinator:
             elif had_live_typed or had_live_clip:
                 self._rollback_live_typed_text(restore_clip=True)
 
-            entry = self.db.add_history_entry(
-                {
-                    "raw_text": raw_text,
-                    "polished_text": polished_text,
-                    "selected_context": sel_ctx,
-                    "mode": mode_used,
-                    "pipeline_mode": settings.get("pipeline_mode", "hybrid_turbo"),
-                    "llm_provider": prov_used,
-                    "llm_model": model_used,
-                    "app_name": win_info.get("app_name", "Windows"),
-                    "app_exe": win_info.get("app_exe", ""),
-                    "window_title": win_info.get("window_title", ""),
-                    "style_id": style_prof.get("id", "default"),
-                    "audio_path": audio_rel_path,
-                    "duration_sec": duration_sec,
-                    "asr_latency_ms": asr_latency_ms,
-                    "llm_latency_ms": llm_latency_ms,
-                    "total_latency_ms": total_latency_ms,
-                    "watchdog_recoveries": watchdog_recoveries,
-                    "status": "success",
-                }
-            )
-            if pending_rec and pending_rec.get("id"):
-                self.db.delete_recoverable_dictation(pending_rec["id"])
+            # Include recorder shutdown, contention, cleanup and cursor/clipboard delivery.
+            total_latency_ms = int((time.perf_counter() - t_start) * 1000)
+            entry = None
+            if keep:
+                entry = self.db.add_history_entry(
+                    {
+                        "id": dictation_id,
+                        "raw_text": raw_text,
+                        "polished_text": polished_text,
+                        "selected_context": sel_ctx,
+                        "mode": mode_used,
+                        "pipeline_mode": settings.get("pipeline_mode", "hybrid_turbo"),
+                        "llm_provider": prov_used,
+                        "llm_model": model_used,
+                        "app_name": win_info.get("app_name", "Windows"),
+                        "app_exe": win_info.get("app_exe", ""),
+                        "window_title": win_info.get("window_title", ""),
+                        "style_id": style_prof.get("id", "default"),
+                        "audio_path": audio_rel_path,
+                        "duration_sec": duration_sec,
+                        "asr_latency_ms": asr_latency_ms,
+                        "llm_latency_ms": llm_latency_ms,
+                        "total_latency_ms": total_latency_ms,
+                        "watchdog_recoveries": watchdog_recoveries,
+                        "status": "success",
+                    }
+                )
+                self.recorder.mark_delivered(audio_rel_path)
+                if pending_rec and pending_rec.get("id"):
+                    self.db.delete_recoverable_dictation(pending_rec["id"])
+            else:
+                # The picture stays when the words describe it.
+                self._forget_dictation(audio_rel_path, pending_rec, None if was_vision_aware else vision_capture_result)
 
             with self._lock:
                 still_in_conf = self._active_conference_id is not None
@@ -3328,20 +3701,16 @@ class KaonaCoordinator:
                     self.state = "listening"
                     self.current_mode = "conference"
                     c_id = self._active_conference_id
-                    c_title = self._conf_title
-                    c_parts = list(self._conf_participants)
                 else:
                     self.state = "idle"
                     c_id = None
-                    c_title = ""
-                    c_parts = []
 
             self._ensure_pill_topmost_win32(win_info.get("hwnd"), click_through=(not opened_floating_notepad))
             done_payload = {
                 "type": "state_changed",
                 "state": "injected",
-                "polished_text": polished_text,
-                "raw_text": raw_text,
+                "polished_text": polished_text if keep else "",
+                "raw_text": raw_text if keep else "",
                 "asr_latency_ms": asr_latency_ms,
                 "llm_latency_ms": llm_latency_ms,
                 "total_latency_ms": total_latency_ms,
@@ -3362,20 +3731,21 @@ class KaonaCoordinator:
                         "entry": entry,
                     }
                 )
-            self.ws_manager.broadcast_threadsafe({"type": "history_updated", "entry": entry})
-            try:
-                self.memory.upsert_single_item(
-                    kind="dictation",
-                    source_id=entry["id"],
-                    timestamp_ms=int(entry.get("timestamp_ms") or 0),
-                    title=win_info.get("app_name", "PC"),
-                    body=polished_text or raw_text,
-                    device_badge="PC",
-                    audio_path=entry.get("audio_path") or "",
-                )
-            except Exception:
-                pass
-            if audio_rel_path and bool(settings.get("audio_opus_compression", True)):
+            if entry:
+                self.ws_manager.broadcast_threadsafe({"type": "history_updated", "entry": entry})
+                try:
+                    self.memory.upsert_single_item(
+                        kind="dictation",
+                        source_id=entry["id"],
+                        timestamp_ms=int(entry.get("timestamp_ms") or 0),
+                        title=win_info.get("app_name", "PC"),
+                        body=polished_text or raw_text,
+                        device_badge="PC",
+                        audio_path=entry.get("audio_path") or "",
+                    )
+                except Exception:
+                    pass
+            if entry and audio_rel_path and bool(settings.get("audio_opus_compression", True)):
                 def _bg_opus_compress(rel_a: str, eid: str) -> None:
                     new_rel = compress_single_audio_record(self.db, rel_a)
                     if new_rel and new_rel != rel_a:
@@ -3389,23 +3759,7 @@ class KaonaCoordinator:
                     name="OpusCompressDictation",
                 ).start()
             if still_in_conf:
-                def _restore_conf_pill_state() -> None:
-                    time.sleep(1.1)
-                    with self._lock:
-                        if self._active_conference_id == c_id and not self._sub_dictation_active:
-                            self.ws_manager.broadcast_threadsafe(
-                                {
-                                    "type": "state_changed",
-                                    "state": "listening",
-                                    "mode": "conference",
-                                    "app_name": c_title,
-                                    "window_title": f"Participants : {', '.join(c_parts)}",
-                                    "style_id": "conference",
-                                    "style_name": "Mode Conférence",
-                                    "conference_id": c_id,
-                                }
-                            )
-                threading.Thread(target=_restore_conf_pill_state, daemon=True).start()
+                self._show_conference_again(c_id)
             return done_payload
 
         except Exception as e:
@@ -3419,6 +3773,10 @@ class KaonaCoordinator:
                         on_auto_learn_suggestion=None,
                     )
             self._reset_live_typing_session()
+            watch.settle(win_info, 1.0)
+            keep = watch.open
+            if not keep:
+                self._forget_dictation(audio_rel_path, pending_rec, vision_capture_result)
             with self._lock:
                 if self._active_conference_id is not None:
                     self.state = "listening"
@@ -3429,10 +3787,10 @@ class KaonaCoordinator:
                 "type": "state_changed",
                 "state": "error",
                 "error": str(e),
-                "recoverable": pending_rec,
+                "recoverable": pending_rec if keep else None,
             }
             self.ws_manager.broadcast_threadsafe(err_payload)
-            if pending_rec:
+            if pending_rec and keep:
                 self.ws_manager.broadcast_threadsafe({"type": "recoverable_updated", "recoverable": pending_rec})
             return err_payload
         finally:
@@ -3455,7 +3813,7 @@ class KaonaCoordinator:
             return {"ok": False, "reason": "empty"}
         win = get_active_window_info()
         t_low = (win.get("window_title") or "").lower()
-        if "kaonaspeechpilloverlay" in t_low or "kaonaspeechvisionoverlay" in t_low or not win.get("hwnd"):
+        if "kaoluvoicepilloverlay" in t_low or "kaoluvoicevisionoverlay" in t_low or not win.get("hwnd"):
             if self.last_external_win_info.get("hwnd"):
                 win = dict(self.last_external_win_info)
         self.set_pill_focusable_win32(False, click_through=True)
@@ -3523,7 +3881,7 @@ class KaonaCoordinator:
             {
                 **entry,
                 "raw_text": raw_text,
-                "polished_text": polished_text,
+                "polished_text": polished_text or entry.get("polished_text", ""),
                 "llm_provider": prov_used,
                 "llm_model": model_used,
                 "asr_latency_ms": asr_latency_ms,
@@ -3652,6 +4010,7 @@ class KaonaCoordinator:
                 "status": "recovered",
             }
         )
+        self.recorder.mark_delivered(audio_rel_path)
         self.db.delete_recoverable_dictation(rec["id"])
 
         if inject and polished_text.strip():
@@ -3692,7 +4051,7 @@ class KaonaCoordinator:
                 "speaker": "Participant A",
                 "start_sec": 0.0,
                 "end_sec": 18.4,
-                "text": "On fait un point rapide sur l'intégration du Mode Conférence dans Kaona Speech. L'objectif est d'avoir à la fois la transcription entière horodatée avec les différents interlocuteurs et un Mode Compacté qui résume les grandes lignes sans dénaturer le sens.",
+                "text": "On fait un point rapide sur l'intégration du Mode Conférence dans Kaolu Voice. L'objectif est d'avoir à la fois la transcription entière horodatée avec les différents interlocuteurs et un Mode Compacté qui résume les grandes lignes sans dénaturer le sens.",
                 "pitch_hz": 124.0,
             },
             {
@@ -3948,7 +4307,12 @@ class KaonaCoordinator:
                                 )
 
                     # 2. Check User Microphone (local speaker: the user)
-                    seg_16k = self.recorder.pop_completed_speech_segment(min_chunk_sec=4.2, max_chunk_sec=10.5)
+                    # During a dictation the microphone waits: its words are not known to belong to the meeting yet.
+                    seg_16k = (
+                        None
+                        if self._sub_dictation_active
+                        else self.recorder.pop_completed_speech_segment(min_chunk_sec=4.2, max_chunk_sec=10.5)
+                    )
                     if seg_16k is not None and seg_16k.size >= 3600:
                         seg_dur = round(float(seg_16k.size) / 16000.0, 2)
                         pitch_hz = float(analyze_voice_pitch_signature(seg_16k) or 0.0)
@@ -4092,7 +4456,11 @@ class KaonaCoordinator:
         return payload
 
     def stop_conference(self) -> Dict[str, Any]:
+        watch = self._field_watch
+        private = watch is not None and self._sub_dictation_active and watch.look(self._dictation_window())
         with self._lock:
+            if private:
+                self.recorder.silence_since(self._sub_dictation_start_chunk)
             if self.state != "listening" and self.current_mode != "conference":
                 if self._active_conference_id:
                     existing = self.db.get_conference(self._active_conference_id)
@@ -5451,15 +5819,17 @@ async def lifespan(app: FastAPI):
     # must not replace the running engine's token.
     try:
         token_path = engine_security.write_token_file(ENGINE_TOKEN)
-        print(f"[Kaona] Jeton local : {token_path}", flush=True)
+        print(f"[Kaolu Voice] Jeton local : {token_path}", flush=True)
     except OSError as e:
-        print(f"[Kaona] Jeton local non écrit : {e}", flush=True)
+        print(f"[Kaolu Voice] Jeton local non écrit : {e}", flush=True)
     try:
-        if bool(coordinator.db.get_settings().get("suite_bridge_enabled", True)):
+        if not coordinator.suite_bridge.advertises_to_suite():
+            print("[Kaolu Voice] Port de test : pas d'annonce dans le manifeste Suite partagé.", flush=True)
+        elif bool(coordinator.db.get_settings().get("suite_bridge_enabled", True)):
             manifest_p = coordinator.suite_bridge.write_discovery_manifest(SUITE_TOKEN)
-            print(f"[Kaona] Pont Suite Kaona actif : {manifest_p}", flush=True)
+            print(f"[Kaolu Voice] Pont Kaolu Suite actif : {manifest_p}", flush=True)
     except Exception as e:
-        print(f"[Kaona] Manifest Pont Suite non écrit : {e}", flush=True)
+        print(f"[Kaolu Voice] Manifest Pont Suite non écrit : {e}", flush=True)
     coordinator.startup(loop)
     yield
     coordinator.shutdown()
@@ -5471,7 +5841,7 @@ ENGINE_TOKEN = engine_security.generate_token()
 # Jeton distinct, limité aux routes de engine_security.SUITE_SCOPED_PATHS, publié
 # dans speech-bridge.json pour les autres apps Kaona (le jeton complet n'y figure plus).
 SUITE_TOKEN = engine_security.generate_token()
-app = FastAPI(title="Kaona Speech Engine", version=KAONA_VERSION, lifespan=lifespan)
+app = FastAPI(title="Kaolu Voice Engine", version=KAONA_VERSION, lifespan=lifespan)
 
 
 @app.exception_handler(TranslationUnavailable)
@@ -5644,6 +6014,23 @@ class ContextBasketAddInput(BaseModel):
     label: Optional[str] = None
 
 
+# Names of the app in the entries that former versions left in the system.
+FORMER_APP_NAMES = ("Kaona Flow", "Kaona Speech", "Kao Speak")
+FORMER_STARTUP_IDS = ("com.kaona.speech", "com.kao.speak")  # LaunchAgents (macOS)
+FORMER_PACKAGES = ("kaona-speech", "kao-speak")  # Linux
+
+
+def _windows_install_dir(exe: str) -> List[Path]:
+    """The exe in the folder recorded by the installer (it may not be the default one)."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\KaoluVoice") as key:
+            return [Path(str(winreg.QueryValueEx(key, "InstallDir")[0])) / exe]
+    except OSError:
+        return []
+
+
 def _sync_os_startup_entry(enabled: bool, start_minimized: bool = True) -> bool:
     """
     Synchronizes 'Open at login' (`open_at_login`) and `start_minimized` across Windows,
@@ -5656,19 +6043,20 @@ def _sync_os_startup_entry(enabled: bool, start_minimized: bool = True) -> bool:
     try:
         if sys.platform == "win32":
             startup_dir = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
-            legacy_lnk = startup_dir / ("Kaona " + "Flow.lnk")
-            new_lnk = startup_dir / "Kaona Speech.lnk"
+            legacy_lnks = [startup_dir / f"{name}.lnk" for name in FORMER_APP_NAMES]
+            new_lnk = startup_dir / "Kaolu Voice.lnk"
             if not enabled:
-                for p in (legacy_lnk, new_lnk):
+                for p in (*legacy_lnks, new_lnk):
                     if p.exists():
                         p.unlink(missing_ok=True)
                 return False
-            # Resolve packaged Kaona Speech.exe first, then fall back to dev .vbs launcher
+            # Resolve packaged Kaolu Voice.exe first, then fall back to dev .vbs launcher
             packaged_candidates = [
-                ROOT_DIR.parent.parent / "Kaona Speech.exe",
-                ROOT_DIR.parent / "Kaona Speech.exe",
-                Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Kaona Speech" / "Kaona Speech.exe",
-                Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Kaona Speech" / "Kaona Speech.exe",
+                *_windows_install_dir("Kaolu Voice.exe"),
+                ROOT_DIR.parent.parent / "Kaolu Voice.exe",
+                ROOT_DIR.parent / "Kaolu Voice.exe",
+                Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Kaolu Voice" / "Kaolu Voice.exe",
+                Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Kaolu Voice" / "Kaolu Voice.exe",
             ]
             exe_target = next((c for c in packaged_candidates if c.exists()), None)
             import pythoncom
@@ -5676,19 +6064,19 @@ def _sync_os_startup_entry(enabled: bool, start_minimized: bool = True) -> bool:
             pythoncom.CoInitialize()
             try:
                 shell = win32com.client.Dispatch("WScript.Shell")
-                if legacy_lnk.exists():
-                    legacy_lnk.unlink(missing_ok=True)
                 shortcut = shell.CreateShortCut(str(new_lnk))
                 if exe_target is not None:
                     shortcut.TargetPath = str(exe_target)
                     shortcut.Arguments = "--silent" if start_minimized else ""
                     shortcut.WorkingDirectory = str(exe_target.parent)
                 else:
-                    shortcut.TargetPath = str(ROOT_DIR / "Lancer Kaona Speech (Silencieux).vbs")
+                    shortcut.TargetPath = str(ROOT_DIR / "Lancer Kaolu Voice (Silencieux).vbs")
                     shortcut.Arguments = "--silent" if start_minimized else ""
                     shortcut.WorkingDirectory = str(ROOT_DIR)
-                shortcut.Description = "Kaona Speech - Dictée Vocale IA Hybride"
+                shortcut.Description = "Kaolu Voice - Dictée Vocale IA Hybride"
                 shortcut.save()
+                for p in legacy_lnks:
+                    p.unlink(missing_ok=True)
             finally:
                 try:
                     pythoncom.CoUninitialize()
@@ -5698,27 +6086,29 @@ def _sync_os_startup_entry(enabled: bool, start_minimized: bool = True) -> bool:
 
         if sys.platform == "darwin":
             plist_dir = Path.home() / "Library" / "LaunchAgents"
-            plist_path = plist_dir / "com.kaona.speech.plist"
+            plist_path = plist_dir / "com.kaolu.voice.plist"
+            for name in FORMER_STARTUP_IDS:
+                (plist_dir / f"{name}.plist").unlink(missing_ok=True)
             if not enabled:
                 plist_path.unlink(missing_ok=True)
                 return False
             plist_dir.mkdir(parents=True, exist_ok=True)
-            app_bin = Path("/Applications/Kaona Speech.app/Contents/MacOS/Kaona Speech")
-            user_app_bin = Path.home() / "Applications" / "Kaona Speech.app" / "Contents" / "MacOS" / "Kaona Speech"
+            app_bin = Path("/Applications/Kaolu Voice.app/Contents/MacOS/Kaolu Voice")
+            user_app_bin = Path.home() / "Applications" / "Kaolu Voice.app" / "Contents" / "MacOS" / "Kaolu Voice"
             chosen_bin = app_bin if app_bin.exists() else (user_app_bin if user_app_bin.exists() else None)
             silent_tag = "\n        <string>--silent</string>" if start_minimized else ""
             if chosen_bin is not None:
                 prog_args = f"<string>{chosen_bin}</string>{silent_tag}"
             else:
                 open_args = "\n        <string>--args</string>\n        <string>--silent</string>" if start_minimized else ""
-                prog_args = f"<string>/usr/bin/open</string>\n        <string>-a</string>\n        <string>Kaona Speech</string>{open_args}"
+                prog_args = f"<string>/usr/bin/open</string>\n        <string>-a</string>\n        <string>Kaolu Voice</string>{open_args}"
             plist_xml = (
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
                 '<plist version="1.0">\n'
                 '<dict>\n'
                 '    <key>Label</key>\n'
-                '    <string>com.kaona.speech</string>\n'
+                '    <string>com.kaolu.voice</string>\n'
                 '    <key>ProgramArguments</key>\n'
                 '    <array>\n'
                 f'        {prog_args}\n'
@@ -5733,26 +6123,28 @@ def _sync_os_startup_entry(enabled: bool, start_minimized: bool = True) -> bool:
 
         if sys.platform.startswith("linux"):
             autostart_dir = Path(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")) / "autostart"
-            desktop_path = autostart_dir / "kaona-speech.desktop"
+            desktop_path = autostart_dir / "kaolu-voice.desktop"
+            for name in FORMER_PACKAGES:
+                (autostart_dir / f"{name}.desktop").unlink(missing_ok=True)
             if not enabled:
                 desktop_path.unlink(missing_ok=True)
                 return False
             autostart_dir.mkdir(parents=True, exist_ok=True)
             linux_candidates = [
-                Path("/opt/Kaona Speech/kaona-speech"),
-                Path("/usr/bin/kaona-speech"),
-                Path.home() / ".local" / "bin" / "kaona-speech",
+                Path("/opt/Kaolu Voice/kaolu-voice"),
+                Path("/usr/bin/kaolu-voice"),
+                Path.home() / ".local" / "bin" / "kaolu-voice",
             ]
-            exec_bin = next((str(c) for c in linux_candidates if c.exists()), "kaona-speech")
+            exec_bin = next((str(c) for c in linux_candidates if c.exists()), "kaolu-voice")
             arg_str = " --silent" if start_minimized else ""
             exec_line = f'"{exec_bin}"{arg_str}' if " " in exec_bin else f"{exec_bin}{arg_str}"
             desktop_txt = (
                 "[Desktop Entry]\n"
                 "Type=Application\n"
-                "Name=Kaona Speech\n"
-                "Comment=Kaona Speech - Hybrid AI Voice Dictation\n"
+                "Name=Kaolu Voice\n"
+                "Comment=Kaolu Voice - Hybrid AI Voice Dictation\n"
                 f"Exec={exec_line}\n"
-                "Icon=kaona-speech\n"
+                "Icon=kaolu-voice\n"
                 "Terminal=false\n"
                 "StartupNotify=false\n"
                 "X-GNOME-Autostart-enabled=true\n"
@@ -5767,43 +6159,13 @@ def _sync_os_startup_entry(enabled: bool, start_minimized: bool = True) -> bool:
 _sync_windows_startup_shortcut = _sync_os_startup_entry
 
 
-_wispr_running_cache_ts: float = 0.0
-_wispr_running_cache_val: bool = False
-
-
-def _check_wispr_flow_running(force: bool = False) -> bool:
-    global _wispr_running_cache_ts, _wispr_running_cache_val
-    now = time.monotonic()
-    if not force and (now - _wispr_running_cache_ts) < 15.0:
-        return _wispr_running_cache_val
-    try:
-        import subprocess
-        if sys.platform == "win32":
-            out = subprocess.check_output(
-                ["tasklist", "/FI", "IMAGENAME eq Wispr Flow.exe", "/NH"],
-                creationflags=0x08000000,
-                text=True,
-                errors="ignore",
-            )
-            _wispr_running_cache_val = "wispr flow.exe" in out.lower()
-        elif sys.platform == "darwin":
-            res = subprocess.run(["pgrep", "-f", "Wispr Flow"], capture_output=True, timeout=1.5)
-            _wispr_running_cache_val = res.returncode == 0
-        else:
-            _wispr_running_cache_val = False
-    except Exception:
-        _wispr_running_cache_val = False
-    _wispr_running_cache_ts = now
-    return _wispr_running_cache_val
-
-
 def _apply_pill_screen_capture_affinity_win32(hide_in_capture: bool) -> None:
     if sys.platform != "win32":
         return
     try:
         import ctypes
         u32 = ctypes.windll.user32
-        pill_hwnd = u32.FindWindowW(None, "KaonaSpeechPillOverlay")
+        pill_hwnd = u32.FindWindowW(None, PILL_WINDOW_TITLE)
         if pill_hwnd:
             # WDA_EXCLUDEFROMCAPTURE = 0x00000011, WDA_NONE = 0x00000000
             u32.SetWindowDisplayAffinity(pill_hwnd, 0x00000011 if hide_in_capture else 0x00000000)
@@ -5969,6 +6331,9 @@ async def api_retrieve_dictation(rec_id: str, inject: bool = False):
 
 @app.delete("/api/recovery/{rec_id}")
 async def api_delete_recovery(rec_id: str):
+    for item in coordinator.db.list_recoverable_dictations(limit=1000):
+        if item["id"] == rec_id:
+            coordinator.recorder.mark_delivered(item.get("audio_path"))
     ok = coordinator.db.delete_recoverable_dictation(rec_id)
     coordinator.ws_manager.broadcast_threadsafe({"type": "recoverable_removed", "id": rec_id})
     return {"deleted": ok}
@@ -5976,6 +6341,8 @@ async def api_delete_recovery(rec_id: str):
 
 @app.delete("/api/recovery")
 async def api_clear_all_recovery():
+    for item in coordinator.db.list_recoverable_dictations(limit=1000):
+        coordinator.recorder.mark_delivered(item.get("audio_path"))
     cleared = coordinator.db.clear_all_recoverable_dictations()
     coordinator.ws_manager.broadcast_threadsafe({"type": "recoverable_cleared"})
     return {"cleared": cleared}
@@ -6045,7 +6412,7 @@ async def api_update_history(entry_id: str, payload: HistoryUpdateInput):
         matched = _match_tokens_diff(_extract_clean_tokens(old_text), _extract_clean_tokens(new_text))
         if matched:
             orig_span, corr_span = matched
-            coordinator._on_auto_learn_suggestion(orig_span, corr_span)
+            coordinator._on_auto_learn_suggestion(orig_span, corr_span, dictation_id=entry_id, verified=True)
             learned_pair = {"original": orig_span, "corrected": corr_span}
 
     coordinator.ws_manager.broadcast_threadsafe({"type": "history_updated", "entry": updated})
@@ -6084,6 +6451,8 @@ async def api_upsert_dictionary(item: DictionaryInput):
         category=item.category,
         source="manual",
     )
+    # A word the user enters by hand is theirs: any variant being counted for it is dropped.
+    coordinator.db.forget_variant_observations(item.word)
     if item.replacement and " " not in item.replacement.strip() and len(item.replacement.strip()) >= 4:
         target_w = item.replacement.strip()
         if any(c.isupper() for c in target_w):
@@ -6118,6 +6487,19 @@ async def api_import_dictionary(payload: BulkImportInput):
     return res
 
 
+class DictionaryActiveInput(BaseModel):
+    active: bool
+
+
+@app.put("/api/dictionary/{item_id}/active")
+async def api_set_dictionary_active(item_id: str, payload: DictionaryActiveInput):
+    saved = coordinator.db.set_dictionary_active(item_id, payload.active)
+    if not saved:
+        raise HTTPException(status_code=404, detail="Entrée introuvable.")
+    coordinator.ws_manager.broadcast_threadsafe({"type": "dictionary_updated", "item": saved})
+    return saved
+
+
 @app.delete("/api/dictionary/{item_id}")
 async def api_delete_dictionary(item_id: str, word: Optional[str] = None):
     deleted = coordinator.db.delete_dictionary_word(item_id, word_fallback=word)
@@ -6143,7 +6525,52 @@ async def api_ignore_auto_learn(payload: AutoLearnIgnoreInput):
             ignored = set()
             coordinator._ignored_auto_learn_pairs = ignored
         ignored.add((orig, corr))
+        coordinator.db.reject_variant(orig)
     return {"ignored": True}
+
+
+@app.get("/api/learned-variants")
+async def api_list_learned_variants():
+    """Variants being counted or waiting for validation, and the rules already learned."""
+    db = coordinator.db
+    return {
+        "mode": learning_mode(db.get_settings()),
+        "confirmations_needed": CONFIRMATIONS_NEEDED,
+        "pending": db.list_variant_observations(),
+        "learned": [row for row in db.list_dictionary() if row.get("source") == "auto_learn"],
+    }
+
+
+class LearnedVariantInput(BaseModel):
+    original: str
+
+
+@app.post("/api/learned-variants/approve")
+async def api_approve_learned_variant(payload: LearnedVariantInput):
+    """The user validates a waiting variant. A word already in the dictionary is never overwritten."""
+    db = coordinator.db
+    seen = db.get_variant_observation(payload.original)
+    if not seen or seen.get("status") == "rejected":
+        raise HTTPException(status_code=404, detail="Variante introuvable.")
+    reserved, _ = learned_known_terms(db.list_dictionary())
+    if seen["original"].casefold() in reserved:
+        db.forget_variant_observations(seen["original"])
+        raise HTTPException(status_code=409, detail="Ce mot est déjà dans le dictionnaire.")
+    rule = activate_learned_variant(db, seen["original"], seen["corrected"])
+    coordinator.ws_manager.broadcast_threadsafe({"type": "dictionary_updated", "item": rule})
+    return {"rule": rule}
+
+
+@app.post("/api/learned-variants/reject")
+async def api_reject_learned_variant(payload: LearnedVariantInput):
+    """Refuse a variant: the same correction is no longer counted."""
+    coordinator.db.reject_variant(payload.original)
+    return {"rejected": True}
+
+
+@app.delete("/api/learned-variants")
+async def api_forget_learned_variants(original: Optional[str] = None):
+    return {"forgotten": coordinator.db.forget_variant_observations(original)}
 
 
 @app.get("/api/pill/status")
@@ -6315,6 +6742,13 @@ async def api_get_system_locale():
 
 @app.put("/api/settings")
 async def api_update_settings(updates: Dict[str, Any]):
+    if updates.get("dictation_cleanup", "smart") not in ("instant", "smart", "always"):
+        raise HTTPException(status_code=400, detail="Mode de nettoyage invalide.")
+    if "variant_learning" in updates and updates["variant_learning"] not in LEARNING_MODES:
+        raise HTTPException(status_code=400, detail="Mode d'apprentissage invalide.")
+    for key in ("dictation_word_confidence", "dictation_preload_ollama"):
+        if key in updates and not isinstance(updates[key], bool):
+            raise HTTPException(status_code=400, detail=f"{key} doit être un booléen.")
     # Les réglages de sécurité sont des booléens stricts ("false" en texte serait vrai).
     for key in _VAULT_PROTECTED_SETTINGS:
         if key in updates and not isinstance(updates[key], bool):
@@ -6358,8 +6792,8 @@ async def api_update_settings(updates: Dict[str, Any]):
             coordinator.recorder._recover_from_stall,
             f"Sélection microphone -> {coordinator.recorder.preferred_substring}",
         )
-    if "ollama_model" in updates:
-        coordinator.llm.warmup_ollama_async(new_settings.get("ollama_model", DEFAULT_OLLAMA_MODEL))
+    if {"ollama_model", "dictation_preload_ollama", "llm_provider", "pipeline_mode", "dictation_cleanup"} & updates.keys():
+        coordinator.llm.prepare_dictation_model(new_settings)
     if "vram_saver_mode" in updates:
         coordinator.whisper.set_vram_saver_mode(bool(new_settings.get("vram_saver_mode", True)))
     if "suite_bridge_enabled" in updates:
@@ -6671,7 +7105,7 @@ async def api_test_llm():
     dict_items = coordinator.db.list_dictionary()
     snippets = coordinator.db.list_snippets()
     profiles = coordinator.db.list_style_profiles()
-    sample = "Euh du coup on va mettre ça dans le dossier test... non attends mets-le plutôt dans le dossier principal de l'application Kaona Speech."
+    sample = "Euh du coup on va mettre ça dans le dossier test... non attends mets-le plutôt dans le dossier principal de l'application Kaolu Voice."
     out, latency_ms, prov, model, _ = await asyncio.to_thread(
         coordinator.llm.polish,
         sample,
@@ -6679,7 +7113,7 @@ async def api_test_llm():
         dict_items,
         snippets,
         profiles[0],
-        {"app_name": "Antigravity", "window_title": "Test Kaona Speech"},
+        {"app_name": "Antigravity", "window_title": "Test Kaolu Voice"},
         settings,
         api_keys,
         None,
@@ -6744,22 +7178,6 @@ async def api_whisper_unload():
     return {"ok": True, "whisper": coordinator.whisper.get_status()}
 
 
-@app.post("/api/import-wispr")
-async def api_import_wispr():
-    res = await asyncio.to_thread(import_from_wispr_flow, coordinator.db)
-    return res
-
-
-@app.get("/api/wispr-profile")
-async def api_wispr_profile():
-    # Called only when the Wispr Flow import screen is open: reading
-    # Wispr's database and looking for its process never happen at start-up.
-    res = await asyncio.to_thread(analyze_wispr_profile)
-    if isinstance(res, dict):
-        res["wispr_running"] = await asyncio.to_thread(_check_wispr_flow_running, True)
-    return res
-
-
 @app.get("/api/version")
 async def api_get_version():
     return {
@@ -6774,43 +7192,23 @@ async def api_get_version():
 
 @app.post("/api/version/check-update")
 async def api_check_update():
-    # Sync workspace project names dynamically from discovered user roots + check the OTA release manifest
-    profile_import = await asyncio.to_thread(import_from_wispr_flow, coordinator.db)
+    # Reads the OTA release manifest; on an administrator's account, also adds the names of the project folders.
     settings = coordinator.db.get_settings()
-    roots = discover_project_roots(settings.get("workspace_roots"))
-    synced_projects = 0
-    existing = {d["word"].lower() for d in coordinator.db.list_dictionary()}
-    for root_dir in roots[:4]:
-        try:
-            for sub in root_dir.iterdir():
-                if sub.is_dir() and not sub.name.startswith((".", "_")):
-                    clean_name = sub.name.strip()
-                    if clean_name.lower() not in existing and len(clean_name) >= 3:
-                        coordinator.db.upsert_dictionary_word(
-                            word=clean_name,
-                            replacement=None,
-                            category="kaona" if "kaona" in clean_name.lower() else ("uppwind" if "uppwind" in clean_name.lower() else "tech"),
-                            source="workspace_sync",
-                        )
-                        existing.add(clean_name.lower())
-                        synced_projects += 1
-        except Exception:
-            pass
-
+    is_admin = kaona_id_sync is not None and kaona_id_sync.status()["is_admin"]
+    synced_projects = add_project_names(coordinator.db, settings.get("workspace_roots")) if is_admin else 0
     ota_info = await coordinator.updater.check_for_updates(
         strict_local_only=bool(settings.get("strict_local_only", False))
     )
     msg = (
         f"Nouvelle mise à jour v{ota_info.get('latest_version')} disponible !"
         if ota_info.get("update_available")
-        else f"Kaona Flow v{KAONA_VERSION} est à jour ({ota_info.get('note') or 'Canal signé vérifié'}). Dictionnaire synchronisé ({len(coordinator.db.list_dictionary())} entrées)."
+        else f"Kaolu Voice v{KAONA_VERSION} est à jour ({ota_info.get('note') or 'Canal signé vérifié'})."
     )
     return {
         **ota_info,
         "version": KAONA_VERSION,
         "build_tag": KAONA_BUILD_TAG,
         "synced_projects": synced_projects,
-        "profile_import": profile_import,
         "dictionary_count": len(coordinator.db.list_dictionary()),
         "message": msg,
     }
@@ -6834,6 +7232,7 @@ async def api_apply_update(silent: bool = False):
 
 
 class MobileTranscribeInput(BaseModel):
+    private: bool = False  # dictated into a password field: nothing is kept here
     entry_id: Optional[str] = None
     created_at: Optional[str] = None
     timestamp_ms: Optional[int] = None
@@ -6856,6 +7255,8 @@ async def _handle_mobile_transcribe_payload(payload_dict: Dict[str, Any]) -> Dic
     Shared handler for both loopback `/api/mobile/transcribe` (port 18765) and
     `MobilePairingGateway` (TLS port 18768 on the paired private address, per-device HMAC-signed requests).
     Supports WAV/M4A/Opus/WebM base64 (`audio_wav_base64` or `audio_base64`) and `raw_text`.
+    A dictation marked `private` comes back as heard: no language model reads it, and neither its text nor its
+    audio is kept in the history, the memory or the interface.
     """
     import base64
     import secrets
@@ -6867,6 +7268,7 @@ async def _handle_mobile_transcribe_payload(payload_dict: Dict[str, Any]) -> Dic
     dict_items = coordinator.db.list_dictionary()
     snippets = coordinator.db.list_snippets()
     profiles = coordinator.db.list_style_profiles()
+    private = bool(payload_dict.get("private"))
     app_name = str(payload_dict.get("app_name") or "Mobile Keyboard")
     win_info = {"app_name": app_name, "app_exe": app_name.lower(), "window_title": app_name}
     style_prof = match_style_profile(win_info, profiles)
@@ -6913,6 +7315,17 @@ async def _handle_mobile_transcribe_payload(payload_dict: Dict[str, Any]) -> Dic
 
     if not raw_text.strip():
         return {"ok": False, "polished_text": "", "final_text": "", "raw_text": "", "reason": "empty_speech"}
+
+    if private:
+        return {
+            "ok": True,
+            "raw_text": raw_text,
+            "polished_text": raw_text,
+            "final_text": raw_text,
+            "asr_latency_ms": asr_latency_ms,
+            "llm_latency_ms": 0,
+            "total_latency_ms": int((time.perf_counter() - t0) * 1000),
+        }
 
     sel_ctx = payload_dict.get("selected_context")
     before_txt = payload_dict.get("before_text")
@@ -7034,7 +7447,7 @@ async def api_paste_text(payload: PasteTextInput):
 
 
 # ------------------------------------------------------------------
-# Pont Local « Kaona Suite Bridge » & Gouverneur VRAM GPU (/api/suite/*)
+# Pont Local « Kaolu Suite Bridge » & Gouverneur VRAM GPU (/api/suite/*)
 # ------------------------------------------------------------------
 class SuiteTranscribeInput(BaseModel):
     file_path: Optional[str] = None
@@ -7080,7 +7493,7 @@ async def api_suite_transcribe(payload: SuiteTranscribeInput, request: Request):
     caller = request.headers.get("x-kaona-app", "kaona-suite-client")
     settings = coordinator.db.get_settings()
     if not bool(settings.get("suite_bridge_enabled", True)):
-        raise HTTPException(status_code=403, detail="Le Pont Kaona Suite est désactivé dans les paramètres.")
+        raise HTTPException(status_code=403, detail="Le Pont Kaolu Suite est désactivé dans les paramètres.")
 
     dict_items = coordinator.db.list_dictionary()
     snippets = coordinator.db.list_snippets()
@@ -7132,7 +7545,7 @@ async def api_suite_transcribe(payload: SuiteTranscribeInput, request: Request):
 async def api_suite_action(payload: SuiteActionInput, request: Request):
     caller = request.headers.get("x-kaona-app", "kaona-suite-client")
     if not bool(coordinator.db.get_settings().get("suite_bridge_enabled", True)):
-        raise HTTPException(status_code=403, detail="Le Pont Kaona Suite est désactivé dans les paramètres.")
+        raise HTTPException(status_code=403, detail="Le Pont Kaolu Suite est désactivé dans les paramètres.")
     act = (payload.action or "").strip().lower()
     coordinator.suite_bridge.record_suite_call(caller, f"/api/suite/action:{act}", 0)
     if act == "start_dictation":
@@ -7259,7 +7672,7 @@ async def api_toggle_mobile_pairing_legacy(payload: MobileGatewayToggleInput):
 
 
 # ------------------------------------------------------------------
-# « Ask Kaona Memory » — Mémoire Vocale Globale Cross-Device (/api/memory/*)
+# « Ask Kaolu Memory » — Mémoire Vocale Globale Cross-Device (/api/memory/*)
 # ------------------------------------------------------------------
 class MemoryAskInput(BaseModel):
     question: str
@@ -7298,8 +7711,8 @@ async def api_memory_rebuild():
 async def api_mcp_info():
     return {
         "ok": True,
-        "server_name": "kaona-speech-mcp",
-        "http_endpoint": "http://127.0.0.1:18765/api/mcp",
+        "server_name": "kaolu-voice-mcp",
+        "http_endpoint": f"http://127.0.0.1:{engine_security.engine_port()}/api/mcp",
         "tools_count": len(MCP_TOOLS_SCHEMA),
         "tools": [
             {"name": t["name"], "description": t["description"]}
@@ -7489,14 +7902,15 @@ async def api_vault_restore(payload: VaultRestoreInput):
         raise HTTPException(status_code=400, detail=str(err))
 
 
-# Kaona ID: sign in with the Kaona account and keep the dictionary, snippets, styles, notes,
+# Kaolu Account: sign in with the Kaona account and keep the dictionary, snippets, styles, notes,
 # dictation history and LLM keys the same on every computer (engine/sync/kaona_id.py).
+kaona_id_sync = None
 try:
     from engine.sync.kaona_id import install_kaona_id
 
     kaona_id_sync = install_kaona_id(app, coordinator)
 except Exception as _kaona_id_err:  # the engine must start even if the sync cannot
-    print(f"[Kaona ID] indisponible : {_kaona_id_err}", flush=True)
+    print(f"[Kaolu Account] indisponible : {_kaona_id_err}", flush=True)
 
 
 if __name__ == "__main__":
@@ -7505,10 +7919,10 @@ if __name__ == "__main__":
     host = os.environ.get("KAONA_HOST", "127.0.0.1")
     if not engine_security.is_loopback_host(host):
         if os.environ.get("KAONA_MOBILE_TOKEN", "").strip():
-            print(f"[Kaona] Écoute réseau sur {host} : seule /api/mobile/transcribe est joignable, avec le jeton mobile.", flush=True)
+            print(f"[Kaolu Voice] Écoute réseau sur {host} : seule /api/mobile/transcribe est joignable, avec le jeton mobile.", flush=True)
         else:
-            print(f"[Kaona] Écoute réseau sur {host} sans KAONA_MOBILE_TOKEN : toute requête réseau sera refusée.", flush=True)
-    port = int(os.environ.get("KAONA_PORT", "18765"))
+            print(f"[Kaolu Voice] Écoute réseau sur {host} sans KAONA_MOBILE_TOKEN : toute requête réseau sera refusée.", flush=True)
+    port = engine_security.engine_port()
     # Bail out BEFORE uvicorn runs the lifespan: startup() installs the global keyboard hook,
     # and a duplicate engine that dies on "port in use" would leave that hook orphaned.
     import socket
@@ -7518,7 +7932,7 @@ if __name__ == "__main__":
     try:
         probe.bind((host, port))
     except OSError:
-        print(f"[Kaona] Port {port} already in use: another engine is running, exiting.", flush=True)
+        print(f"[Kaolu Voice] Port {port} already in use: another engine is running, exiting.", flush=True)
         sys.exit(0)
     finally:
         probe.close()

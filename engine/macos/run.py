@@ -1,4 +1,4 @@
-"""Starts the Kaona Speech engine on macOS.
+"""Starts the Kaolu Voice engine on macOS.
 
     engine/.venv/bin/python -m engine.macos.run
 
@@ -20,15 +20,13 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 # Models (Whisper, Hugging Face cache) live outside the app, in the user's Library.
-SUPPORT_DIR = Path.home() / "Library" / "Application Support" / "KaonaSpeech"
+from engine.app_paths import vault_dir  # noqa: E402
+
+SUPPORT_DIR = vault_dir()
 SUPPORT_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("HF_HOME", str(SUPPORT_DIR / "hf"))
-# storage/db.py puts its key vault under %LOCALAPPDATA%\KaonaSpeech: on the Mac, Application Support.
+# storage/db.py puts its key vault under %LOCALAPPDATA%\KaoluVoice: on the Mac, Application Support.
 os.environ.setdefault("LOCALAPPDATA", str(SUPPORT_DIR.parent))
-
-KEYCHAIN_SERVICE = "Kaona Speech"
-KEYCHAIN_ACCOUNT = "api-keys"
-KEYCHAIN_MARK = b"keychain:v1"
 
 
 def _use_keychain_for_api_keys() -> None:
@@ -200,7 +198,7 @@ def _patch_coordinator(main_mod) -> None:
                  "reload_pill_window_win32", "set_pill_focusable_win32", "get_pill_status_win32"):
         setattr(cls, name, ok)
 
-    # "Open at login": LaunchAgents/com.kaona.speech.plist passes `--silent` so Kaona Speech starts
+    # "Open at login": LaunchAgents/com.kaolu.voice.plist passes `--silent` so Kaolu Voice starts
     # discreetly in the menu bar without popping up the Dashboard window; also clean up any legacy
     # non-silent System Events Login Item.
     def _login_item(enable: bool) -> bool:
@@ -208,7 +206,7 @@ def _patch_coordinator(main_mod) -> None:
         ok_res = main_mod._sync_os_startup_entry(enable)
         try:
             subprocess.run(
-                ["osascript", "-e", 'tell application "System Events" to delete (every login item whose name is "Kaona Speech")'],
+                ["osascript", "-e", 'tell application "System Events" to delete (every login item whose name is "Kaona Speech" or name is "Kao Speak" or name is "Kaolu Voice")'],
                 capture_output=True,
                 timeout=4,
             )
@@ -280,7 +278,8 @@ def main() -> None:
     import uvicorn
 
     host = os.environ.get("KAONA_HOST", "127.0.0.1")
-    port = int(os.environ.get("KAONA_PORT", "18765"))
+    from engine.security import engine_port
+    port = engine_port()
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     # Like uvicorn: on macOS, half-closed connections left by the previous engine would
     # otherwise block the port although nothing listens on it any more.
@@ -288,7 +287,7 @@ def main() -> None:
     try:
         probe.bind((host, port))
     except OSError:
-        print(f"[Kaona] Port {port} already in use: another engine is running, exiting.", flush=True)
+        print(f"[Kaolu Voice] Port {port} already in use: another engine is running, exiting.", flush=True)
         sys.exit(0)
     finally:
         probe.close()

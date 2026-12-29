@@ -1,12 +1,12 @@
 #!/bin/bash
-# Builds the standalone Ubuntu / Linux release of Kaona Speech (x86_64 or arm64):
-#   - `dist-release/Kaona-Speech-<version>-linux-<arch>.deb` (Ubuntu 22.04 / 24.04+ native Debian package)
-#   - `dist-release/Kaona-Speech-<version>-linux-<arch>.tar.gz` (portable archive)
-#   - `dist-release/Kaona-Speech-<version>-linux-<arch>.deb.sha256`
+# Builds the standalone Ubuntu / Linux release of Kaolu Voice (x86_64 or arm64):
+#   - `dist-release/Kaolu-Voice-<version>-linux-<arch>.deb` (Ubuntu 22.04 / 24.04+ native Debian package)
+#   - `dist-release/Kaolu-Voice-<version>-linux-<arch>.tar.gz` (portable archive)
+#   - `dist-release/Kaolu-Voice-<version>-linux-<arch>.deb.sha256`
 #
 # Mirrors `apps/macos/build_full_app.sh` and `installer/build_win_release.ps1`:
 # bundles the Electron dashboard + Floating Pill (`apps/desktop`), the Python engine (`engine/`
-# driven by `engine/linux/run.py`), and `uv` so the first launch creates `~/.local/share/kaona-speech/runtime`
+# driven by `engine/linux/run.py`), and `uv` so the first launch creates `~/.local/share/kaolu-voice/runtime`
 # automatically with zero system Python pollution.
 #
 # Usage on Ubuntu:
@@ -27,7 +27,7 @@ UV_VERSION="0.11.7"
 local_env() { [ -f "$ROOT/apps/desktop/.env.local" ] || return 0; sed -n "s/^$1=//p" "$ROOT/apps/desktop/.env.local" | tail -1 | tr -d '\r'; }
 DEB_CONTACT="${KAONA_CONTACT_EMAIL:-$(local_env KAONA_CONTACT_EMAIL)}"
 DEB_SITE="${VITE_KAONA_RELAY_URL:-$(local_env VITE_KAONA_RELAY_URL)}"
-DEB_MAINTAINER="Kaona Studio${DEB_CONTACT:+ <$DEB_CONTACT>}"
+DEB_MAINTAINER="Kaolu Suite${DEB_CONTACT:+ <$DEB_CONTACT>}"
 DEB_HOMEPAGE_LINE="${DEB_SITE:+Homepage: $DEB_SITE
 }"
 if [ ! -x "$UV" ] || ! "$UV" --version | grep -q "^uv $UV_VERSION\( \|$\)"; then
@@ -64,14 +64,14 @@ DESK="$ROOT/apps/desktop"
 
 OUT_DIR="$ROOT/dist-release"
 STAGE="$ROOT/dist-release/.linux-stage"
-OPT_APP="$STAGE/pkg/opt/Kaona Speech"
+OPT_APP="$STAGE/pkg/opt/Kaolu Voice"
 rm -rf "$STAGE"
 mkdir -p "$OUT_DIR" "$OPT_APP/resources/app" "$OPT_APP/resources/bin"
 
 echo "2/4 Assemblage du runtime Electron Linux + moteur Python + uv…"
 cp -R "$DESK/node_modules/electron/dist/"* "$OPT_APP/"
-mv "$OPT_APP/electron" "$OPT_APP/kaona-speech"
-chmod 755 "$OPT_APP/kaona-speech"
+mv "$OPT_APP/electron" "$OPT_APP/kaolu-voice"
+chmod 755 "$OPT_APP/kaolu-voice"
 if [ -f "$OPT_APP/chrome-sandbox" ]; then
   chmod 4755 "$OPT_APP/chrome-sandbox" || true
 fi
@@ -83,8 +83,8 @@ rm -f "$OPT_APP/resources/default_app.asar"
 # resources/app -> resources/app.asar, then the Electron fuses (same as Windows,
 # apps/desktop/scripts/pack-app.mjs). Not yet run on a Linux machine: test the .deb before
 # publishing it.
-(cd "$DESK" && node scripts/pack-app.mjs pack "$OPT_APP/resources" "$OPT_APP/kaona-speech" \
-  && node scripts/pack-app.mjs verify "$OPT_APP/resources" "$OPT_APP/kaona-speech")
+(cd "$DESK" && node scripts/pack-app.mjs pack "$OPT_APP/resources" "$OPT_APP/kaolu-voice" \
+  && node scripts/pack-app.mjs verify "$OPT_APP/resources" "$OPT_APP/kaolu-voice")
 
 # Mêmes exclusions que apps/macos/build_full_app.sh, sauf /win32 (le moteur Linux
 # importe engine.win32). Un .env, une base ou les tests oubliés dans engine/ ne partent pas dans le
@@ -116,18 +116,18 @@ mkdir -p \
   "$PKG_ROOT/usr/share/applications" \
   "$PKG_ROOT/usr/share/icons/hicolor/512x512/apps"
 
-ln -sf "/opt/Kaona Speech/kaona-speech" "$PKG_ROOT/usr/bin/kaona-speech"
+ln -sf "/opt/Kaolu Voice/kaolu-voice" "$PKG_ROOT/usr/bin/kaolu-voice"
 # electron/icon.png is 512 × 512: in the 256x256 folder the desktop scaled it wrongly.
-cp "$DESK/electron/icon.png" "$PKG_ROOT/usr/share/icons/hicolor/512x512/apps/kaona-speech.png"
+cp "$DESK/electron/icon.png" "$PKG_ROOT/usr/share/icons/hicolor/512x512/apps/kaolu-voice.png"
 
 # La mise à jour n'est jamais installée par « pkexec dpkg -i <fichier du compte> ».
 # pkexec ne lance que cet assistant root, qui copie le .deb dans un dossier root, revérifie
 # SHA-256 et signature Ed25519 sur la copie, puis appelle dpkg. Il charge update_signature.py
 # depuis son propre dossier (root, 0755), jamais depuis le moteur qui tourne depuis le compte.
 # La règle polkit donne à l'invite un message explicite au lieu de « exécuter dpkg ».
-install -d -m 0755 "$PKG_ROOT/usr/lib/kaona-speech" "$PKG_ROOT/usr/share/polkit-1/actions"
-install -m 0755 "$ROOT/installer/linux/install-update.py" "$PKG_ROOT/usr/lib/kaona-speech/install-update"
-install -m 0644 "$ROOT/engine/update_signature.py" "$PKG_ROOT/usr/lib/kaona-speech/update_signature.py"
+install -d -m 0755 "$PKG_ROOT/usr/lib/kaolu-voice" "$PKG_ROOT/usr/share/polkit-1/actions"
+install -m 0755 "$ROOT/installer/linux/install-update.py" "$PKG_ROOT/usr/lib/kaolu-voice/install-update"
+install -m 0644 "$ROOT/engine/update_signature.py" "$PKG_ROOT/usr/lib/kaolu-voice/update_signature.py"
 install -m 0644 "$ROOT/installer/linux/fr.lucasmoreau.kaonaspeech.policy"   "$PKG_ROOT/usr/share/polkit-1/actions/fr.lucasmoreau.kaonaspeech.policy"
 
 # Le paquet n'installe plus de règle udev. L'ancienne règle
@@ -139,17 +139,17 @@ install -m 0644 "$ROOT/installer/linux/fr.lucasmoreau.kaonaspeech.policy"   "$PK
 # (engine/linux/portal_shortcuts.py, APP_ID) : sans lui, le bureau refuse les raccourcis globaux.
 cat > "$PKG_ROOT/usr/share/applications/fr.lucasmoreau.kaonaspeech.desktop" <<'EOF'
 [Desktop Entry]
-Name=Kaona Flow
+Name=Kaolu Voice
 Comment=Hybrid AI Voice Dictation, Live Floating Pill & Conference Transcription
-Exec="/opt/Kaona Speech/kaona-speech" -- %U
-Icon=kaona-speech
+Exec="/opt/Kaolu Voice/kaolu-voice" -- %U
+Icon=kaolu-voice
 Terminal=false
 Type=Application
 Categories=Utility;AudioVideo;Office;Development;
-MimeType=x-scheme-handler/kaonaspeech;
-StartupWMClass=Kaona Speech
+MimeType=x-scheme-handler/kaonaspeech;x-scheme-handler/kaoluvoice;
+StartupWMClass=Kaolu Voice
 StartupNotify=true
-Keywords=dictation;whisper;voice;speech;transcription;kaona;
+Keywords=dictation;whisper;voice;speech;transcription;kaolu;
 EOF
 
 INSTALLED_KB="$(du -sk "$OPT_APP" | awk '{print $1}')"
@@ -157,21 +157,25 @@ INSTALLED_KB="$(du -sk "$OPT_APP" | awk '{print $1}')"
 #  - libportaudio2: the engine imports sounddevice at start (engine/audio/recorder.py), and on
 #    Linux its wheel does not carry PortAudio;
 #  - libgbm1: Chromium's GPU buffers (Electron);
-#  - python3: runs /usr/lib/kaona-speech/install-update, the root helper of updates;
+#  - python3: runs /usr/lib/kaolu-voice/install-update, the root helper of updates;
 #    pkexec (Recommends) starts it; without pkexec the app shows the .deb to install by hand;
+#  - ca-certificates: the certificates HTTPS is checked against;
 #  - gcc, libc6-dev, linux-libc-dev: evdev is locked as a source package (one hash in
 #    engine/linux/requirements.lock.txt), compiled by uv at the engine's first install.
 cat > "$PKG_ROOT/DEBIAN/control" <<EOF
-Package: kaona-speech
+Package: kaolu-voice
 Version: ${VERSION}
 Section: utils
+Conflicts: kaona-speech, kao-speak
+Replaces: kaona-speech, kao-speak
+Provides: kaona-speech
 Priority: optional
 Architecture: ${DEB_ARCH}
 Installed-Size: ${INSTALLED_KB}
-Depends: libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, libgbm1, xdg-utils, libatspi2.0-0, libasound2t64 | libasound2, libportaudio2, pulseaudio-utils, python3, gcc, libc6-dev, linux-libc-dev
+Depends: libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, libgbm1, xdg-utils, libatspi2.0-0, libasound2t64 | libasound2, libportaudio2, pulseaudio-utils, python3, ca-certificates, gcc, libc6-dev, linux-libc-dev
 Recommends: pkexec | policykit-1, wl-clipboard, wtype, ydotool, xclip, xdotool, wmctrl, grim, tesseract-ocr, tesseract-ocr-fra
 Maintainer: ${DEB_MAINTAINER}
-${DEB_HOMEPAGE_LINE}Description: Kaona Flow — Hybrid Local GPU/CPU & AI Voice Dictation for Ubuntu
+${DEB_HOMEPAGE_LINE}Description: Kaolu Voice — Hybrid Local GPU/CPU & AI Voice Dictation for Ubuntu
  Instant push-to-talk and hands-free voice dictation in any Wayland or X11 app,
  live floating glass pill, per-app tone & language profiles, personal dictionary
  auto-learn, and PipeWire system-audio Conference Mode.
@@ -180,9 +184,9 @@ EOF
 cat > "$PKG_ROOT/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
-if [ -f "/opt/Kaona Speech/chrome-sandbox" ]; then
-  chown root:root "/opt/Kaona Speech/chrome-sandbox" 2>/dev/null || true
-  chmod 4755 "/opt/Kaona Speech/chrome-sandbox" 2>/dev/null || true
+if [ -f "/opt/Kaolu Voice/chrome-sandbox" ]; then
+  chown root:root "/opt/Kaolu Voice/chrome-sandbox" 2>/dev/null || true
+  chmod 4755 "/opt/Kaolu Voice/chrome-sandbox" 2>/dev/null || true
 fi
 # Une ancienne version installait 70-kaona-speech-input.rules. dpkg l'a retiré à la
 # mise à jour ; on recharge udev pour que les périphériques soient réévalués sans cette règle.
@@ -216,8 +220,8 @@ exit 0
 EOF
 chmod 755 "$PKG_ROOT/DEBIAN/postrm"
 
-DEB_NAME="Kaona-Speech-${VERSION}-linux-${PLAT_ARCH}.deb"
-TAR_NAME="Kaona-Speech-${VERSION}-linux-${PLAT_ARCH}.tar.gz"
+DEB_NAME="Kaolu-Voice-${VERSION}-linux-${PLAT_ARCH}.deb"
+TAR_NAME="Kaolu-Voice-${VERSION}-linux-${PLAT_ARCH}.tar.gz"
 # cp -R et rsync -a gardent les droits de la machine de build ; --root-owner-group
 # donne root mais ne retire pas l'écriture du groupe ou des autres. Rien du paquet n'est
 # modifiable par un autre compte que root (chrome-sandbox garde son bit setuid).
@@ -225,7 +229,7 @@ chmod -R go-w "$PKG_ROOT"
 dpkg-deb --build --root-owner-group "$PKG_ROOT" "$OUT_DIR/$DEB_NAME"
 
 echo "4/4 Création de l'archive portable (.tar.gz) & empreintes SHA-256…"
-tar -C "$STAGE/pkg/opt" -czf "$OUT_DIR/$TAR_NAME" "Kaona Speech"
+tar -C "$STAGE/pkg/opt" -czf "$OUT_DIR/$TAR_NAME" "Kaolu Voice"
 (cd "$OUT_DIR" && sha256sum "$DEB_NAME" > "${DEB_NAME}.sha256" && sha256sum "$TAR_NAME" > "${TAR_NAME}.sha256")
 rm -rf "$STAGE"
 

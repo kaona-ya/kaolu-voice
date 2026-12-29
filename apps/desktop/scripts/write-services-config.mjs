@@ -2,7 +2,7 @@
 // (electron/services.local.json, engine/services.local.json: ignored by git, packed with the build).
 // Values come from the environment, then from the ignored apps/desktop/.env.local:
 //   VITE_KAONA_API_URL    account and update server
-//   VITE_KAONA_RELAY_URL  share relay
+//   VITE_KAONA_RELAY_URL  bug-report relay
 //   KAONA_SITE_URL        public site
 // Without a value the file holds {} and the matching features report "service not configured".
 // `npm run build`, `npm start` and `npm run dev` run it first.

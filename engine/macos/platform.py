@@ -70,8 +70,8 @@ def get_active_window_info() -> Dict[str, Any]:
             friendly = "Uppwind"
         elif "pogosphere" in title_low:
             friendly = "Pogosphere"
-        elif "kaona" in title_low:
-            friendly = "Kaona"
+        elif "kaolu voice" in title_low or "kaona" in title_low:
+            friendly = "Kaolu Voice"
         elif "gmail" in title_low or "mail" in title_low:
             friendly = "Gmail"
         elif "discord" in title_low:
@@ -99,7 +99,7 @@ def is_cursor_in_editable_text_field(
 ) -> bool:
     if win_info:
         t_low = str(win_info.get("window_title") or "").lower()
-        if "kaonaspeechpilloverlay" in t_low or "kaonaspeechvisionoverlay" in t_low:
+        if "kaoluvoicepilloverlay" in t_low or "kaoluvoicevisionoverlay" in t_low:
             return False
     role = ax.focused_role()
     # Apps that expose no AX role (some Electron/Java apps): assume a text field, as Windows does.
@@ -111,6 +111,13 @@ def try_read_uia_selection_and_context(win_info: Optional[Dict[str, Any]] = None
         return ax.selection_and_context()
     except Exception:
         return {"selected_text": None, "before_text": None, "after_text": None, "surrounding_text": None}
+
+
+def focused_field_is_password(win_info: Optional[Dict[str, Any]] = None, ask_browsers: bool = True) -> Optional[bool]:
+    try:
+        return ax.focused_field_is_password()
+    except Exception:
+        return False
 
 
 def extract_window_ax_context(hwnd: Optional[int] = None, max_ms: int = 40) -> List[str]:
@@ -334,12 +341,14 @@ def inject_text_at_cursor(
     custom_proper_nouns: Optional[Set[str]] = None,
     is_command_replacement: bool = False,
     reselect_after_paste: bool = False,
+    private: bool = False,
 ) -> str:
-    """Pastes `text` at the caret with ⌘V, then restores the previous pasteboard."""
+    """Pastes `text` at the caret with ⌘V, then restores the previous pasteboard.
+    `private`: pasted as it is, and neither this module nor the pasteboard keeps it."""
     if not text:
         return ""
     pasted = text
-    if _format_for_cursor is not None and not is_command_replacement:
+    if _format_for_cursor is not None and not is_command_replacement and not private:
         try:
             pasted = _format_for_cursor(text, before_text, after_text, custom_proper_nouns)
         except Exception:
@@ -347,7 +356,7 @@ def inject_text_at_cursor(
     if target_hwnd and target_hwnd != ax.frontmost_app()["pid"]:
         keys.activate_pid(target_hwnd)
     old_snap = keys.snapshot_pasteboard()
-    keys.set_clipboard(pasted)
+    keys.set_clipboard(pasted, private=private)
     paste_cc = keys.clipboard_change_count()
     time.sleep(0.02)
     keys.command_v()
@@ -356,12 +365,14 @@ def inject_text_at_cursor(
         select_left_chars(len(pasted))
 
     _mac_last_injection["pid"] = int(target_hwnd or ax.frontmost_app().get("pid") or 0)
-    _mac_last_injection["text"] = pasted
-    _mac_last_injection["timestamp"] = time.perf_counter()
+    _mac_last_injection["text"] = "" if private else pasted
+    _mac_last_injection["timestamp"] = 0.0 if private else time.perf_counter()
 
     def _restore() -> None:
         time.sleep(0.45)
         keys.restore_pasteboard(old_snap, expected_change_count=paste_cc)
+        if private and keys.clipboard_change_count() == paste_cc:
+            keys.set_clipboard("")
 
     threading.Thread(target=_restore, daemon=True, name="MacClipRestore").start()
 

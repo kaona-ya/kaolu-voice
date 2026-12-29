@@ -35,14 +35,14 @@ RFC8032 = [
     ),
 ]
 
-# Made by Node.js crypto.sign (Ed25519) with a throwaway key, in the Kaona Flow format.
+# Made by Node.js crypto.sign (Ed25519) with a throwaway key, in the Kaolu Voice format.
 NODE_KEY = "3ccf0cce3abadffa83ad5e61ab1d54c4ddc110c4616fb8834e18a5f37b886f14"
 NODE_SIGS = [
     ("2.4.3", "0" * 64, "f42115c3adc8eaac6eb1fb89da4b08e7b34cbdf0d5da1f29d96979f7d4206ea61ba2c0d52634b5ebb540d2753e91c3497dc5ed2f26e6c53520ea4eeea4167b00"),
     ("10.20.30", "f" * 64, "5105432281fd0f73efc7add27ac6faffd5b059f96e9b320cc4004a6e48e05535f04ece007d9eaff1bd3de77a124f1fe4517e6ea98a6f165ab4bb0d49f53be204"),
 ]
 
-GOOD_URL = "https://api.example.com/v1/updates/speech/files/Kaona-Flow-Setup-2.4.3.exe"
+GOOD_URL = "https://api.example.com/v1/updates/speech/files/Kaolu-Voice-Setup-2.4.3.exe"
 
 # v3: made by Node.js crypto.sign with another throwaway key (not the suite key),
 # version 2.4.3, SHA-256 of b"installer". Same vectors in apps/desktop/scripts/check-updates.mjs.
@@ -275,7 +275,7 @@ class UpdaterDownloadTests(unittest.TestCase):
         self.assertTrue(res["ok"], res)
         # Saved under the extension of this OS (updater.download_update): .exe, .dmg or .deb.
         ext = {"win32": ".exe", "darwin": ".dmg"}.get(sys.platform, ".deb")
-        self.assertEqual(left, [f"KaonaSpeech-Setup-2.4.3{ext}"])
+        self.assertEqual(left, [f"KaoluVoice-Setup-2.4.3{ext}"])
 
     def _run_v3(self, files, plat="linux-x86_64", min_version=2):
         """The real verifiers, with the throwaway key of the v3 vectors, on a machine of `plat`."""
@@ -327,7 +327,7 @@ class UpdaterDownloadTests(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertIn("pas plus récente", res["error"])
         self.assertEqual(seen, [])
-        bad = "https://github.com/a/Kaona-Flow-Setup-2.4.3.exe"
+        bad = "https://github.com/a/Kaolu-Voice-Setup-2.4.3.exe"
         res, _, seen = self._run({bad: b"x"}, url=bad)
         self.assertFalse(res["ok"])
         self.assertEqual(seen, [])

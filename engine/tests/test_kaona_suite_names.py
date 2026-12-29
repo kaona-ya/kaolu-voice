@@ -4,8 +4,12 @@ import unittest
 
 from engine.brain.lexicon import lexicon_engine
 
-SUITE = ["Kaona Studio", "Kaona Frame", "Kaona Flow", "Kaona Files", "Kaona Lens", "Kaona Player",
-         "Kaona Capture", "Kaona Wheel", "Kaona Clipboard", "Kaona Darkroom", "Kaona Sample", "Kaona Video"]
+SUITE = ["Kaolu Suite", "Kaolu Lab", "Kaolu Voice", "Kaolu Files", "Kaolu Cam", "Kaolu Player",
+         "Kaolu Capture", "Kaolu Ring", "Kaolu Clipboard", "Kaolu Account", "Kaolu ID"]
+FORMER = {"Kaona Flow": "Kaolu Voice", "Kaona Speech": "Kaolu Voice", "Kaona Studio": "Kaolu Suite", "Kaona OS": "Kaolu Suite",
+          "Kaona Frame": "Kaolu Lab", "Kaona Darkroom": "Kaolu Lab", "Kaona Lens": "Kaolu Cam", "Kaona Player": "Kaolu Player",
+          "Kaona Files": "Kaolu Files", "Kaona Capture": "Kaolu Capture", "Kaona Wheel": "Kaolu Ring",
+          "Kao Clip": "Kaolu Capture", "Kao Wheel": "Kaolu Ring", "Kaolu Clip": "Kaolu Capture", "Kaolu Wheel": "Kaolu Ring"}
 
 
 def fix(text: str) -> str:
@@ -19,17 +23,37 @@ class SuiteNamesTests(unittest.TestCase):
             self.assertEqual(fix(f"ouvre {name} maintenant"), f"ouvre {name} maintenant")
 
     def test_files_never_becomes_lens_and_back(self):
-        self.assertEqual(fix("dans Kaona Files je range le PDF"), "dans Kaona Files je range le PDF")
-        self.assertEqual(fix("Kaona Lens et Kaona Files"), "Kaona Lens et Kaona Files")
-        self.assertEqual(fix("kaona files"), "Kaona Files")
+        self.assertEqual(fix("dans Kaolu Files je range le PDF"), "dans Kaolu Files je range le PDF")
+        self.assertEqual(fix("Kaolu Cam et Kaolu Files"), "Kaolu Cam et Kaolu Files")
+        self.assertEqual(fix("kaona files"), "Kaolu Files")
         self.assertNotIn("Lens", fix("kaona files"))
         self.assertNotIn("Files", fix("kaona lens"))
 
+    def test_former_names_give_the_current_ones(self):
+        for former, name in FORMER.items():
+            self.assertEqual(fix(former), name)
+            self.assertEqual(fix(f"ouvre {former} maintenant"), f"ouvre {name} maintenant")
+
+    def test_other_words_after_the_brand_are_kept(self):
+        for text in ("Kao Corporation", "la marque Kao est connue", "Kaolu Rien", "Kaolu est prêt", "ce que Kaolu voit", "Kaolu Lac", "Kaona, ouvre la porte", "Kaonaya"):
+            self.assertEqual(fix(text), text)
+
+    def test_misheard_brand_and_names_of_the_previous_suite(self):
+        for heard, name in {"Kaolou Voice": "Kaolu Voice", "caolu player": "Kaolu Player", "Kao lu Cam": "Kaolu Cam",
+                            "Kao Speak": "Kaolu Voice", "Kao Lens": "Kaolu Cam", "Kao Lab": "Kaolu Lab",
+                            "Kaona Voice": "Kaolu Voice"}.items():
+            self.assertEqual(fix(heard), name)
+
     def test_wheel_is_not_reel(self):
-        self.assertEqual(fix("Kaona Wheel"), "Kaona Wheel")
+        self.assertEqual(fix("Kaolu Wheel"), "Kaolu Ring")
+
+    def test_everyday_words_are_not_the_apps(self):
+        for text in ("Kaolu n'entend rien", "avec Kaolu rien ne change", "un clip pour Kaolu", "la capture est floue",
+                     "tourne la molette, the wheel", "Kaolu Clipboard"):
+            self.assertEqual(fix(text), text)
 
     def test_misheard_flow_still_snaps(self):
-        self.assertEqual(fix("Kaona Flot"), "Kaona Flow")
+        self.assertEqual(fix("Kaona Flot"), "Kaolu Voice")
 
 
 if __name__ == "__main__":

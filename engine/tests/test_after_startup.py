@@ -1,6 +1,6 @@
 """Automatic network work starts once the app has opened, within 30 seconds.
 
-The Kaona ID sync of an already signed-in session waits a short delay before its first request,
+The Kaolu Account sync of an already signed-in session waits a short delay before its first request,
 then keeps its usual rhythm; signing in (wake) still goes out at once. Strict local mode stays
 without any request.
 """

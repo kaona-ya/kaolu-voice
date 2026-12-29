@@ -1,49 +1,23 @@
-// Kaona Clipboard — Universal LAN Hub + Cloud Share Links (<relay>/s/<slug>)
-// Supports Images, Videos, Text Notes & Arbitrary Files across PC, Phone (Kaona Lens / Mobile Share) & Web.
-// In Kaona Flow, items between computers go through kaona-lan/1 (flow-lan.cjs): this hub serves the
-// phone's QR drop page, the LAN item links (/s/, /raw/) and the relay polling.
+// Kaolu Clipboard: the items kept on this computer (images, videos, texts, files) and, while sharing is
+// on, the phone's QR drop page and the item links (/s/, /raw/), on the local network only. Items between
+// computers go through kaona-lan/1 (flow-lan.cjs). Nothing here goes to the Internet.
 
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const http = require("http");
 const crypto = require("crypto");
+const BRAND = require("./brand.json");
 const { generateQrSvg } = require("./qr-svg.cjs");
-const { afterStartup, CLIPBOARD_POLL_AFTER_MS } = require("./after-startup.cjs");
+const { createPhoneDrop } = require("./phone-drop.cjs");
+const { createHubListeners } = require("./hub-listeners.cjs");
+const lanInterfaces = require("./lan/interfaces.cjs");
 
-// The share relay of the build ("" when none is configured: no cloud link, no relay request).
-const PUBLIC_SHARE_DOMAIN = require("./services.cjs").relayBase();
-
-let lanServer = null;
-let lanHttpPort = 18770;
-// Secret part of the QR-code drop URL: whoever scanned the QR shown on this screen may drop.
-let lanDropToken = crypto.randomBytes(16).toString("hex");
-let cloudPollInterval = null;
-let cancelCloudPollStart = null;
-let isSyncingCloud = false;
+const LAN_PORTS = Array.from({ length: 10 }, (_, i) => 18770 + i);
+const lanHub = createHubListeners();
+// The phone's page: whoever scanned the QR code shown on this screen may ask to send an item.
+const phoneDrop = createPhoneDrop();
 let onExternalItemReceivedCb = null;
 let cachedDeps = null;
-
-function getLocalLanIpv4() {
-  try {
-    const nets = os.networkInterfaces();
-    const candidates = [];
-    for (const [name, list] of Object.entries(nets)) {
-      if (!Array.isArray(list)) continue;
-      if (/vethernet|wsl|docker|vmware|virtualbox|loopback|tailscale/i.test(name)) continue;
-      for (const iface of list) {
-        if (iface.family === "IPv4" && !iface.internal && iface.address) {
-          candidates.push(iface.address);
-        }
-      }
-    }
-    const preferred =
-      candidates.find((ip) => ip.startsWith("192.168.") || ip.startsWith("10.")) ||
-      candidates[0];
-    if (preferred) return preferred;
-  } catch {}
-  return "127.0.0.1";
-}
 
 function resolveKaonaSharedRoot(appDataFallbackDir, platformOverride = process.platform, envOverride = process.env, homeOverride = null) {
   if (appDataFallbackDir) return appDataFallbackDir;
@@ -82,10 +56,27 @@ function loadItems(appDataFallbackDir) {
   }
 }
 
+const MAX_ITEMS = 300;
+
+/** Deletes the copy of an item that left the history: only a file of the clipboard's own folder. */
+function dropBlob(item, appDataFallbackDir) {
+  if (!item || !item.filePath) return;
+  const inside = path.relative(path.join(getSharedClipboardDir(appDataFallbackDir), "blobs"), String(item.filePath));
+  if (!inside || inside.startsWith("..") || path.isAbsolute(inside)) return;
+  try {
+    fs.unlinkSync(item.filePath);
+  } catch {}
+}
+
 function saveItems(items, appDataFallbackDir) {
   const p = getIndexPath(appDataFallbackDir);
-  const trimmed = (Array.isArray(items) ? items : []).slice(0, 300);
+  const all = Array.isArray(items) ? items : [];
+  // The oldest ones leave, never a pinned item.
+  let room = MAX_ITEMS - all.filter((x) => x && x.pinned).length;
+  const trimmed = all.filter((x) => x && (x.pinned || room-- > 0));
   fs.writeFileSync(p, JSON.stringify(trimmed, null, 2), "utf8");
+  const kept = new Set(trimmed.map((x) => x.filePath));
+  for (const x of all) if (x && !trimmed.includes(x) && !kept.has(x.filePath)) dropBlob(x, appDataFallbackDir);
   return trimmed;
 }
 
@@ -110,32 +101,13 @@ function guessMimeType(ext = "") {
   return map[low] || "application/octet-stream";
 }
 
-// LAN links (`/s/<slug>`, `/raw/<slug>`) are guessable unless the slug is long: items from
-// before 1.7.4 (8 hex chars) and relay imports (10) are not served on the LAN at all.
+// LAN links (`/s/<slug>`, `/raw/<slug>`) are guessable unless the slug is long: older items
+// (8 or 10 characters) are not served at all.
 const LAN_SERVABLE_SLUG_RE = /^[A-Za-z0-9-]{16,64}$/;
 const EXPIRY_MS = { "24h": 24 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3 };
 
-const SHARE_EXPIRIES = ["24h", "7d", "30d", "forever"];
-
-/** An ISO date the relay sent, or undefined. */
-function validExpiresAt(v) {
-  return typeof v === "string" && v.length <= 40 && Number.isFinite(Date.parse(v)) ? v : undefined;
-}
-
-/**
- * The expiry the relay really gave a share: since relay PR #16 (kaona-capture d248a9e) it stores
- * "forever" as "30d" and answers the real value (`expiresIn`, `expiresAt`). An older relay that
- * answers nothing keeps the expiry that was asked for. Same as kaona-capture 87b2e7c.
- */
-function relayExpiry(data, requested) {
-  const expiresIn = SHARE_EXPIRIES.includes(data && data.expiresIn) ? data.expiresIn : requested;
-  return { expiresIn, expiresAt: validExpiresAt(data && data.expiresAt) };
-}
-
 function isItemExpired(item, now = Date.now()) {
   if (!item) return false;
-  const at = Date.parse(item.expiresAt || "");
-  if (Number.isFinite(at)) return now > at;
   if (item.expiresIn === "forever") return false;
   const created = Date.parse(item.createdAt || "");
   if (!Number.isFinite(created)) return true;
@@ -148,188 +120,13 @@ function findLanServableItem(items, slug) {
   return item && !isItemExpired(item) ? item : null;
 }
 
-function makeShortSlug(id) {
-  const parts = String(id || "").split("_");
-  return parts[parts.length - 1] || crypto.randomBytes(4).toString("hex");
-}
-
-// ─── The relay and the Kaona ID session ───
-// The relay (relay-server/) never receives the Kaona ID session: it opens the whole account, and
-// the relay is another server. A share carries the sync key, which names the vault, and, when the
-// app is signed in to Kaona ID, a relay token: kaona-api (POST /v1/clipboard/token) signs it for
-// the relay alone, for 15 minutes, with a derived account id. The relay links the vault to that
-// account and counts its quotas there. Without an account the relay takes nothing from a new
-// vault: links stay on the local network.
-
-// Largest file sent to the relay (its MAX_UPLOAD_MB, 20 MB by default): a bigger one keeps its
-// local network link. Files already on the relay are fetched up to RELAY_MAX_DOWNLOAD_BYTES.
-const RELAY_MAX_FILE_BYTES = 20 * 1024 * 1024;
-const RELAY_MAX_DOWNLOAD_BYTES = 40 * 1024 * 1024;
-const RELAY_MIN_KEY_CHARS = 32;
-const RELAY_TOKEN_RE = /^kcr1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-// After a failed request to kaona-api (offline, older kaona-api, relay not configured), wait this
-// long before asking again: the relay is polled every 9 seconds.
-const RELAY_TOKEN_RETRY_MS = 5 * 60 * 1000;
-// How often a vault the relay says is due for a proof is linked again (one read with the token).
-const RELAY_PROOF_EVERY_MS = 10 * 60 * 1000;
-
-/**
- * Default source of relay tokens: this app's own Kaona ID session (kaona-id.cjs), sent to
- * kaona-api only, at the address kaona-id.cjs uses (never one stored in the settings). Null when
- * nobody is signed in; `{ retryLater: true }` when kaona-api did not give one.
- */
-async function defaultRelayTokenSource() {
-  let kid;
-  try {
-    kid = require("./kaona-id.cjs");
-  } catch {
-    // Kaona Flow: no kaona-id.cjs here (Kaona ID lives in the engine). Until clipboard-hub.cjs sets
-    // a source with setRelayTokenSource, shares carry the sync key alone.
-    return null;
-  }
-  if (!kid.status().connected) return null;
-  const session = await kid.token();
-  if (!session) return null;
-  // A refusal here is never passed on to kaona-id.cjs: it must not close the session.
-  const res = await fetch(`${kid.apiBase(process.env.KAONA_API)}/v1/clipboard/token`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${session}` },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) return { retryLater: true };
-  return await res.json();
-}
-
-let relayTokenSource = defaultRelayTokenSource;
-let relayTokenCache = null; // { token, expMs }
-let relayTokenPending = null;
-let relayTokenRetryAt = 0;
-let relayProofAt = 0;
-// Bumped by setRelayTokenSource: an answer asked for before (another account) is dropped.
-let relayTokenGeneration = 0;
-
-/**
- * Replaces where relay tokens come from: `async () => ({ token, expiresAt }) | null`. Null (or no
- * argument) brings back the default. Kaona Flow's hub uses it, its Kaona ID living in the engine.
- */
-function setRelayTokenSource(fn) {
-  relayTokenSource = typeof fn === "function" ? fn : defaultRelayTokenSource;
-  relayTokenGeneration += 1;
-  relayTokenCache = null;
-  relayTokenPending = null;
-  relayTokenRetryAt = 0;
-  relayProofAt = 0;
-}
-
-/** A relay token, from the cache while it has more than a minute left; one request at a time. */
-async function getRelayToken({ force = false } = {}) {
-  const now = Date.now();
-  if (!force && relayTokenCache && relayTokenCache.expMs - now > 60 * 1000) return relayTokenCache.token;
-  if (!force && now < relayTokenRetryAt) return null;
-  if (relayTokenPending) return relayTokenPending;
-  const generation = relayTokenGeneration;
-  const source = relayTokenSource;
-  const pending = (async () => {
-    let got = null;
-    try {
-      got = await source();
-    } catch {
-      got = { retryLater: true };
-    }
-    // The source changed meanwhile (Kaona ID sign-out, other account): this answer is not used.
-    if (generation !== relayTokenGeneration) return null;
-    if (got && typeof got.token === "string" && RELAY_TOKEN_RE.test(got.token) && got.token.length <= 1024) {
-      const exp = Date.parse(got.expiresAt || "");
-      relayTokenCache = { token: got.token, expMs: Number.isFinite(exp) ? exp : Date.now() + 10 * 60 * 1000 };
-      return got.token;
-    }
-    relayTokenCache = null;
-    if (got && got.retryLater) {
-      // A source may ask for a shorter wait (its own side not ready yet), never a longer one.
-      const wait = Number(got.retryInMs);
-      const delay = Number.isFinite(wait) && wait >= 1000 ? Math.min(wait, RELAY_TOKEN_RETRY_MS) : RELAY_TOKEN_RETRY_MS;
-      relayTokenRetryAt = Date.now() + delay;
-    }
-    return null;
-  })();
-  relayTokenPending = pending;
-  try {
-    return await pending;
-  } finally {
-    if (relayTokenPending === pending) relayTokenPending = null;
-  }
-}
-
-/** Headers of a relay request: the sync key, and the relay token when there is one. Nothing else. */
-function relayHeaders(syncKey, relayToken, extra = {}) {
-  const headers = { ...extra, "X-Kaona-Sync-Key": syncKey };
-  if (relayToken) headers["X-Kaona-Relay-Token"] = relayToken;
-  return headers;
-}
-
-/** The relay's answer as JSON, or null. */
-async function relayJson(res) {
-  try {
-    return await res.json();
-  } catch {
-    return null;
-  }
-}
-
-async function tryUploadToKaonaCloud(item, blobBuffer, mimeType, syncKey) {
-  if (!PUBLIC_SHARE_DOMAIN) return null;
-  const slug = makeShortSlug(item.id);
-  const canonicalUrl = `${PUBLIC_SHARE_DOMAIN}/s/${slug}`;
-  const effectiveSyncKey = String(syncKey || "").trim();
-  if (effectiveSyncKey.length < RELAY_MIN_KEY_CHARS) return null;
-  // Too big for the relay, or a file that was not read for that reason: the local link stays.
-  if (blobBuffer && blobBuffer.length > RELAY_MAX_FILE_BYTES) return null;
-  if (!blobBuffer && item.kind !== "text" && Number(item.sizeBytes) > 0) return null;
-
-  const payload = {
-    id: item.id,
-    slug,
-    kind: item.kind,
-    title: item.title,
-    fileName: item.fileName,
-    text: item.textPreview || "",
-    expiresIn: item.expiresIn || "7d",
-    deviceName: item.deviceName || os.hostname(),
-    mimeType,
-    dataBase64: blobBuffer && blobBuffer.length ? blobBuffer.toString("base64") : undefined,
-  };
-  const body = JSON.stringify(payload);
-
-  let relayToken = await getRelayToken();
-  let renewed = false;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const res = await fetch(`${PUBLIC_SHARE_DOMAIN}/api/kaona-clipboard/share`, {
-        method: "POST",
-        headers: relayHeaders(effectiveSyncKey, relayToken, { "Content-Type": "application/json" }),
-        body,
-        signal: AbortSignal.timeout(12000),
-      });
-      if (res.ok) {
-        const data = await relayJson(res);
-        const remoteUrl = data?.shareUrl || data?.url || canonicalUrl;
-        return { shareUrl: remoteUrl, cloudSynced: true, ...relayExpiry(data, payload.expiresIn) };
-      }
-      const data = res.status === 401 ? await relayJson(res) : null;
-      if (relayToken && data?.code === "relay_token_invalid") {
-        relayTokenCache = null;
-        // An expired token (clock, sleep): one new token, one more try. Refused again (a relay
-        // without its public key, a key being changed): the key alone, which a linked vault passes.
-        relayToken = renewed ? null : await getRelayToken({ force: true });
-        renewed = true;
-        continue;
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
+/** The link of an item on the local network; "" while sharing is off, or when nothing would open. */
+function lanLinkOf(item) {
+  const slug = String((item && item.id) || "").split("_").pop();
+  const at = lanHub.address();
+  if (!at || !findLanServableItem([item], slug)) return "";
+  if (!item.textPreview && !(item.filePath && fs.existsSync(item.filePath))) return "";
+  return `http://${at.ip}:${at.port}/s/${slug}`;
 }
 
 // ─── Input hardening: ids, slugs, extensions and blob paths never trust the caller ───
@@ -368,7 +165,7 @@ function escapeHtml(raw) {
 
 /**
  * Reduces a payload received over the network (LAN hub, local HTTP bridge) to the fields a
- * remote sender may set. Local paths, ids, slugs, share URLs and internal flags are dropped:
+ * remote sender may set. Local paths, ids, slugs and internal flags are dropped:
  * only the app itself (IPC) may reference files on this computer.
  */
 function sanitizeNetworkPayload(body) {
@@ -394,12 +191,7 @@ function sanitizeNetworkPayload(body) {
 
 async function addClipboardItem(payload, deps) {
   const effectiveDeps = deps || cachedDeps || {};
-  const {
-    appDataDir,
-    clipboard,
-    nativeImage,
-    syncKey,
-  } = effectiveDeps;
+  const { appDataDir, nativeImage } = effectiveDeps;
   const sharedDir = getSharedClipboardDir(appDataDir);
   const blobsDir = path.join(sharedDir, "blobs");
 
@@ -490,8 +282,7 @@ async function addClipboardItem(payload, deps) {
       fileName = fileName || path.basename(payload.filePath);
       savedFilePath = resolveBlobPath(blobsDir, `${id}${ext}`);
       fs.copyFileSync(payload.filePath, savedFilePath);
-      blobBuf = fs.readFileSync(savedFilePath);
-      sizeBytes = blobBuf.length;
+      sizeBytes = fs.statSync(savedFilePath).size;
       mimeType = guessMimeType(ext);
       if (nativeImage) {
         try {
@@ -510,11 +301,7 @@ async function addClipboardItem(payload, deps) {
       mimeType = guessMimeType(ext);
       savedFilePath = payload.filePath;
       try {
-        const st = fs.statSync(savedFilePath);
-        sizeBytes = st.size;
-        if (st.size <= RELAY_MAX_FILE_BYTES) {
-          blobBuf = fs.readFileSync(savedFilePath);
-        }
+        sizeBytes = fs.statSync(savedFilePath).size;
       } catch {}
     } else if (payload.dataBase64) {
       const ext = safeExtension(fileName, ".mp4");
@@ -532,11 +319,7 @@ async function addClipboardItem(payload, deps) {
       mimeType = guessMimeType(ext);
       savedFilePath = resolveBlobPath(blobsDir, `${id}_${fileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`);
       fs.copyFileSync(payload.filePath, savedFilePath);
-      const st = fs.statSync(savedFilePath);
-      sizeBytes = st.size;
-      if (st.size <= RELAY_MAX_FILE_BYTES) {
-        blobBuf = fs.readFileSync(savedFilePath);
-      }
+      sizeBytes = fs.statSync(savedFilePath).size;
     } else if (payload.dataBase64) {
       const safeName = (fileName || `${slug}.bin`).replace(/[^a-zA-Z0-9._-]/g, "_");
       fileName = safeName;
@@ -558,11 +341,8 @@ async function addClipboardItem(payload, deps) {
     textPreview = fullText.slice(0, 12000);
   }
 
-  const lanIp = getLocalLanIpv4();
-  // No `localBridgeUrl`: 127.0.0.1:18769 is Kaona Capture's bridge (token-protected), not a
-  // port of Kaona Flow. Items made here are served by Flow's own LAN hub (`lanShareUrl`).
-  const lanShareUrl = `http://${lanIp}:${lanHttpPort}/s/${slug}`;
-
+  // No `localBridgeUrl`: 127.0.0.1:18769 is Kaolu Capture's bridge (token-protected), not a
+  // port of Kaolu Voice. No link is stored either: lanLinkOf gives the one that works now.
   const defaultTitle =
     payload.title ||
     (kind === "text"
@@ -572,185 +352,28 @@ async function addClipboardItem(payload, deps) {
   const newItem = {
     id,
     kind,
-    title: defaultTitle || "Kaona Clipboard",
+    title: defaultTitle || "Kaolu Clipboard",
     textPreview,
     filePath: savedFilePath || undefined,
     fileName: fileName || undefined,
     mimeType,
     thumbnailDataUrl: thumbnailDataUrl || undefined,
-    lanShareUrl,
-    shareUrl: payload.shareUrl || lanShareUrl,
-    cloudSynced: Boolean(payload.cloudSynced),
     expiresIn,
-    // Only the relay dates an item (sync below); a LAN or local payload never sets it.
-    expiresAt: payload._fromCloudSync ? validExpiresAt(payload.expiresAt) : undefined,
     deviceName,
     width,
     height,
     sizeBytes,
     pinned: Boolean(payload.pinned),
+    fromPhone: payload.fromPhone === true || undefined,
     createdAt: payload.createdAt || new Date().toISOString(),
   };
-
-  if (!payload._fromCloudSync) {
-    const cloudRes = await tryUploadToKaonaCloud(newItem, blobBuf, mimeType, syncKey);
-    if (cloudRes?.shareUrl) {
-      newItem.shareUrl = cloudRes.shareUrl;
-      newItem.cloudSynced = Boolean(cloudRes.cloudSynced);
-      // What the relay kept (30 days for "forever"), not what was asked: no "Never" shown for
-      // a link that expires.
-      if (cloudRes.expiresIn) newItem.expiresIn = cloudRes.expiresIn;
-      if (cloudRes.expiresAt) newItem.expiresAt = cloudRes.expiresAt;
-    }
-  }
 
   const items = loadItems(appDataDir);
   const filtered = items.filter((x) => x.id !== newItem.id);
   filtered.unshift(newItem);
   saveItems(filtered, appDataDir);
 
-  if (payload.copyLink !== false && clipboard) {
-    clipboard.writeText(newItem.shareUrl || lanShareUrl);
-  }
-
-  return { ok: true, item: newItem, shareUrl: newItem.shareUrl, lanShareUrl };
-}
-
-/**
- * Links this vault to the signed-in account again: one read that carries a relay token, at most
- * every RELAY_PROOF_EVERY_MS. Without a token (no account), nothing is sent.
- */
-async function proveRelayVault(syncKey) {
-  if (!PUBLIC_SHARE_DOMAIN) return false;
-  if (Date.now() - relayProofAt < RELAY_PROOF_EVERY_MS) return false;
-  relayProofAt = Date.now();
-  const relayToken = await getRelayToken();
-  if (!relayToken) return false;
-  try {
-    const res = await fetch(`${PUBLIC_SHARE_DOMAIN}/api/kaona-clipboard/items`, {
-      headers: relayHeaders(syncKey, relayToken),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (res.status === 401) relayTokenCache = null;
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-async function syncCloudItems(deps) {
-  if (isSyncingCloud) {
-    return { ok: true, importedCount: 0, items: loadItems((deps || cachedDeps)?.appDataDir) };
-  }
-  const effectiveDeps = deps || cachedDeps || {};
-  const syncKey = String(effectiveDeps.syncKey || "").trim();
-  if (!PUBLIC_SHARE_DOMAIN || !syncKey || syncKey.length < 12) {
-    return { ok: false, importedCount: 0, items: loadItems(effectiveDeps.appDataDir) };
-  }
-
-  isSyncingCloud = true;
-  let importedCount = 0;
-  try {
-    const res = await fetch(`${PUBLIC_SHARE_DOMAIN}/api/kaona-clipboard/items`, {
-      headers: { "X-Kaona-Sync-Key": syncKey },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) {
-      return { ok: false, importedCount: 0, items: loadItems(effectiveDeps.appDataDir) };
-    }
-    const data = await res.json();
-    if (data && data.proofDue === true) await proveRelayVault(syncKey);
-    const remoteItems = Array.isArray(data?.items) ? data.items : [];
-    const localItems = loadItems(effectiveDeps.appDataDir);
-
-    // Import newest missing items (in chronological order so unshift keeps newest on top)
-    const missing = remoteItems
-      .filter((rem) => {
-        if (!rem || !rem.slug) return false;
-        return !localItems.some(
-          (loc) =>
-            loc.id === rem.id ||
-            String(loc.id || "").endsWith(`_${rem.slug}`) ||
-            String(loc.shareUrl || "").endsWith(`/${rem.slug}`)
-        );
-      })
-      .reverse();
-
-    for (const rem of missing) {
-      try {
-        if (rem.kind === "text") {
-          await addClipboardItem(
-            {
-              _fromCloudSync: true,
-              copyLink: false,
-              id: rem.id,
-              slug: rem.slug,
-              kind: "text",
-              title: rem.title,
-              text: rem.textPreview || "",
-              deviceName: rem.deviceName || "Mobile",
-              expiresIn: rem.expiresIn || "7d",
-              expiresAt: rem.expiresAt,
-              shareUrl: rem.shareUrl,
-              cloudSynced: true,
-              createdAt: rem.createdAt,
-            },
-            effectiveDeps
-          );
-          importedCount += 1;
-        } else if (
-          typeof rem.rawUrl === "string" &&
-          PUBLIC_SHARE_DOMAIN &&
-          rem.rawUrl.startsWith(`${PUBLIC_SHARE_DOMAIN}/`) &&
-          (rem.sizeBytes || 0) <= RELAY_MAX_DOWNLOAD_BYTES
-        ) {
-          const rawRes = await fetch(rem.rawUrl, {
-            signal: AbortSignal.timeout(15000),
-          });
-          if (rawRes.ok) {
-            const arrBuf = await rawRes.arrayBuffer();
-            const b64 = Buffer.from(arrBuf).toString("base64");
-            await addClipboardItem(
-              {
-                _fromCloudSync: true,
-                copyLink: false,
-                id: rem.id,
-                slug: rem.slug,
-                kind: rem.kind || "file",
-                title: rem.title,
-                fileName: rem.fileName,
-                mimeType: rem.mimeType,
-                dataBase64: b64,
-                deviceName: rem.deviceName || "Mobile",
-                expiresIn: rem.expiresIn || "7d",
-                expiresAt: rem.expiresAt,
-                shareUrl: rem.shareUrl,
-                cloudSynced: true,
-                createdAt: rem.createdAt,
-              },
-              effectiveDeps
-            );
-            importedCount += 1;
-          }
-        }
-      } catch {}
-    }
-
-    return {
-      ok: true,
-      importedCount,
-      items: loadItems(effectiveDeps.appDataDir),
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      importedCount: 0,
-      error: String(err),
-      items: loadItems(effectiveDeps.appDataDir),
-    };
-  } finally {
-    isSyncingCloud = false;
-  }
+  return { ok: true, item: newItem };
 }
 
 async function dumpCurrentOsClipboard(deps) {
@@ -769,7 +392,6 @@ async function dumpCurrentOsClipboard(deps) {
         width: sz.width,
         height: sz.height,
         title: `Clipboard Image (${sz.width}×${sz.height})`,
-        copyLink: false,
       },
       effectiveDeps
     );
@@ -781,7 +403,6 @@ async function dumpCurrentOsClipboard(deps) {
       {
         kind: "text",
         text: txt,
-        copyLink: false,
       },
       effectiveDeps
     );
@@ -797,15 +418,6 @@ function deleteClipboardItem(id, appDataDir) {
     try {
       fs.unlinkSync(target.filePath);
     } catch {}
-  }
-  const syncKey = String(cachedDeps?.syncKey || "").trim();
-  if (target && PUBLIC_SHARE_DOMAIN && syncKey.length >= 12) {
-    const slug = makeShortSlug(target.id);
-    fetch(`${PUBLIC_SHARE_DOMAIN}/api/kaona-clipboard/items/${encodeURIComponent(slug)}`, {
-      method: "DELETE",
-      headers: { "X-Kaona-Sync-Key": syncKey },
-      signal: AbortSignal.timeout(5000),
-    }).catch(() => {});
   }
   const next = items.filter((x) => x.id !== id);
   saveItems(next, appDataDir);
@@ -825,13 +437,37 @@ function togglePinClipboardItem(id, appDataDir) {
   return { ok: true, items };
 }
 
-function renderMobileHubHtml(lanUrl, pcName) {
+// Text of the phone drop page, in the window's language (15 languages, English fallback).
+const DROP_PAGE_I18N = {
+  en: { connected: 'Connected directly to {pc} (local network)', choose: 'Choose a photo, video or file to send to the computer', placeholder: 'Paste text, a link or a note to send to {pc}…', send: 'Send now', sending: 'Sending…', received: 'Received on {pc}', failed: 'Could not send', accept: 'Accept it on {pc}.', refused: 'Declined or not answered on {pc}.', full: 'No room left for phone items on {pc}. Delete a few there, then try again.' },
+  fr: { connected: 'Connecté en direct à {pc} (réseau local)', choose: 'Choisir une photo, vidéo ou fichier à envoyer au PC', placeholder: 'Coller un texte, lien ou note à envoyer vers {pc}…', send: 'Envoyer instantanément', sending: 'Envoi en cours…', received: 'Reçu sur {pc} !', failed: 'Erreur lors de l’envoi', accept: 'Acceptez sur {pc}.', refused: 'Refusé ou resté sans réponse sur {pc}.', full: 'Plus de place pour les envois du téléphone sur {pc}. Supprimez-en quelques-uns, puis réessayez.' },
+  es: { connected: 'Conectado directamente a {pc} (red local)', choose: 'Elegir una foto, un vídeo o un archivo para enviar al ordenador', placeholder: 'Pega un texto, enlace o nota para enviar a {pc}…', send: 'Enviar al instante', sending: 'Enviando…', received: 'Recibido en {pc}', failed: 'No se pudo enviar', accept: 'Acéptalo en {pc}.', refused: 'Rechazado o sin respuesta en {pc}.', full: 'No queda espacio en {pc} para los envíos del teléfono. Borra algunos y vuelve a intentarlo.' },
+  de: { connected: 'Direkt verbunden mit {pc} (lokales Netzwerk)', choose: 'Foto, Video oder Datei zum Senden an den Computer wählen', placeholder: 'Text, Link oder Notiz einfügen, um sie an {pc} zu senden…', send: 'Sofort senden', sending: 'Wird gesendet…', received: 'Auf {pc} empfangen', failed: 'Senden fehlgeschlagen', accept: 'Auf {pc} annehmen.', refused: 'Auf {pc} abgelehnt oder nicht beantwortet.', full: 'Auf {pc} ist kein Platz mehr für Sendungen vom Telefon. Dort einige löschen und erneut versuchen.' },
+  it: { connected: 'Connesso direttamente a {pc} (rete locale)', choose: 'Scegli una foto, un video o un file da inviare al computer', placeholder: 'Incolla un testo, un link o una nota da inviare a {pc}…', send: 'Invia subito', sending: 'Invio in corso…', received: 'Ricevuto su {pc}', failed: 'Invio non riuscito', accept: 'Accetta su {pc}.', refused: 'Rifiutato o senza risposta su {pc}.', full: 'Non c’è più spazio su {pc} per gli invii dal telefono. Eliminane alcuni e riprova.' },
+  pt: { connected: 'Ligado diretamente a {pc} (rede local)', choose: 'Escolher uma foto, um vídeo ou um ficheiro para enviar ao computador', placeholder: 'Cole um texto, ligação ou nota para enviar para {pc}…', send: 'Enviar já', sending: 'A enviar…', received: 'Recebido em {pc}', failed: 'Não foi possível enviar', accept: 'Aceite em {pc}.', refused: 'Recusado ou sem resposta em {pc}.', full: 'Já não há espaço em {pc} para os envios do telemóvel. Elimine alguns e tente novamente.' },
+  nl: { connected: 'Rechtstreeks verbonden met {pc} (lokaal netwerk)', choose: 'Kies een foto, video of bestand om naar de computer te sturen', placeholder: 'Plak een tekst, link of notitie om naar {pc} te sturen…', send: 'Direct versturen', sending: 'Versturen…', received: 'Ontvangen op {pc}', failed: 'Versturen mislukt', accept: 'Accepteer het op {pc}.', refused: 'Geweigerd of niet beantwoord op {pc}.', full: 'Op {pc} is geen ruimte meer voor items van de telefoon. Verwijder er een paar en probeer het opnieuw.' },
+  pl: { connected: 'Bezpośrednie połączenie z {pc} (sieć lokalna)', choose: 'Wybierz zdjęcie, film lub plik do wysłania na komputer', placeholder: 'Wklej tekst, łącze lub notatkę do wysłania na {pc}…', send: 'Wyślij od razu', sending: 'Wysyłanie…', received: 'Odebrano na {pc}', failed: 'Nie udało się wysłać', accept: 'Zaakceptuj na {pc}.', refused: 'Odrzucono lub brak odpowiedzi na {pc}.', full: 'Na {pc} nie ma już miejsca na elementy z telefonu. Usuń kilka i spróbuj ponownie.' },
+  tr: { connected: '{pc} ile doğrudan bağlantı (yerel ağ)', choose: 'Bilgisayara gönderilecek fotoğraf, video veya dosya seçin', placeholder: '{pc} cihazına gönderilecek metni, bağlantıyı veya notu yapıştırın…', send: 'Hemen gönder', sending: 'Gönderiliyor…', received: '{pc} cihazına ulaştı', failed: 'Gönderilemedi', accept: '{pc} üzerinde kabul edin.', refused: '{pc} üzerinde reddedildi veya yanıtlanmadı.', full: '{pc} üzerinde telefondan gelen öğeler için yer kalmadı. Birkaçını silip yeniden deneyin.' },
+  ru: { connected: 'Прямое подключение к {pc} (локальная сеть)', choose: 'Выберите фото, видео или файл для отправки на компьютер', placeholder: 'Вставьте текст, ссылку или заметку для отправки на {pc}…', send: 'Отправить сразу', sending: 'Отправка…', received: 'Получено на {pc}', failed: 'Не удалось отправить', accept: 'Примите на {pc}.', refused: 'На {pc} отклонено или нет ответа.', full: 'На {pc} больше нет места для отправлений с телефона. Удалите несколько и повторите попытку.' },
+  ar: { connected: 'متصل مباشرة بـ {pc} (الشبكة المحلية)', choose: 'اختر صورة أو فيديو أو ملفًا لإرساله إلى الحاسوب', placeholder: 'الصق نصًا أو رابطًا أو ملاحظة لإرسالها إلى {pc}…', send: 'إرسال فوري', sending: 'جارٍ الإرسال…', received: 'تم الاستلام على {pc}', failed: 'تعذّر الإرسال', accept: 'اقبله على {pc}.', refused: 'رُفض أو لم يُردّ عليه على {pc}.', full: 'لم تعد هناك مساحة على {pc} لما يُرسل من الهاتف. احذف بعضه ثم أعد المحاولة.' },
+  sv: { connected: 'Direktansluten till {pc} (lokalt nätverk)', choose: 'Välj ett foto, en video eller en fil att skicka till datorn', placeholder: 'Klistra in text, en länk eller en anteckning att skicka till {pc}…', send: 'Skicka direkt', sending: 'Skickar…', received: 'Mottaget på {pc}', failed: 'Det gick inte att skicka', accept: 'Godkänn på {pc}.', refused: 'Avböjt eller obesvarat på {pc}.', full: 'Det finns inte plats för fler objekt från telefonen på {pc}. Ta bort några och försök igen.' },
+  ja: { connected: '{pc} に直接接続中（ローカルネットワーク）', choose: 'パソコンに送る写真・動画・ファイルを選ぶ', placeholder: '{pc} に送るテキスト、リンク、メモを貼り付け…', send: 'すぐに送信', sending: '送信中…', received: '{pc} で受信しました', failed: '送信できませんでした', accept: '{pc} で承認してください。', refused: '{pc} で拒否されたか、応答がありませんでした。', full: '{pc} にスマートフォンからの項目を保存する空きがありません。いくつか削除してから、もう一度お試しください。' },
+  ko: { connected: '{pc}에 직접 연결됨(로컬 네트워크)', choose: '컴퓨터로 보낼 사진, 동영상 또는 파일 선택', placeholder: '{pc}(으)로 보낼 텍스트, 링크 또는 메모 붙여넣기…', send: '바로 보내기', sending: '보내는 중…', received: '{pc}에서 받았습니다', failed: '보낼 수 없습니다', accept: '{pc}에서 수락하세요.', refused: '{pc}에서 거절했거나 응답이 없습니다.', full: '{pc}에 휴대폰에서 보낸 항목을 저장할 공간이 없습니다. 몇 개를 삭제한 뒤 다시 시도하세요.' },
+  zh: { connected: '已直接连接到 {pc}（局域网）', choose: '选择要发送到电脑的照片、视频或文件', placeholder: '粘贴要发送到 {pc} 的文本、链接或备注…', send: '立即发送', sending: '正在发送…', received: '{pc} 已收到', failed: '发送失败', accept: '请在 {pc} 上接受。', refused: '{pc} 上已拒绝或未响应。', full: '{pc} 上没有空间存放手机发送的内容。请删除一些后重试。' },
+};
+
+function renderMobileHubHtml(lanUrl, pcName, uiLanguage) {
+  const code = String(uiLanguage || "").toLowerCase().slice(0, 2);
+  const lang = Object.hasOwn(DROP_PAGE_I18N, code) ? code : "en";
+  // Texte du HTML, puis chaîne du script de la page (JSON, sans « < »). pcName arrive échappé.
+  const h = (key, pc = pcName) => escapeHtml(DROP_PAGE_I18N[lang][key]).replace("{pc}", () => pc);
+  const js = (...keys) => JSON.stringify(keys.map((key) => DROP_PAGE_I18N[lang][key].replace("{pc}", () => pcName)).join(" ")).replace(/</g, "\\u003c");
   return `<!DOCTYPE html>
-<html lang="fr">
+<html lang="${lang}" dir="${lang === "ar" ? "rtl" : "ltr"}">
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"/>
-  <title>Kaona Flow</title>
+  <title>${BRAND.app}</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#070b0d;color:#ecfeff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;padding:20px;min-height:100vh}
@@ -841,7 +477,8 @@ function renderMobileHubHtml(lanUrl, pcName) {
     .sub{text-align:center;font-size:12px;color:#99f6e4;opacity:0.8;margin:4px 0 18px}
     label.drop{display:block;border:2px dashed rgba(20,241,198,0.45);border-radius:16px;padding:22px 14px;text-align:center;background:rgba(20,241,198,0.06);cursor:pointer;font-weight:700;font-size:14px;margin-bottom:14px}
     input[type=file]{display:none}
-    textarea{width:100%;min-height:84px;border-radius:12px;border:1px solid rgba(255,255,255,0.14);background:#040709;color:#f0fdfa;padding:10px;font-size:14px;resize:vertical;margin-bottom:10px}
+    button,textarea{font-family:inherit}
+    textarea{width:100%;min-height:84px;border-radius:12px;border:1px solid rgba(255,255,255,0.14);background:#040709;color:#f0fdfa;padding:10px;font-size:16px;resize:vertical;margin-bottom:10px}
     button{width:100%;padding:12px;border-radius:12px;border:none;background:linear-gradient(135deg,#14f1c6,#06b6d4);color:#042f2e;font-weight:800;font-size:14px;cursor:pointer}
     .status{margin-top:12px;text-align:center;font-size:13px;color:#5eead4;min-height:20px}
   </style>
@@ -849,23 +486,28 @@ function renderMobileHubHtml(lanUrl, pcName) {
 <body>
   <div class="card">
     <div class="orb"></div>
-    <h1>Kaona Flow</h1>
-    <div class="sub">Connecté en direct à <b>${pcName}</b> (réseau local)</div>
+    <h1>${BRAND.app}</h1>
+    <div class="sub">${h("connected", `<b>${pcName}</b>`)}</div>
     <label class="drop">
-      Choisir une photo, vidéo ou fichier à envoyer au PC
+      ${h("choose")}
       <input id="fileIn" type="file" multiple />
     </label>
-    <textarea id="txtIn" placeholder="Coller un texte, lien ou note à envoyer vers ${pcName}…"></textarea>
-    <button id="sendBtn" type="button">Envoyer instantanément</button>
+    <textarea id="txtIn" placeholder="${h("placeholder")}"></textarea>
+    <button id="sendBtn" type="button">${h("send")}</button>
     <div class="status" id="st"></div>
   </div>
   <script>
     const st = document.getElementById('st');
     async function postPayload(body){
-      st.textContent = 'Envoi en cours…';
-      const r = await fetch('${lanUrl}', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
-      const j = await r.json();
-      st.textContent = j.ok ? 'Reçu sur ${pcName} !' : 'Erreur lors de l\\'envoi';
+      st.textContent = ${js("sending", "accept")};
+      let status = 0, ok = false;
+      try {
+        const r = await fetch('${lanUrl}', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+        status = r.status;
+        ok = r.ok && (await r.json()).ok;
+      } catch {}
+      st.textContent = ok ? ${js("received")} : status === 403 ? ${js("refused")} : status === 507 ? ${js("full")} : ${js("failed")};
+      return ok;
     }
     document.getElementById('fileIn').addEventListener('change', async (e) => {
       for (const f of e.target.files) {
@@ -875,14 +517,14 @@ function renderMobileHubHtml(lanUrl, pcName) {
         for (let i = 0; i < bytes.length; i += 8192) {
           bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
         }
-        await postPayload({ fileName: f.name, mimeType: f.type || 'application/octet-stream', dataBase64: btoa(bin), deviceName: navigator.platform || 'Mobile' });
+        const ok = await postPayload({ fileName: f.name, mimeType: f.type || 'application/octet-stream', dataBase64: btoa(bin), deviceName: navigator.platform || 'Mobile' });
+        if (!ok) break;
       }
     });
     document.getElementById('sendBtn').addEventListener('click', async () => {
       const t = document.getElementById('txtIn').value.trim();
       if (!t) return;
-      await postPayload({ kind:'text', text: t, deviceName: navigator.platform || 'Mobile' });
-      document.getElementById('txtIn').value = '';
+      if (await postPayload({ kind:'text', text: t, deviceName: navigator.platform || 'Mobile' })) document.getElementById('txtIn').value = '';
     });
   </script>
 </body>
@@ -890,7 +532,7 @@ function renderMobileHubHtml(lanUrl, pcName) {
 }
 
 function renderDownloadPageHtml(item, rawUrl) {
-  const safeTitle = escapeHtml(item.title || "Kaona Share");
+  const safeTitle = escapeHtml(item.title || "Kaolu Share");
   const safeDevice = escapeHtml(item.deviceName || "PC");
   const safeDownloadName = escapeHtml(item.fileName || item.title || "kaona-share");
   const isImg = item.kind === "image";
@@ -900,7 +542,7 @@ function renderDownloadPageHtml(item, rawUrl) {
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <title>Kaona Flow</title>
+  <title>${BRAND.app}</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#070b0d;color:#f0fdfa;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;padding:24px;display:flex;align-items:center;justify-content:center;min-height:100vh}
@@ -917,7 +559,7 @@ function renderDownloadPageHtml(item, rawUrl) {
   <div class="box">
     <div class="orb"></div>
     <h1>${safeTitle}</h1>
-    <div class="meta">Partagé via Kaona Flow • ${safeDevice}</div>
+    <div class="meta">Partagé via ${BRAND.app} • ${safeDevice}</div>
     ${isImg ? `<img src="${rawUrl}" alt="${safeTitle}"/>` : ""}
     ${isTxt ? `<pre>${escapeHtml(item.textPreview || "")}</pre>` : ""}
     <div><a class="dl" href="${rawUrl}" download="${safeDownloadName}">Télécharger</a></div>
@@ -926,17 +568,33 @@ function renderDownloadPageHtml(item, rawUrl) {
 </html>`;
 }
 
+/** Room taken by the items kept from phones, and left on the disk of the history. */
+function phoneRoom(appDataDir) {
+  const kept = loadItems(appDataDir).reduce((sum, x) => sum + ((x && x.fromPhone && Number(x.sizeBytes)) || 0), 0);
+  let free = Infinity;
+  try {
+    const disk = fs.statfsSync(getSharedClipboardDir(appDataDir));
+    free = disk.bavail * disk.bsize;
+  } catch {
+    // unknown: the write itself fails when the disk is full
+  }
+  return { kept, free };
+}
+
 /**
- * Starts the LAN HTTP server (phone drop page, item links) and the relay polling.
+ * Starts the LAN HTTP server (phone drop page, item links), on the addresses of the local network.
+ * `deps.confirmIncoming` asks the person about each item of a phone; without it none is kept.
  */
 function startLanHub(deps, onExternalItem) {
   cachedDeps = deps;
   if (typeof onExternalItem === "function") {
     onExternalItemReceivedCb = onExternalItem;
   }
-  if (lanServer) return getLanHubInfo(deps);
+  if (lanHub.isOn()) return getLanHubInfo(deps);
+  const { confirmIncoming, onListening } = deps;
+  phoneDrop.newLink({ keepOld: false });
 
-  const server = http.createServer((req, res) => {
+  const onRequest = (req, res) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     const deny = (code, msg) => {
       res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8" });
@@ -961,49 +619,30 @@ function startLanHub(deps, onExternalItem) {
       if (req.method !== "POST") return deny(405, "Method not allowed");
     }
 
-    const parsed = new URL(req.url || "/", `http://127.0.0.1:${lanHttpPort}`);
-    const pathname = parsed.pathname;
+    const pathname = String(req.url || "/").split("?")[0];
 
-    // Mobile drop page and its POST endpoint: whoever scanned the QR shown on this screen may drop.
-    if (pathname === `/drop/${lanDropToken}`) {
+    // Mobile drop page and its POST endpoint, behind the secret of the QR code.
+    if (pathname.startsWith("/drop/") && phoneDrop.accepts(pathname.slice(6))) {
       if (req.method === "GET") {
         // Relative URL: the page always posts back same-origin, whatever IP it was reached on.
-        const postUrl = `/drop/${lanDropToken}`;
+        const postUrl = pathname;
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(renderMobileHubHtml(postUrl, escapeHtml(os.hostname())));
+        res.end(renderMobileHubHtml(postUrl, escapeHtml(os.hostname()), (cachedDeps || deps)?.getUiLanguage?.()));
         return;
       }
       if (req.method === "POST") {
-        const chunks = [];
-        let total = 0;
-        req.on("data", (c) => {
-          total += c.length;
-          if (total <= 60 * 1024 * 1024) chunks.push(c);
+        const { appDataDir } = cachedDeps || deps;
+        const received = phoneDrop.receive(req, res, {
+          sanitize: sanitizeNetworkPayload,
+          confirm: confirmIncoming,
+          room: () => phoneRoom(appDataDir),
+          keep: async (clean) => {
+            const added = await addClipboardItem({ ...clean, fromPhone: true }, cachedDeps || deps);
+            if (onExternalItemReceivedCb) onExternalItemReceivedCb(added.item);
+            return added;
+          },
         });
-        req.on("end", async () => {
-          try {
-            if (total > 60 * 1024 * 1024) throw new Error("Payload too large");
-            const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-            const clean = sanitizeNetworkPayload(body);
-            if (!clean.text && !clean.dataBase64 && !clean.dataUrl) {
-              throw new Error("Empty payload");
-            }
-            const added = await addClipboardItem(
-              { ...clean, copyLink: false },
-              cachedDeps || deps
-            );
-            if (added.ok && onExternalItemReceivedCb) {
-              onExternalItemReceivedCb(added.item);
-            }
-            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: true, id: added.item?.id }));
-          } catch (err) {
-            if (!res.headersSent) {
-              res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-              res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
-            }
-          }
-        });
+        received.catch(() => res.destroy());
         return;
       }
     }
@@ -1048,73 +687,36 @@ function startLanHub(deps, onExternalItem) {
       }
     }
 
-    // No machine name here: anyone on the network may ask.
-    const about = { ok: true, app: "kaona-clipboard-lan", platform: process.platform };
-    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify(about));
-  });
-
-  const tryBind = (portCandidate) => {
-    server.once("error", () => {
-      if (portCandidate < 18779) {
-        tryBind(portCandidate + 1);
-      }
-    });
-    server.listen(portCandidate, "0.0.0.0", () => {
-      lanHttpPort = portCandidate;
-      lanServer = server;
-      startCloudRelayPolling();
-    });
+    res.writeHead(404, { "Content-Length": 0 });
+    res.end();
   };
-  tryBind(18770);
+
+  void lanHub.start({
+    listAddresses: deps.listAddresses || (() => lanInterfaces.listListenAddresses()),
+    ports: deps.ports || LAN_PORTS,
+    onRequest,
+    onChange: () => {
+      if (typeof onListening === "function") onListening();
+    },
+  });
 
   return getLanHubInfo(deps);
 }
 
-function startCloudRelayPolling() {
-  if (cloudPollInterval) return;
-  const poll = async () => {
-    try {
-      const res = await syncCloudItems(cachedDeps);
-      if (res?.ok && res.importedCount > 0 && onExternalItemReceivedCb) {
-        onExternalItemReceivedCb();
-      }
-    } catch {}
-  };
-  // The first poll waits for the app to finish opening (after-startup.cjs).
-  cloudPollInterval = true;
-  cancelCloudPollStart = afterStartup(() => {
-    cancelCloudPollStart = null;
-    poll();
-    cloudPollInterval = setInterval(poll, 9000);
-  }, CLIPBOARD_POLL_AFTER_MS);
-}
-
-function getLanHubInfo(deps) {
+/** `newLink`: the QR code is being opened, so it gets a new address. */
+function getLanHubInfo(deps, { newLink = false } = {}) {
   if (deps) cachedDeps = deps;
-  const effectiveDeps = deps || cachedDeps || {};
-  const lanIp = getLocalLanIpv4();
-  const dropUrl = `http://${lanIp}:${lanHttpPort}/drop/${lanDropToken}`;
-  const qrSvg = generateQrSvg(dropUrl, { fg: "#042f2e", bg: "#ecfeff" }) || "";
-  const syncKey = String(effectiveDeps.syncKey || "").trim();
-  const iphoneHubUrl = !PUBLIC_SHARE_DOMAIN
-    ? ""
-    : syncKey.length >= 12
-      ? `${PUBLIC_SHARE_DOMAIN}/clip#key=${encodeURIComponent(syncKey)}`
-      : `${PUBLIC_SHARE_DOMAIN}/clip`;
-  const iphoneQrSvg = iphoneHubUrl
-    ? generateQrSvg(iphoneHubUrl, { fg: "#042f2e", bg: "#ecfeff" }) || ""
-    : "";
+  if (newLink && lanHub.isOn()) phoneDrop.newLink();
+  void lanHub.refresh();
+  const at = lanHub.address();
+  const dropUrl = at ? `http://${at.ip}:${at.port}/drop/${phoneDrop.token()}` : "";
+  const qrSvg = (dropUrl && generateQrSvg(dropUrl, { fg: "#042f2e", bg: "#ecfeff" })) || "";
   return {
     ok: true,
     deviceName: os.hostname(),
-    lanIp,
-    lanPort: lanHttpPort,
+    lanIp: at ? at.ip : "",
+    lanPort: at ? at.port : 0,
     dropUrl,
-    publicDomain: PUBLIC_SHARE_DOMAIN,
-    iphoneHubUrl,
-    iphoneQrSvg,
-    cloudRelayLive: true,
     qrSvg,
   };
 }
@@ -1127,27 +729,11 @@ function getQrForUrl(url) {
 }
 
 function stopLanHub() {
-  if (cancelCloudPollStart) {
-    cancelCloudPollStart();
-    cancelCloudPollStart = null;
-  }
-  if (cloudPollInterval) {
-    if (cloudPollInterval !== true) clearInterval(cloudPollInterval);
-    cloudPollInterval = null;
-  }
-  if (lanServer) {
-    try {
-      lanServer.close();
-    } catch {}
-    lanServer = null;
-  }
+  phoneDrop.stop();
+  lanHub.stop();
 }
 
 module.exports = {
-  PUBLIC_SHARE_DOMAIN,
-  RELAY_MAX_FILE_BYTES,
-  setRelayTokenSource,
-  getRelayToken,
   resolveKaonaSharedRoot,
   getSharedClipboardDir,
   loadItems,
@@ -1155,14 +741,17 @@ module.exports = {
   addClipboardItem,
   sanitizeNetworkPayload,
   isItemExpired,
-  relayExpiry,
   findLanServableItem,
-  syncCloudItems,
+  lanLinkOf,
   dumpCurrentOsClipboard,
   deleteClipboardItem,
   togglePinClipboardItem,
   startLanHub,
+  DROP_PAGE_I18N,
+  renderMobileHubHtml,
   getLanHubInfo,
   getQrForUrl,
   stopLanHub,
+  /** Resolves once the server listens, or found no address to listen on. */
+  lanHubReady: () => lanHub.refresh(),
 };

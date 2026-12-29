@@ -91,7 +91,7 @@ test("the dashboard records through recordShortcutParts and the pill follows set
   assert.ok(!/parts\.push\("RightCtrl"\)/.test(dash), "recorder logic duplicated in Dashboard.tsx");
   const pill = read("src/components/FloatingPill.tsx");
   const onUpdate = pill.slice(pill.indexOf('data.type === "settings_updated"'));
-  assert.match(onUpdate.slice(0, 600), /setShortcutLabel\(keyLabel\(data\.settings\.shortcut_ptt \|\| "RightCtrl"\)\)/);
+  assert.match(onUpdate.slice(0, 600), /setShortcutLabel\(keyLabel\(data\.settings\.shortcut_ptt \|\| shortcutDefault\("shortcut_ptt"\)\)\)/);
 });
 
 console.log(`\n${passed}/${passed} passed.`);

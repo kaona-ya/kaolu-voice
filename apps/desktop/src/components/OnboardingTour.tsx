@@ -3,7 +3,10 @@ import { Check, Cpu, Download, Keyboard, Mic, QrCode, Search, Sparkles, Volume2,
 import { InlineIcon } from "./InlineIcon";
 import { apiFetch, openEngineSocket, WhisperHardwareModelStatus, WhisperModelDownloadState } from "../api";
 import { UI_LANGUAGES, UiLanguageSetting, useI18n } from "../i18n/I18nContext";
+import { useEscapeLayer } from "../escapeLayer";
+import { gigabytes, megabytes } from "../i18n/units";
 import { shortcutLabel } from "../platform";
+import { shortcutDefault } from "../shortcutDefaults";
 import { KaonaSelect } from "./KaonaSelect";
 
 interface OnboardingTourProps {
@@ -34,7 +37,7 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
   onNavigate,
   onCompleteOrSkip,
 }) => {
-  const { lang, uiLanguageSetting, setUiLanguage } = useI18n();
+  const { t, lang, uiLanguageSetting, setUiLanguage } = useI18n();
   const [step, setStep] = useState<number>(0);
   const [rect, setRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [cardPos, setCardPos] = useState<{ left: number; top: number } | null>(null);
@@ -78,7 +81,7 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
     };
   }, [open]);
 
-  const isFr = lang === "fr";
+  
 
   const handleDismiss = () => {
     if (nameDraft.trim() && nameDraft.trim() !== userDisplayName) {
@@ -106,7 +109,7 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
       setHwStatus(res);
       onUpdateSetting("whisper_model", modelId);
     } catch (err: any) {
-      setDlError(err?.message || (isFr ? "Échec du téléchargement." : "Download failed."));
+      setDlError(err?.message || (t("upd.downloadFailed")));
     } finally {
       setDlBusy(false);
     }
@@ -124,26 +127,24 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
   const isDownloading = dlBusy || dlState?.status === "downloading";
 
   const field = `w-full px-2.5 py-1.5 rounded-xl border text-xs focus:outline-none ${
-    isDark ? "bg-black/35 border-white/15 text-white" : "bg-white border-white/15 text-black"
+    isDark ? "bg-black/35 border-white/15 text-white" : "bg-white border-white/15 text-[#14151a] placeholder:text-zinc-500"
   }`;
 
   const steps: TourStep[] = [
     {
       id: "welcome",
-      title: isFr ? "Bienvenue" : "Welcome",
-      text: isFr
-        ? "Choisis ta langue et, si tu veux, ton prénom : il sert à reconnaître ta voix dans les réunions."
-        : "Pick your language and, if you like, your name: it labels your voice in meetings.",
+      title: t("tour.welcome"),
+      text: t("tour.welcomeText"),
       extra: (
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="block text-[10.5px] opacity-70 mb-1">{isFr ? "Langue de l'app" : "App language"}</label>
+            <label className="block text-note opacity-70 mb-1">{t("tour.lang")}</label>
             <KaonaSelect
               value={uiLanguageSetting}
               onChange={(e) => setUiLanguage(e.target.value as UiLanguageSetting)}
               className={field}
             >
-              <option value="auto">Auto</option>
+              <option value="auto">{t("tour.langAuto")}</option>
               {UI_LANGUAGES.map((l) => (
                 <option key={l.code} value={l.code}>
                   {l.nativeName}
@@ -152,12 +153,12 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
             </KaonaSelect>
           </div>
           <div>
-            <label className="block text-[10.5px] opacity-70 mb-1">{isFr ? "Ton prénom (optionnel)" : "Your name (optional)"}</label>
+            <label className="block text-note opacity-70 mb-1">{t("tour.name")}</label>
             <input
               type="text"
               value={nameDraft}
               onChange={(e) => setNameDraft(e.target.value)}
-              placeholder={isFr ? "Ex : Alex" : "e.g. Alex"}
+              placeholder={t("set.displayNamePlaceholder")}
               className={field}
             />
           </div>
@@ -168,10 +169,8 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
       id: "model",
       nav: { tab: "settings", section: "audio" },
       target: '[data-kaona-action="nav:settings"]',
-      title: isFr ? "Modèle vocal local" : "Local speech model",
-      text: isFr
-        ? "Flow choisit le modèle faster-whisper adapté à ton matériel. Les réglages du micro sont dans Paramètres, Audio."
-        : "Flow picks the faster-whisper model that fits your hardware. Microphone settings live in Settings, Audio.",
+      title: t("tour.model"),
+      text: t("tour.modelText"),
       extra: (
         <div className="p-2.5 rounded-2xl bg-black/25 border border-white/12 space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -180,16 +179,16 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
               <span className="truncate">
                 {hwStatus?.hardware?.gpu_name || "CPU / GPU Local"}
                 {hwStatus?.hardware?.vram_total_mb
-                  ? ` (${Math.round(hwStatus.hardware.vram_total_mb / 1024)} Go VRAM)`
+                  ? ` (${gigabytes(Math.round(hwStatus.hardware.vram_total_mb / 1024), lang)})`
                   : ""}
               </span>
             </span>
             {hwStatus?.active_model_cached || hwStatus?.any_model_cached ? (
               <span className="k-state k-state--ok shrink-0">
-                {hwStatus?.active_model} {isFr ? "prêt" : "ready"}
+                {hwStatus?.active_model} {t("tour.modelReady")}
               </span>
             ) : (
-              <span className="k-state k-state--warn shrink-0">{isFr ? "À télécharger" : "Download needed"}</span>
+              <span className="k-state k-state--warn shrink-0">{t("tour.modelMissing")}</span>
             )}
           </div>
           {isDownloading ? (
@@ -200,12 +199,12 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
                   style={{ width: `${Math.max(4, dlState?.percent || 5)}%` }}
                 />
               </div>
-              <div className="flex items-center justify-between text-[10.5px] font-mono opacity-85">
+              <div className="flex items-center justify-between text-note font-mono opacity-85">
                 <span>
-                  {dlState?.downloaded_mb || 0} / {dlState?.total_mb || recMeta?.approx_mb || 0} Mo ({dlState?.speed_mbps || 0} Mo/s)
+                  {dlState?.downloaded_mb || 0} / {megabytes(dlState?.total_mb || recMeta?.approx_mb || 0, lang)} ({megabytes(dlState?.speed_mbps || 0, lang)}/s)
                 </span>
                 <button type="button" onClick={handleCancelDownload} className="text-rose-300 hover:underline cursor-pointer">
-                  {isFr ? "Annuler" : "Cancel"}
+                  {t("common.cancel")}
                 </button>
               </div>
             </div>
@@ -213,17 +212,15 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
             <button
               type="button"
               onClick={() => handleDownloadRecommended(recModelId)}
-              className="w-full py-1.5 px-3 rounded-xl bg-(--kg-tint) hover:bg-[#d2bcff] text-[#110e1b] font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
+              className="w-full py-1.5 px-3 rounded-xl bg-(--kg-tint) hover:bg-[#d2bcff] text-[#110e1b] font-semibold text-note flex items-center justify-center gap-1.5 cursor-pointer transition"
             >
               <Download className="w-3.5 h-3.5" />
               <span>
-                {isFr
-                  ? `Télécharger ${recModelId} recommandé (~${recMeta?.approx_mb || 1550} Mo)`
-                  : `Download recommended ${recModelId} (~${recMeta?.approx_mb || 1550} MB)`}
+                {t("tour.modelGet", { model: recModelId, size: recMeta?.approx_mb || 1550 })}
               </span>
             </button>
           ) : null}
-          {dlError && <div className="text-[10.5px] text-amber-300">{dlError}</div>}
+          {dlError && <div className="text-note text-amber-300">{dlError}</div>}
         </div>
       ),
     },
@@ -231,10 +228,8 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
       id: "studio",
       nav: { tab: "settings", section: "audio" },
       target: '[data-kaona-action="nav:settings"]',
-      title: isFr ? "Filtre Studio Voice" : "Studio Voice filter",
-      text: isFr
-        ? "Un filtre neuronal léger retire ventilateurs, clavier et réverbération, sans charger la carte graphique."
-        : "A light neural filter removes fan noise, keyboard clicks and room echo, without loading the GPU.",
+      title: t("tour.noise"),
+      text: t("tour.noiseText"),
       extra: (
         <div className="px-3 py-2 rounded-2xl bg-black/25 border border-white/10 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1 h-5">
@@ -249,7 +244,7 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
           <button
             type="button"
             onClick={() => onUpdateSetting("studio_voice_enabled", !studioVoiceEnabled)}
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+            className={`px-2.5 py-1 rounded-xl text-note font-semibold flex items-center gap-1.5 cursor-pointer transition ${
               studioVoiceEnabled ? "bg-[#68bdb0] text-[#091513]" : "bg-white/10 hover:bg-white/20 text-current"
             }`}
           >
@@ -263,23 +258,21 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
       id: "home",
       nav: { tab: "home" },
       target: '[data-kaona-action="nav:home"]',
-      title: isFr ? "Accueil et dictées" : "Home and dictations",
-      text: isFr
-        ? "Place le curseur dans n'importe quelle application et maintiens ton raccourci : les mots s'affichent en direct dans la pilule. Tes dictées se retrouvent ici."
-        : "Put the cursor in any app and hold your shortcut: words appear live in the pill. Your dictations are listed here.",
+      title: t("tour.home"),
+      text: t("tour.homeText"),
       extra: (
         <div className="p-2.5 rounded-2xl bg-(--kg-tint)/15 border border-(--kg-tint)/35 flex items-center justify-between gap-2">
           <span className="font-mono text-xs font-bold text-[#e6d7ff]">
             <InlineIcon icon={Keyboard} size={13} />
-            {shortcutLabel(pttShortcut || "RightCtrl")}
+            {shortcutLabel(pttShortcut || shortcutDefault("shortcut_ptt"))}
           </span>
           <button
             type="button"
             onClick={triggerTestDictation}
-            className="px-3 py-1 rounded-xl bg-(--kg-tint) text-[#110e1b] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+            className="px-3 py-1 rounded-xl bg-(--kg-tint) text-[#110e1b] font-semibold text-note flex items-center gap-1 cursor-pointer"
           >
             <Mic className="w-3 h-3" />
-            <span>{testingMic ? "…" : isFr ? "Tester la pilule" : "Test Pill"}</span>
+            <span>{testingMic ? "…" : t("tour.testPill")}</span>
           </button>
         </div>
       ),
@@ -288,54 +281,42 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
       id: "conference",
       nav: { tab: "conference" },
       target: '[data-kaona-action="nav:conference"]',
-      title: isFr ? "Conférences" : "Conferences",
-      text: isFr
-        ? "Transcris une réunion avec plusieurs voix, obtiens un résumé et exporte-le en Markdown, texte ou sous-titres."
-        : "Transcribe a meeting with several speakers, get a summary and export it as Markdown, text or subtitles.",
+      title: t("tour.meetings"),
+      text: t("tour.meetingsText"),
     },
     {
       id: "styles",
       nav: { tab: "styles" },
       target: '[data-kaona-action="nav:styles"]',
-      title: isFr ? "Styles et tons" : "Styles and tones",
-      text: isFr
-        ? "Un style par application : ponctuation et ton s'adaptent à la fenêtre où tu dictes."
-        : "One style per app: punctuation and tone follow the window you dictate in.",
+      title: t("tour.styles"),
+      text: t("tour.stylesText"),
     },
     {
       id: "dictionary",
       nav: { tab: "dictionary" },
       target: '[data-kaona-action="nav:dictionary"]',
-      title: isFr ? "Dictionnaire" : "Dictionary",
-      text: isFr
-        ? "Ajoute les noms propres et les mots techniques que Flow doit écrire correctement."
-        : "Add the names and technical words Flow should spell correctly.",
+      title: t("tour.dict"),
+      text: t("tour.dictText"),
     },
     {
       id: "snippets",
       nav: { tab: "snippets" },
       target: '[data-kaona-action="nav:snippets"]',
-      title: isFr ? "Snippets" : "Snippets",
-      text: isFr
-        ? "Une phrase dite déclenche un texte complet : adresse, lien, formule de politesse."
-        : "A spoken phrase expands into a full text: an address, a link, a sign-off.",
+      title: t("tour.snippets"),
+      text: t("tour.snippetsText"),
     },
     {
       id: "notes",
       nav: { tab: "notes" },
       target: '[data-kaona-action="nav:notes"]',
-      title: isFr ? "Notes" : "Notes",
-      text: isFr
-        ? "Dicte des notes vocales et retrouve-les ici."
-        : "Dictate voice notes and find them here.",
+      title: t("tour.notes"),
+      text: t("tour.notesText"),
     },
     {
       id: "memory",
       target: '[data-tour="ask-memory"]',
       title: "Ask Memory",
-      text: isFr
-        ? "Ctrl+K ouvre la recherche dans toute ta mémoire vocale : dictées, réunions et notes."
-        : "Ctrl+K opens a search across your whole voice memory: dictations, meetings and notes.",
+      text: t("tour.memoryText"),
       extra: (
         <button
           type="button"
@@ -344,9 +325,9 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
         >
           <span className="flex items-center gap-2">
             <Search className="w-3.5 h-3.5 text-(--kg-tint-ink)" />
-            <span>{isFr ? "Ouvrir Ask Memory" : "Open Ask Memory"}</span>
+            <span>{t("tour.memoryOpen")}</span>
           </span>
-          <kbd className="px-2 py-0.5 rounded bg-black/30 font-mono text-[10.5px]">Ctrl+K</kbd>
+          <kbd className="px-2 py-0.5 rounded bg-black/30 font-mono text-note">Ctrl+K</kbd>
         </button>
       ),
     },
@@ -354,10 +335,8 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
       id: "account",
       nav: { tab: "settings", section: "account" },
       target: '[data-kaona-action="nav:settings"]',
-      title: isFr ? "Paramètres et compte" : "Settings and account",
-      text: isFr
-        ? "Dans Compte : le QR code du micro mobile, le mode 100 % local et le serveur MCP."
-        : "Under Account: the mobile microphone QR code, 100% local mode and the MCP server.",
+      title: t("tour.settings"),
+      text: t("tour.settingsText"),
       extra: (
         <button
           type="button"
@@ -368,7 +347,7 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
           className="w-full py-2 px-3 rounded-2xl bg-[#68bdb0]/20 hover:bg-[#68bdb0]/30 border border-[#68bdb0]/40 flex items-center justify-center gap-2 text-xs font-semibold text-[#9fd9cf] cursor-pointer transition"
         >
           <QrCode className="w-3.5 h-3.5" />
-          <span>{isFr ? "Voir le QR mobile, le mode local et MCP" : "View mobile QR, local mode and MCP"}</span>
+          <span>{t("tour.settingsOpen")}</span>
         </button>
       ),
     },
@@ -456,15 +435,7 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
     placeCard();
   }, [placeCard, step, dlState, hwStatus, nameDraft]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") handleDismiss();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, nameDraft]);
+  useEscapeLayer(open, handleDismiss);
 
   if (!open) return null;
 
@@ -485,9 +456,9 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
       <aside
         ref={cardRef as React.RefObject<HTMLElement>}
         role="dialog"
-        aria-label={isFr ? "Guide rapide Kaona Flow" : "Kaona Flow Quick Tour"}
+        aria-label={t("tour.label")}
         className={`k-tour__card fixed z-[85] w-[360px] max-w-[calc(100vw-2rem)] rounded-3xl border p-4 select-none ${
-          isDark ? "bg-[#11131d]/88 border-(--kg-tint)/35 text-[#f4f5fa]" : "bg-white/90 border-white/15 text-[#14151a]"
+          isDark ? "bg-[#11131d]/88 border-(--kg-tint)/35 text-[#f4f5fa]" : "bg-[#fcfbf9]/92 border-white/15 text-[#14151a]"
         }`}
         style={{
           left: cardPos?.left ?? undefined,
@@ -505,8 +476,8 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
             </span>
             <div className="min-w-0">
               <div className="text-xs font-semibold truncate">{current.title}</div>
-              <div className="text-[10.5px] opacity-65">
-                {isFr ? `Étape ${step + 1} sur ${totalSteps}` : `Step ${step + 1} of ${totalSteps}`}
+              <div className="text-note opacity-65">
+                {t("tour.stepOf", { n: step + 1, total: totalSteps })}
               </div>
             </div>
           </div>
@@ -514,9 +485,9 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
             type="button"
             onClick={handleDismiss}
             className="k-liquid k-liquid--sm flex items-center gap-1 cursor-pointer"
-            title={isFr ? "Passer le tutoriel" : "Skip tutorial"}
+            title={t("tour.skip")}
           >
-            <span>{isFr ? "Passer" : "Skip"}</span>
+            <span className="k-lab">{t("tour.skip")}</span>
             <X className="w-3 h-3" />
           </button>
         </div>
@@ -533,7 +504,7 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
                 key={s.id}
                 type="button"
                 onClick={() => setStep(idx)}
-                aria-label={`${isFr ? "Étape" : "Step"} ${idx + 1}`}
+                aria-label={t("tour.stepN", { n: idx + 1 })}
                 aria-current={idx === step ? "step" : undefined}
                 className={`h-1.5 rounded-full transition-all cursor-pointer ${
                   idx === step ? "w-4 bg-(--kg-tint)" : "w-1.5 bg-white/25 hover:bg-white/45"
@@ -546,25 +517,25 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
               <button
                 type="button"
                 onClick={() => setStep(step - 1)}
-                className={`px-2.5 py-1 rounded-xl text-[11px] cursor-pointer ${
+                className={`px-2.5 py-1 rounded-xl text-note cursor-pointer ${
                   isDark ? "bg-white/10 hover:bg-white/15" : "bg-white/8 hover:bg-white/15"
                 }`}
               >
-                {isFr ? "Précédent" : "Back"}
+                {t("common.back")}
               </button>
             )}
             <button
               type="button"
               onClick={handleNext}
-              className="px-3.5 py-1 rounded-xl text-[11px] font-semibold bg-(--kg-tint) hover:bg-[#d2bcff] text-[#110e1b] flex items-center gap-1 cursor-pointer transition"
+              className="px-3.5 py-1 rounded-xl text-note font-semibold bg-(--kg-tint) hover:bg-[#d2bcff] text-[#110e1b] flex items-center gap-1 cursor-pointer transition"
             >
               {step + 1 === totalSteps ? (
                 <>
                   <Check className="w-3 h-3" />
-                  <span>{isFr ? "Terminer" : "Done"}</span>
+                  <span>{t("tour.done")}</span>
                 </>
               ) : (
-                <span>{isFr ? "Suivant" : "Next"}</span>
+                <span>{t("common.next")}</span>
               )}
             </button>
           </div>

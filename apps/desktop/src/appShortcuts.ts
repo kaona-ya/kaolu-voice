@@ -11,7 +11,7 @@ export type AppShortcut = {
   label: string;
   /** Recorder spelling: "Ctrl+Shift+K". */
   combo: string;
-  /** Registered with the system (works while another app has the focus) instead of inside Kaona Flow. */
+  /** Registered with the system (works while another app has the focus) instead of inside Kaolu Voice. */
   global: boolean;
 };
 
@@ -78,8 +78,8 @@ export function comboProblem(combo: string, os: AppOs, { global }: { global: boo
 
 /** Default shortcuts of the other Kaona apps (global ones): a combination meant for another app. */
 const OTHER_APPS: Array<{ app: string; win: string[]; mac: string[] }> = [
-  { app: "Kaona Capture", win: ["PrintScreen", "Shift+PrintScreen", "Ctrl+PrintScreen"], mac: ["Win+Shift+2", "Win+Shift+7", "Win+Shift+8"] },
-  { app: "Kaona Wheel", win: ["Alt+Win"], mac: ["Alt+Space"] },
+  { app: "Kaolu Capture", win: ["PrintScreen", "Shift+PrintScreen", "Ctrl+PrintScreen"], mac: ["Win+Shift+2", "Win+Shift+7", "Win+Shift+8"] },
+  { app: "Kaolu Ring", win: ["Alt+Win"], mac: ["Alt+Space"] },
 ];
 
 export function otherAppUsing(combo: string, os: AppOs): string | null {
@@ -93,7 +93,7 @@ export function otherAppUsing(combo: string, os: AppOs): string | null {
 
 export type ComboOwner = { id: string; label: string; combo: string };
 
-/** Another action of Kaona Flow already using the combination (the one being edited is skipped). */
+/** Another action of Kaolu Voice already using the combination (the one being edited is skipped). */
 export function ownerOf(combo: string, owners: ComboOwner[], selfId?: string): ComboOwner | null {
   const c = canonicalCombo(combo);
   if (!c) return null;

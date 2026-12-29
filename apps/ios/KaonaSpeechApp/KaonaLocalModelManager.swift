@@ -45,28 +45,30 @@ public final class KaonaLocalModelManager: ObservableObject {
         public let id: String
         public let name: String
         public let engineFamily: String
-        public let subtitle: String
         public let sizeLabel: String
-        public let speedBadge: String
         public let isBuiltIn: Bool
         public let artifactURLs: [URL]
+        /// Mémoire vive minimale de l'iPhone, en Go.
+        public let minMemoryGB: Double
+        /// Génération minimale de la puce (16 pour A16, 18 pour A18…). 0 : toutes.
+        public let minChipGeneration: Int
 
         public init(
             id: String,
             name: String,
             engineFamily: String,
-            subtitle: String,
             sizeLabel: String,
-            speedBadge: String,
             isBuiltIn: Bool,
-            artifactURLs: [URL]
+            artifactURLs: [URL],
+            minMemoryGB: Double = 0,
+            minChipGeneration: Int = 0
         ) {
+            self.minMemoryGB = minMemoryGB
+            self.minChipGeneration = minChipGeneration
             self.id = id
             self.name = name
             self.engineFamily = engineFamily
-            self.subtitle = subtitle
             self.sizeLabel = sizeLabel
-            self.speedBadge = speedBadge
             self.isBuiltIn = isBuiltIn
             self.artifactURLs = artifactURLs
         }
@@ -86,65 +88,75 @@ public final class KaonaLocalModelManager: ObservableObject {
     public static let curatedSpecs: [LocalASRModelSpec] = [
         LocalASRModelSpec(
             id: "apple_ane",
-            name: "Apple Neural Engine (Live)",
+            name: "Apple Speech",
             engineFamily: "Apple Speech ANE",
-            subtitle: "Instant streaming • 0 MB extra storage",
             sizeLabel: "0 MB",
-            speedBadge: "~110 ms",
             isBuiltIn: true,
             artifactURLs: []
         ),
         LocalASRModelSpec(
             id: "whisperkit_tiny",
-            name: "Whisper Tiny (CoreML A18 Pro)",
+            name: "Whisper Tiny",
             engineFamily: "WhisperKit CoreML",
-            subtitle: "Ultra-light multilingual Whisper on ANE",
             sizeLabel: "~76 MB",
-            speedBadge: "~135 ms",
             isBuiltIn: false,
             artifactURLs: [
                 URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin")!
-            ]
+            ],
+            minMemoryGB: 3
         ),
         LocalASRModelSpec(
             id: "whisperkit_base",
-            name: "Whisper Base (CoreML A18 Pro)",
+            name: "Whisper Base",
             engineFamily: "WhisperKit CoreML",
-            subtitle: "Balanced FR/EN accuracy & speed offline",
             sizeLabel: "~145 MB",
-            speedBadge: "~185 ms",
             isBuiltIn: false,
             artifactURLs: [
                 URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin")!
-            ]
+            ],
+            minMemoryGB: 4
         ),
         LocalASRModelSpec(
             id: "whisperkit_turbo",
-            name: "Whisper Large v3 Turbo (Quantized)",
+            name: "Whisper Large v3 Turbo",
             engineFamily: "WhisperKit CoreML",
-            subtitle: "Flagship accuracy quantized for iPhone 16 Pro Max",
             sizeLabel: "~615 MB",
-            speedBadge: "~290 ms",
             isBuiltIn: false,
             artifactURLs: [
                 URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin")!
-            ]
+            ],
+            minMemoryGB: 6,
+            minChipGeneration: 16
         ),
         LocalASRModelSpec(
             id: "moonshine_base",
-            name: "Moonshine Base (Edge Neural)",
+            name: "Moonshine Base",
             engineFamily: "Moonshine ONNX/ANE",
-            subtitle: "Ultra-fast variable-length edge ASR",
             sizeLabel: "~128 MB",
-            speedBadge: "~150 ms",
             isBuiltIn: false,
             artifactURLs: [
                 URL(string: "https://huggingface.co/UsefulSensors/moonshine/resolve/main/onnx/merged/base/quantized/encoder_model.onnx")!,
                 URL(string: "https://huggingface.co/UsefulSensors/moonshine/resolve/main/onnx/merged/base/quantized/decoder_model_merged.onnx")!,
                 URL(string: "https://huggingface.co/UsefulSensors/moonshine/resolve/main/onnx/merged/base/quantized/tokenizer.json")!
-            ]
+            ],
+            minMemoryGB: 4
         )
     ]
+
+    /// L'iPhone sur lequel l'appli tourne.
+    public let device = KaonaDeviceChip.current
+
+    /// Vrai si ce modèle peut tourner sur cet iPhone.
+    public func isCompatible(_ spec: LocalASRModelSpec) -> Bool {
+        device.canRun(minMemoryGB: spec.minMemoryGB, minChipGeneration: spec.minChipGeneration)
+    }
+
+    /// Modèles écartés (trop lourds pour cet iPhone) et absents de la liste.
+    public var hiddenModelCount: Int {
+        Self.curatedSpecs.filter { spec in
+            !isCompatible(spec) && !availableModels.contains(where: { $0.id == spec.id })
+        }.count
+    }
 
     @Published public private(set) var availableModels: [LocalASRModelSpec]
     @Published public private(set) var installedModelIds: Set<String>
@@ -169,7 +181,10 @@ public final class KaonaLocalModelManager: ObservableObject {
 
     public init() {
         let specs = Self.curatedSpecs
-        self.availableModels = specs
+        let chip = KaonaDeviceChip.current
+        let compatibleIds = Set(specs.filter {
+            chip.canRun(minMemoryGB: $0.minMemoryGB, minChipGeneration: $0.minChipGeneration)
+        }.map(\.id))
 
         var installed: Set<String> = [Self.builtInModelId]
         let rootDir = Self.resolveModelsRootDirectory()
@@ -182,9 +197,11 @@ public final class KaonaLocalModelManager: ObservableObject {
             }
         }
         self.installedModelIds = installed
+        // Un modèle trop lourd reste listé s'il est déjà installé, pour pouvoir le supprimer.
+        self.availableModels = specs.filter { compatibleIds.contains($0.id) || installed.contains($0.id) }
 
         let preferred = KaonaSharedConfig.keyboardSettings.preferredLocalModelId
-        if installed.contains(preferred) && specs.contains(where: { $0.id == preferred }) {
+        if installed.contains(preferred) && compatibleIds.contains(preferred) {
             self.activeModelId = preferred
         } else {
             self.activeModelId = Self.builtInModelId
@@ -199,7 +216,7 @@ public final class KaonaLocalModelManager: ObservableObject {
     // MARK: - Selection & Lifecycle
 
     public func selectModel(_ id: String) {
-        guard availableModels.contains(where: { $0.id == id }) else { return }
+        guard let spec = availableModels.first(where: { $0.id == id }), isCompatible(spec) else { return }
         guard installedModelIds.contains(id) || id == Self.builtInModelId else { return }
         activeModelId = id
         var settings = KaonaSharedConfig.keyboardSettings
@@ -220,7 +237,7 @@ public final class KaonaLocalModelManager: ObservableObject {
             selectModel(Self.builtInModelId)
             return
         }
-        guard let spec = availableModels.first(where: { $0.id == id }) else { return }
+        guard let spec = availableModels.first(where: { $0.id == id }), isCompatible(spec) else { return }
         guard !isDownloading.contains(id) else { return }
         // Strict no-network mode: no model download at all (WhisperKit and the files below).
         guard !KaonaNetworkGate.isStrictMode else {
@@ -328,6 +345,9 @@ public final class KaonaLocalModelManager: ObservableObject {
         try? FileManager.default.removeItem(at: dir)
         installedModelIds.remove(id)
         downloadProgress.removeValue(forKey: id)
+        if let spec = availableModels.first(where: { $0.id == id }), !isCompatible(spec) {
+            availableModels.removeAll { $0.id == id }
+        }
         if activeModelId == id {
             selectModel(Self.builtInModelId)
         }
@@ -364,6 +384,11 @@ public final class KaonaLocalModelManager: ObservableObject {
     }
 
     // MARK: - On-Device Custom Model Transcription
+
+    /// A model other than Apple's recognition is chosen, and is on this iPhone.
+    public var hasModelToListenWith: Bool {
+        activeModelId != Self.builtInModelId && installedModelIds.contains(activeModelId)
+    }
 
     public func transcribeIfCustomModelReady(
         wavURL: URL,
@@ -695,5 +720,112 @@ public final class KaonaLocalModelManager: ObservableObject {
         guard let rawRecognized = rawRecognized else { return nil }
         let cleaned = KaonaSharedConfig.stripSubtitleHallucinations(rawRecognized)
         return cleaned.isEmpty ? nil : cleaned
+    }
+}
+
+// MARK: - Device chip
+
+/// Modèle d'iPhone, puce et mémoire vive, lus depuis l'identifiant matériel (`iPhone17,2`…).
+/// Un identifiant inconnu garde un repli prudent : la mémoire réelle décide seule.
+public struct KaonaDeviceChip: Sendable {
+    public let identifier: String
+    /// Nom commercial, s'il est connu.
+    public let modelName: String?
+    /// Nom de la puce (« A18 Pro »), s'il est connu.
+    public let chipName: String?
+    /// Génération de la puce (18 pour A18 et A18 Pro), 0 si inconnue.
+    public let chipGeneration: Int
+    /// Mémoire vive en Go.
+    public let memoryGB: Double
+
+    public static let current: KaonaDeviceChip = detect()
+
+    /// Court libellé de la puce pour l'interface et l'historique.
+    public var chipLabel: String { chipName ?? "Neural Engine" }
+
+    public func canRun(minMemoryGB: Double, minChipGeneration: Int) -> Bool {
+        guard memoryGB + 0.25 >= minMemoryGB else { return false }
+        guard minChipGeneration > 0 else { return true }
+        if chipGeneration > 0 { return chipGeneration >= minChipGeneration }
+        // Puce inconnue : seule une mémoire généreuse laisse passer un modèle lourd.
+        return memoryGB >= 8
+    }
+
+    private struct Entry {
+        let name: String
+        let chip: String?
+        let generation: Int
+        let memoryGB: Double
+    }
+
+    private static let table: [String: Entry] = [
+        "iPhone12,1": Entry(name: "iPhone 11", chip: "A13 Bionic", generation: 13, memoryGB: 4),
+        "iPhone12,3": Entry(name: "iPhone 11 Pro", chip: "A13 Bionic", generation: 13, memoryGB: 4),
+        "iPhone12,5": Entry(name: "iPhone 11 Pro Max", chip: "A13 Bionic", generation: 13, memoryGB: 4),
+        "iPhone12,8": Entry(name: "iPhone SE (2nd generation)", chip: "A13 Bionic", generation: 13, memoryGB: 3),
+        "iPhone13,1": Entry(name: "iPhone 12 mini", chip: "A14 Bionic", generation: 14, memoryGB: 4),
+        "iPhone13,2": Entry(name: "iPhone 12", chip: "A14 Bionic", generation: 14, memoryGB: 4),
+        "iPhone13,3": Entry(name: "iPhone 12 Pro", chip: "A14 Bionic", generation: 14, memoryGB: 6),
+        "iPhone13,4": Entry(name: "iPhone 12 Pro Max", chip: "A14 Bionic", generation: 14, memoryGB: 6),
+        "iPhone14,4": Entry(name: "iPhone 13 mini", chip: "A15 Bionic", generation: 15, memoryGB: 4),
+        "iPhone14,5": Entry(name: "iPhone 13", chip: "A15 Bionic", generation: 15, memoryGB: 4),
+        "iPhone14,2": Entry(name: "iPhone 13 Pro", chip: "A15 Bionic", generation: 15, memoryGB: 6),
+        "iPhone14,3": Entry(name: "iPhone 13 Pro Max", chip: "A15 Bionic", generation: 15, memoryGB: 6),
+        "iPhone14,6": Entry(name: "iPhone SE (3rd generation)", chip: "A15 Bionic", generation: 15, memoryGB: 4),
+        "iPhone14,7": Entry(name: "iPhone 14", chip: "A15 Bionic", generation: 15, memoryGB: 6),
+        "iPhone14,8": Entry(name: "iPhone 14 Plus", chip: "A15 Bionic", generation: 15, memoryGB: 6),
+        "iPhone15,2": Entry(name: "iPhone 14 Pro", chip: "A16 Bionic", generation: 16, memoryGB: 6),
+        "iPhone15,3": Entry(name: "iPhone 14 Pro Max", chip: "A16 Bionic", generation: 16, memoryGB: 6),
+        "iPhone15,4": Entry(name: "iPhone 15", chip: "A16 Bionic", generation: 16, memoryGB: 6),
+        "iPhone15,5": Entry(name: "iPhone 15 Plus", chip: "A16 Bionic", generation: 16, memoryGB: 6),
+        "iPhone16,1": Entry(name: "iPhone 15 Pro", chip: "A17 Pro", generation: 17, memoryGB: 8),
+        "iPhone16,2": Entry(name: "iPhone 15 Pro Max", chip: "A17 Pro", generation: 17, memoryGB: 8),
+        "iPhone17,1": Entry(name: "iPhone 16 Pro", chip: "A18 Pro", generation: 18, memoryGB: 8),
+        "iPhone17,2": Entry(name: "iPhone 16 Pro Max", chip: "A18 Pro", generation: 18, memoryGB: 8),
+        "iPhone17,3": Entry(name: "iPhone 16", chip: "A18", generation: 18, memoryGB: 8),
+        "iPhone17,4": Entry(name: "iPhone 16 Plus", chip: "A18", generation: 18, memoryGB: 8),
+        "iPhone17,5": Entry(name: "iPhone 16e", chip: "A18", generation: 18, memoryGB: 8),
+        "iPhone18,1": Entry(name: "iPhone 17 Pro", chip: "A19 Pro", generation: 19, memoryGB: 12),
+        "iPhone18,2": Entry(name: "iPhone 17 Pro Max", chip: "A19 Pro", generation: 19, memoryGB: 12),
+        "iPhone18,3": Entry(name: "iPhone 17", chip: "A19", generation: 19, memoryGB: 8),
+        "iPhone18,4": Entry(name: "iPhone Air", chip: "A19 Pro", generation: 19, memoryGB: 12),
+        "iPhone18,5": Entry(name: "iPhone 17e", chip: "A19", generation: 19, memoryGB: 8),
+        // Génération suivante : puce plus récente que l'A19, nom de puce non affiché.
+        "iPhone19,2": Entry(name: "iPhone 18 Pro", chip: nil, generation: 20, memoryGB: 12),
+        "iPhone19,3": Entry(name: "iPhone 18 Pro Max", chip: nil, generation: 20, memoryGB: 12),
+        "iPhone19,4": Entry(name: "iPhone Duo", chip: nil, generation: 20, memoryGB: 12),
+    ]
+
+    static func hardwareIdentifier() -> String {
+        if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"], !simulated.isEmpty {
+            return simulated
+        }
+        var info = utsname()
+        uname(&info)
+        return withUnsafeBytes(of: &info.machine) { raw in
+            String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
+    }
+
+    static func detect() -> KaonaDeviceChip {
+        let id = hardwareIdentifier()
+        let physicalGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
+        if let entry = table[id] {
+            return KaonaDeviceChip(
+                identifier: id,
+                modelName: entry.name,
+                chipName: entry.chip,
+                chipGeneration: entry.generation,
+                memoryGB: entry.memoryGB
+            )
+        }
+        // iPhone inconnu (plus récent que la table, ou autre appareil) : mémoire mesurée, arrondie.
+        return KaonaDeviceChip(
+            identifier: id,
+            modelName: nil,
+            chipName: nil,
+            chipGeneration: 0,
+            memoryGB: physicalGB.rounded()
+        )
     }
 }

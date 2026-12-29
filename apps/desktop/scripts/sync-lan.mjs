@@ -28,9 +28,6 @@ export const SHARED = [
   'electron/lan/store.cjs',
   'electron/lan/transfer.cjs',
   'electron/lan/x509.cjs',
-  'electron/share/lan-transport.cjs',
-  'electron/share/share-client.cjs',
-  'scripts/check-share-policy.mjs',
   'scripts/sync-lan.mjs',
 ];
 

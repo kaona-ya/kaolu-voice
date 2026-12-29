@@ -1,4 +1,4 @@
-// Kaona Flow's clipboard items between two computers over kaona-lan/1, with fake dialogs: nothing
+// Kaolu Voice's clipboard items between two computers over kaona-lan/1, with fake dialogs: nothing
 // listens until sharing is on, only a paired device may send, and each item waits for an OK.
 import test from "node:test";
 import assert from "node:assert/strict";

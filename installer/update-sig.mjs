@@ -1,10 +1,10 @@
-// Ed25519 signature of a Kaona Flow update, for the three publish scripts
+// Ed25519 signature of a Kaolu Voice update, for the three publish scripts
 // (installer/publish_win_update.mjs, installer/publish_linux_update.mjs, apps/macos/publish-update.mjs).
 //
-// Signs the artifact with the offline Kaona suite key (apps/desktop/scripts/sign-update.mjs,
+// Signs the artifact with the offline Kaolu Suite key (apps/desktop/scripts/sign-update.mjs,
 // key file named by KAONA_UPDATE_SIGNING_KEY, never printed), checks the signature, then uploads
 // `<name>.sig` next to it in kaona-api, through the SSH route like the artifact itself. Called BEFORE the artifact and
-// the manifest are sent: no signature, nothing is published. Since 2.4.3, Kaona Flow refuses an
+// the manifest are sent: no signature, nothing is published. Since 2.4.3, Kaolu Voice refuses an
 // update without a valid .sig (engine/update_signature.py, electron/update-signature.cjs).
 //
 // Since the v3 format, two files are published side by side:
@@ -41,7 +41,7 @@ export function assertUpdatePlatform(platform) {
 }
 
 export function signAndUploadSignature({ appKey, artifactPath, name, version, platform, token, ssh }) {
-  if (appKey !== "speech") throw new Error(`signature Kaona Flow réservée à l'appli « speech » (reçu ${appKey})`);
+  if (appKey !== "speech") throw new Error(`signature Kaolu Voice réservée à l'appli « speech » (reçu ${appKey})`);
   assertUpdatePlatform(platform);
   const sign = spawnSync(
     process.execPath,

@@ -60,7 +60,7 @@ export const WebDictationNotice: React.FC<{ className?: string }> = ({ className
   if (!lines.length) return null;
 
   return (
-    <div className={`text-[11px] leading-snug opacity-70 space-y-0.5 ${className}`} role="status" aria-live="polite">
+    <div className={`text-note leading-snug opacity-70 space-y-0.5 ${className}`} role="status" aria-live="polite">
       {lines.map((line) => (
         <p key={line}>{line}</p>
       ))}

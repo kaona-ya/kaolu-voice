@@ -1,4 +1,4 @@
-// npm test: the window shell of Kaona Flow.
+// npm test: the window shell of Kaolu Voice.
 //   - electron/window-prefs.cjs: defaults (today's behaviour), booleans only, saved and read back;
 //   - src/i18n/shellStrings.ts: the 15 languages carry every key, with the same {placeholders};
 //   - no emoji in what the browser sign-in, the tray menu and the window settings show;
@@ -83,7 +83,7 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8").replace(/\r\
     const hit = text.match(EMOJI);
     assert.equal(hit, null, `${name}: emoji ${hit && hit[0]}`);
   }
-  console.log("  ✓ no emoji: Kaona ID card, shell strings, tray menu, window prefs");
+  console.log("  ✓ no emoji: Kaolu Account card, shell strings, tray menu, window prefs");
 }
 
 // ── macOS: Template menu bar icon, overlays out of Mission Control ──

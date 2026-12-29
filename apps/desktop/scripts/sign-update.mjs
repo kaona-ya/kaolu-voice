@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Ed25519 signature of Kaona Flow installers (format: electron/update-signature.cjs, also checked
+// Ed25519 signature of Kaolu Voice installers (format: electron/update-signature.cjs, also checked
 // by engine/update_signature.py). Adapted from kaona-wheel/scripts/sign-update.mjs.
 // installer/publish_win_update.mjs, installer/publish_linux_update.mjs and
 // apps/macos/publish-update.mjs call it before uploading, and upload the .sig.
@@ -12,10 +12,9 @@
 // Publish them in kaona-api next to the installer (PUT files/<installer>.sig and .v3.sig).
 //
 // Private key: the offline key of the Kaona Electron suite, kept outside the repository,
-// as a PKCS#8 PEM file or a 32-byte seed in hex. Read in this order, no default:
+// as a PKCS#8 PEM file or a 32-byte seed in hex. Read from a file only, in this order, no default:
 //   1. --key-file <path>
-//   2. env KAONA_UPDATE_SIGNING_KEY (path to the key file, same name as Kaona Files)
-//   3. env KAONA_FLOW_UPDATE_PRIVATE_KEY (the seed itself, 64 hex chars)
+//   2. env KAONA_UPDATE_SIGNING_KEY (path to the key file, same name as Kaolu Files)
 // It is never printed. Before writing anything, the script checks that it matches
 // UPDATE_PUBLIC_KEY_HEX in electron/update-signature.cjs: a wrong key would make
 // every update refused.
@@ -47,11 +46,10 @@ function embeddedPublicKeyHex() {
   return sig.UPDATE_PUBLIC_KEY_HEX.toLowerCase();
 }
 
-function readKeyMaterial(keyFile) {
+export function readKeyMaterial(keyFile) {
   if (keyFile) return fs.readFileSync(keyFile, "utf8");
   if (process.env.KAONA_UPDATE_SIGNING_KEY) return fs.readFileSync(process.env.KAONA_UPDATE_SIGNING_KEY, "utf8");
-  if (process.env.KAONA_FLOW_UPDATE_PRIVATE_KEY) return process.env.KAONA_FLOW_UPDATE_PRIVATE_KEY;
-  throw new Error("Clé privée absente : --key-file, KAONA_UPDATE_SIGNING_KEY (chemin du fichier de la clé) ou KAONA_FLOW_UPDATE_PRIVATE_KEY.");
+  throw new Error("Clé privée absente : --key-file ou KAONA_UPDATE_SIGNING_KEY (chemin du fichier de la clé).");
 }
 
 /** Ed25519 private key from a PKCS#8 PEM or a 64-hex seed. */

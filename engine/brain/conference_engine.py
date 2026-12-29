@@ -110,7 +110,7 @@ NON_PERSON_STOPWORDS = {
     "moi", "toi", "lui", "leur", "leurs", "mon", "ton", "son", "ma", "ta", "sa",
     "très", "trop", "plus", "moins", "bien", "mal", "peut", "faut", "super", "génial",
     "parfait", "nickel", "merci", "salut", "bonjour", "bonsoir", "coucou", "hello",
-    "kaona", "uppwind", "flow", "speech", "claude",
+    "kaona", "kaolu", "voice", "uppwind", "flow", "speech", "claude",
     "antigravity", "gemini", "deepseek", "ollama", "whisper", "windows", "discord",
     "whatsapp", "chrome", "brave", "firefox", "edge", "google", "github", "docker",
     "pogosphere",
@@ -1150,7 +1150,7 @@ def build_conference_llm_prompt(
         )
 
     sys_prompt = (
-        "Tu es l'expert en synthèse de conférences et réunions de Kaona Speech.\n"
+        "Tu es l'expert en synthèse de conférences et réunions de Kaolu Voice.\n"
         "Ta mission est d'analyser la transcription complète d'une conférence/réunion (souvent orale, avec hésitations, "
         "changements d'avis et discussions techniques/créatives) et de produire son MODE COMPACTÉ.\n"
         "RÈGLES STRICTES :\n"
@@ -1447,7 +1447,7 @@ def build_conference_qa_prompt(
     full_transcript = (conference.get("full_transcript") or "")[:14000]
 
     sys_prompt = (
-        "Tu es l'assistant d'analyse de conférence de Kaona Speech.\n"
+        "Tu es l'assistant d'analyse de conférence de Kaolu Voice.\n"
         "Tu disposes de la synthèse structurée (Mode Compacté) ET de la transcription intégrale horodatée (Mode Entier) d'une conférence.\n"
         "RÈGLES IMPORTANTES :\n"
         "1. Réponds de manière précise, directe et structurée en français (utilise des listes à tirets `- ` dès que tu énumères plusieurs points).\n"
@@ -1559,7 +1559,7 @@ def format_conference_export(
     import json as _json
 
     fmt = (export_format or "md_complete").strip().lower()
-    title = str(conf.get("title") or "Conférence Kaona Speech").strip()
+    title = str(conf.get("title") or "Conférence Kaolu Voice").strip()
     created_at = str(conf.get("created_at") or "").strip()
     duration_sec = float(conf.get("duration_sec") or 0.0)
     dur_mm = int(duration_sec // 60)
@@ -1878,7 +1878,7 @@ def format_conference_export(
 <html lang="fr">
 <head>
 <meta charset="utf-8" />
-<title>{_html.escape(title)} — Kaona Speech</title>
+<title>{_html.escape(title)} — Kaolu Voice</title>
 <style>
   body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f1117; color: #eef2ff; max-width: 920px; margin: 32px auto; padding: 24px; line-height: 1.6; }}
   h1 {{ font-size: 24px; margin-bottom: 6px; color: #f8fafc; }}
@@ -1934,7 +1934,7 @@ def build_hybrid_notes_prompts(
     transcript_blob = "\n".join(transcript_lines) if transcript_lines else (conference.get("full_transcript") or "")[:14000]
 
     sys_prompt = (
-        "Tu es l'assistant de notes de réunion de Kaona Flow : tu complètes les notes de l'utilisateur avec la transcription.\n"
+        "Tu es l'assistant de notes de réunion de Kaolu Voice : tu complètes les notes de l'utilisateur avec la transcription.\n"
         "L'utilisateur a pris des notes rapides/brutes pendant l'appel (`<human_notes>`). Ces notes représentent "
         "CE QUI COMPTE VRAIMENT pour lui.\n"
         "Ta mission :\n"

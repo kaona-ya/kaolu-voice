@@ -1,4 +1,4 @@
-"""macOS platform layer for the Kaona Speech engine.
+"""macOS platform layer for the Kaolu Voice engine.
 
 The engine (engine/main.py) and its helpers were written for Windows. On a Mac,
 `engine/macos/run.py` replaces the Windows-only functions (engine/win32/*, the

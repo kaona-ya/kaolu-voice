@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Kaona Flow iPhone : archive App Store (Release), contrôles, puis export ou envoi.
+# Kaolu Voice iPhone : archive App Store (Release), contrôles, puis export ou envoi.
 #
 # À lancer dans le Terminal du Mac, jamais par SSH : la signature échoue sans
 # session graphique (errSecInternalComponent, trousseau verrouillé). Depuis le PC,
@@ -39,7 +39,7 @@ finish() {
 }
 
 {
-  echo "== $(date) Kaona Flow iPhone : archive App Store"
+  echo "== $(date) Kaolu Voice iPhone : archive App Store"
   rm -f "$RES"
   if [ ! -f "$REQ" ]; then
     echo "Pas de demande ($REQ) : rien à faire."

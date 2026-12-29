@@ -46,6 +46,13 @@ class DependencyLockTests(unittest.TestCase):
             missing = [w for w in wanted if w not in locked]
             self.assertEqual(missing, [], f"{folder} : relancer installer/lock_requirements.py")
 
+    def test_windows_brings_the_cpp_runtime_with_it(self):
+        # A new Windows has no msvcp140.dll: without this package nothing can be transcribed.
+        self.assertIn("msvc-runtime", _lock_entries(ROOT / "engine/requirements.lock.txt"))
+        whisper = (ROOT / "engine/brain/asr_whisper.py").read_text(encoding="utf-8")
+        declared = whisper.index("\n_register_cpp_runtime()")
+        self.assertLess(declared, whisper.index("from faster_whisper import"))
+
     def test_app_installs_only_from_the_lock_with_hashes(self):
         main = (ROOT / "apps/desktop/electron/main.cjs").read_text(encoding="utf-8")
         self.assertEqual(main.count('"requirements.lock.txt")'), 3)

@@ -1,9 +1,9 @@
 """
-Kaona Speech — Windows UIPI (Administrator Window) Detection & Zero-UAC High-Integrity Injector Bridge
+Kaolu Voice — Windows UIPI (Administrator Window) Detection & Zero-UAC High-Integrity Injector Bridge
 
 Problem Solved:
   Windows UIPI (User Interface Privilege Isolation) silently drops `SendInput` (`Ctrl+V`) sent from a
-  standard Medium-Integrity process (`Kaona Speech`) into an Elevated High-Integrity window
+  standard Medium-Integrity process (`Kaolu Voice`) into an Elevated High-Integrity window
   (`PowerShell Admin`, `Windows Terminal Admin`, `CMD Admin`, `Regedit`, `Taskmgr`, elevated IDEs).
 
 Two-Tier Solution:
@@ -12,12 +12,12 @@ Two-Tier Solution:
      When the target window is Elevated and the bridge isn't active yet, `injector.py` keeps the
      polished text on the clipboard (instead of restoring old clipboard over a dropped `SendInput`)
      and notifies the Floating Pill so the user knows `Ctrl+V` is ready or can enable the bridge in 1 click.
-  2. 1-Click Persistent Zero-UAC Elevated Bridge (`KaonaSpeechUIPIBridge` on `127.0.0.1:18767`):
+  2. 1-Click Persistent Zero-UAC Elevated Bridge (`KaoluVoiceUIPIBridge` on `127.0.0.1:18767`):
      A tiny High-Integrity localhost micro-daemon started at logon via Windows Task Scheduler (`/RL HIGHEST`),
-     authenticated in constant time via `%LOCALAPPDATA%\\KaonaSpeech\\engine-token` (`X-Kaona-Token`),
+     authenticated in constant time via `%LOCALAPPDATA%\\KaoluVoice\\engine-token` (`X-Kaona-Token`),
      whose sole capability is dispatching `Ctrl+V` / `Ctrl+Shift+V` keystrokes into elevated HWNDs in < 6 ms.
      The daemon is a native executable (`native/uipi-bridge`) installed in
-     `Program Files\\Kaona Speech\\UipiBridge`; this module only installs it and talks to it.
+     `Program Files\\Kaolu Voice\\UipiBridge`; this module only installs it and talks to it.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from engine import app_paths
 from engine.store import is_windows_store
 
 if sys.platform == "win32":
@@ -45,7 +46,7 @@ else:
 
 UIPI_BRIDGE_HOST = "127.0.0.1"
 UIPI_BRIDGE_PORT = 18767
-SCHEDULED_TASK_NAME = "KaonaSpeechUIPIBridge"
+SCHEDULED_TASK_NAME = "KaoluVoiceUIPIBridge"
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 TOKEN_QUERY = 0x0008
@@ -96,10 +97,7 @@ if sys.platform == "win32":
 
 def _token_file_path() -> Path:
     override = os.environ.get("KAONA_TOKEN_FILE")
-    if override:
-        return Path(override)
-    local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(local_app) / "KaonaSpeech" / "engine-token"
+    return Path(override) if override else app_paths.token_dir() / "engine-token"
 
 
 def _read_local_engine_token() -> str:
@@ -244,11 +242,14 @@ def paste_via_uipi_bridge(target_hwnd: int, ctrl_shift_v: bool = False, timeout:
 # connexion suivante, sans demande UAC.
 #
 # Maintenant : la tâche lance `KaonaUipiBridge.exe` (native/uipi-bridge, Rust sans dépendance)
-# copié dans `Program Files\Kaona Speech\UipiBridge`, où seuls les administrateurs écrivent.
+# copié dans `Program Files\Kaolu Voice\UipiBridge`, où seuls les administrateurs écrivent.
 # Plus aucun fichier du profil n'est exécuté avec les droits élevés.
 
 BRIDGE_EXE_NAME = "KaonaUipiBridge.exe"
-BRIDGE_INSTALL_SUBDIR = ("Kaona Speech", "UipiBridge")
+BRIDGE_INSTALL_SUBDIR = ("Kaolu Voice", "UipiBridge")
+# The bridge installed under the former name: replaced (or removed) with the current one.
+FORMER_TASK_NAME = "KaonaSpeechUIPIBridge"
+FORMER_INSTALL_SUBDIR = ("Kaona Speech", "UipiBridge")
 
 
 def _system_dir() -> Path:
@@ -314,11 +315,20 @@ $env:PSModulePath = $sys + '\\WindowsPowerShell\\v1.0\\Modules'
 $taskName = {task}
 $dir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) {subdir}
 $dst = Join-Path $dir {exe}
+$formerDir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) {former_subdir}
+function Remove-Folder($d) {{
+  if (Test-Path -LiteralPath $d) {{ Remove-Item -LiteralPath $d -Recurse -Force }}
+  $parent = Split-Path -Parent $d
+  if ((Test-Path -LiteralPath $parent) -and -not (Get-ChildItem -LiteralPath $parent -Force)) {{
+    Remove-Item -LiteralPath $parent -Force
+  }}
+}}
 function Stop-KaonaBridge {{
-  $t = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-  if ($t) {{
-    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+  foreach ($name in @($taskName, {former_task})) {{
+    if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {{
+      Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+      Unregister-ScheduledTask -TaskName $name -Confirm:$false
+    }}
   }}
   Get-Process -Name 'KaonaUipiBridge' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Milliseconds 300
@@ -331,6 +341,8 @@ def _ps_preamble() -> str:
         task=_ps_quote(SCHEDULED_TASK_NAME),
         subdir=_ps_quote("\\".join(BRIDGE_INSTALL_SUBDIR)),
         exe=_ps_quote(BRIDGE_EXE_NAME),
+        former_task=_ps_quote(FORMER_TASK_NAME),
+        former_subdir=_ps_quote("\\".join(FORMER_INSTALL_SUBDIR)),
     )
 
 
@@ -361,6 +373,7 @@ try {{
   $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
   Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
   Start-ScheduledTask -TaskName $taskName
+  Remove-Folder $formerDir
   exit 0
 }} catch {{
   exit 1
@@ -371,11 +384,8 @@ try {{
 def build_uninstall_script() -> str:
     return _ps_preamble() + """try {
   Stop-KaonaBridge
-  if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
-  $parent = Split-Path -Parent $dir
-  if ((Test-Path -LiteralPath $parent) -and -not (Get-ChildItem -LiteralPath $parent -Force)) {
-    Remove-Item -LiteralPath $parent -Force
-  }
+  Remove-Folder $dir
+  Remove-Folder $formerDir
   exit 0
 } catch {
   exit 1
@@ -422,12 +432,17 @@ def parse_task_command(task_xml: str) -> str:
 
 
 def get_uipi_task_command() -> Optional[str]:
-    """`None` si la tâche n'existe pas, sinon le programme qu'elle lance."""
+    """`None` si la tâche n'existe pas, sinon le programme qu'elle lance (tâche à l'ancien nom comprise)."""
+    command = _task_command(SCHEDULED_TASK_NAME)
+    return command if command is not None else _task_command(FORMER_TASK_NAME)
+
+
+def _task_command(task_name: str) -> Optional[str]:
     if sys.platform != "win32":
         return None
     try:
         res = subprocess.run(
-            [_schtasks_exe(), "/Query", "/TN", SCHEDULED_TASK_NAME, "/XML"],
+            [_schtasks_exe(), "/Query", "/TN", task_name, "/XML"],
             capture_output=True,
             timeout=4.0,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -496,7 +511,7 @@ def enable_uipi_bridge() -> Dict[str, Any]:
         raise RuntimeError("Le pont administrateur n'est pas disponible dans la version Microsoft Store.")
     source = find_bridge_source_exe()
     if source is None:
-        raise RuntimeError("Le pont administrateur n'est pas fourni avec cette version de Kaona Speech.")
+        raise RuntimeError("Le pont administrateur n'est pas fourni avec cette version de Kaolu Voice.")
 
     current_user = os.environ.get("USERNAME") or ""
     user_domain = os.environ.get("USERDOMAIN") or ""
@@ -504,8 +519,7 @@ def enable_uipi_bridge() -> Dict[str, Any]:
 
     # Ancien script d'installation éventuel (versions précédentes).
     try:
-        local_vault = Path(os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")) / "KaonaSpeech"
-        (local_vault / "install_uipi_bridge.ps1").unlink(missing_ok=True)
+        (app_paths.vault_dir() / "install_uipi_bridge.ps1").unlink(missing_ok=True)
     except Exception:
         pass
 

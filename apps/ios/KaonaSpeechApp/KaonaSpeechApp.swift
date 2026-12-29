@@ -8,8 +8,8 @@ import UIKit
 // MARK: - iPhone 16 Pro Max Action Button & Siri Shortcuts AppIntents
 @available(iOS 16.0, *)
 struct KaonaToggleDictationIntent: AppIntent {
-    static var title: LocalizedStringResource = "Dictate with Kaona Flow"
-    static var description = IntentDescription("Starts or finishes a Kaona Flow voice dictation (Action Button, Back Tap, or Shortcuts).")
+    static var title: LocalizedStringResource = "Dictate with Kaolu Voice"
+    static var description = IntentDescription("Starts or finishes a Kaolu Voice voice dictation (Action Button, Back Tap, or Shortcuts).")
     static var openAppWhenRun: Bool = false
 
     @MainActor
@@ -29,8 +29,8 @@ struct KaonaToggleDictationIntent: AppIntent {
 
 @available(iOS 16.0, *)
 struct KaonaVoiceNoteIntent: AppIntent {
-    static var title: LocalizedStringResource = "New Voice Note in Kaona Flow"
-    static var description = IntentDescription("Dictates and saves a quick Voice Note synced via Kaona ID.")
+    static var title: LocalizedStringResource = "New Voice Note in Kaolu Voice"
+    static var description = IntentDescription("Dictates and saves a quick Voice Note synced via Kaolu Account.")
     static var openAppWhenRun: Bool = false
 
     @MainActor
@@ -50,8 +50,8 @@ struct KaonaVoiceNoteIntent: AppIntent {
 
 @available(iOS 16.0, *)
 struct KaonaAskAssistantIntent: AppIntent {
-    static var title: LocalizedStringResource = "Ask Kaona (Voice Agent)"
-    static var description = IntentDescription("Triggers the 'Dis Kaona / Hey Kaona' voice agent to create calendar events, reminders, notes, translations, or PC tasks.")
+    static var title: LocalizedStringResource = "Ask Kaolu (Voice Agent)"
+    static var description = IntentDescription("Triggers the 'Dis Kaolu / Hey Kaolu' voice agent to create calendar events, reminders, notes, translations, or PC tasks.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
@@ -59,15 +59,15 @@ struct KaonaAskAssistantIntent: AppIntent {
         NotificationCenter.default.post(name: .kaonaSelectDashboardTab, object: 0)
         KaonaAssistantAgent.shared.startVoicePrompt()
         let lang = FlowAudioDaemon.shared.uiLanguage
-        let msg = lang == .fr ? "Je t’écoute, que puis-je faire ?" : "Listening, how can I help?"
+        let msg = KaonaL10n.tr("assistant.listening", lang)
         return .result(dialog: IntentDialog(stringLiteral: msg))
     }
 }
 
 @available(iOS 16.0, *)
 struct KaonaPromptArchitectIntent: AppIntent {
-    static var title: LocalizedStringResource = "Prompt Architect Mobile (Claude Code / Antigravity)"
-    static var description = IntentDescription("Opens Kaona Prompt Architect in continuous street brain-dump mode to structure and inject a prompt into Antigravity or Claude Code on your PC.")
+    static var title: LocalizedStringResource = "Dictate a Prompt"
+    static var description = IntentDescription("Opens Prompt Architect: speak freely, then send the prompt to your computer.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
@@ -75,15 +75,15 @@ struct KaonaPromptArchitectIntent: AppIntent {
         NotificationCenter.default.post(name: .kaonaSelectDashboardTab, object: 0)
         NotificationCenter.default.post(name: .kaonaOpenPromptArchitect, object: true)
         let lang = FlowAudioDaemon.shared.uiLanguage
-        let msg = lang == .fr ? "Mode Prompt Architect prêt — flux de pensée libre activé." : "Prompt Architect ready — free-flow voice capture armed."
+        let msg = KaonaL10n.tr("architect.ready", lang)
         return .result(dialog: IntentDialog(stringLiteral: msg))
     }
 }
 
 @available(iOS 16.0, *)
 struct KaonaTimeMachineShortcutIntent: AppIntent {
-    static var title: LocalizedStringResource = "Catch Last 30s (Kaona Time-Machine)"
-    static var description = IntentDescription("Retroactively captures and transcribes the last 30–60 seconds from the circular RAM ring buffer into your Voice Notes and Clipboard.")
+    static var title: LocalizedStringResource = "Rewind 30 Seconds"
+    static var description = IntentDescription("Turns the last 30 or 60 seconds into a note, and copies it. Rewind must be on.")
     static var openAppWhenRun: Bool = false
 
     @MainActor
@@ -93,9 +93,7 @@ struct KaonaTimeMachineShortcutIntent: AppIntent {
         if let text = await daemon.captureTimeMachineRetroactive(injectToKeyboard: true), !text.isEmpty {
             return .result(dialog: IntentDialog(stringLiteral: text))
         }
-        let msg = lang == .fr
-            ? "Aucune audio récente en mémoire (active d’abord le Mode Balade Time-Machine)."
-            : "No recent audio buffered in RAM (arm Walk Time-Machine mode first)."
+        let msg = KaonaL10n.tr("rewind.nothing", lang)
         return .result(dialog: IntentDialog(stringLiteral: msg))
     }
 }
@@ -117,10 +115,31 @@ enum KaonaHostAppChoice: String, AppEnum {
     case chatgpt = "chatgpt"
     case instagram = "instagram"
     case chrome = "chrome"
+#if !KAONA_APP_STORE
     case pokemongo = "pokemongo"
+#endif
 
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Host App"
 
+#if KAONA_APP_STORE
+    static var caseDisplayRepresentations: [KaonaHostAppChoice: DisplayRepresentation] = [
+        .claude: "Claude",
+        .messages: "Messages",
+        .discord: "Discord",
+        .whatsapp: "WhatsApp",
+        .telegram: "Telegram",
+        .messenger: "Messenger",
+        .mail: "Mail",
+        .gmail: "Gmail",
+        .outlook: "Outlook",
+        .slack: "Slack",
+        .notion: "Notion",
+        .notes: "Notes",
+        .chatgpt: "ChatGPT",
+        .instagram: "Instagram",
+        .chrome: "Chrome"
+    ]
+#else
     static var caseDisplayRepresentations: [KaonaHostAppChoice: DisplayRepresentation] = [
         .claude: "Claude",
         .messages: "Messages",
@@ -139,12 +158,13 @@ enum KaonaHostAppChoice: String, AppEnum {
         .chrome: "Chrome",
         .pokemongo: "Pokémon GO"
     ]
+#endif
 }
 
 @available(iOS 16.0, *)
 struct KaonaRememberHostAppIntent: AppIntent {
     static var title: LocalizedStringResource = "Remember Active App for Auto-Return"
-    static var description = IntentDescription("Silently records the foreground app in Kaona Flow so any Cold-Start keyboard dictation bounces right back to that app automatically.")
+    static var description = IntentDescription("Silently records the foreground app in Kaolu Voice so any Cold-Start keyboard dictation bounces right back to that app automatically.")
     static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Opened App")
@@ -160,7 +180,7 @@ struct KaonaRememberHostAppIntent: AppIntent {
 @available(iOS 16.0, *)
 struct KaonaTrackOpenedAppIntent: AppIntent {
     static var title: LocalizedStringResource = "Track Opened App Dynamically (Shortcut Input)"
-    static var description = IntentDescription("Pass 'Shortcut Input' in a single multi-app iOS Personal Automation ('App -> Is Opened -> Run Immediately') so Kaona Flow always knows the exact previous app to bounce back to.")
+    static var description = IntentDescription("Pass 'Shortcut Input' in a single multi-app iOS Personal Automation ('App -> Is Opened -> Run Immediately') so Kaolu Voice always knows the exact previous app to bounce back to.")
     static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Opened App Name (Shortcut Input)")
@@ -182,7 +202,7 @@ struct KaonaShortcutsProvider: AppShortcutsProvider {
                 "Dictate with \(.applicationName)",
                 "Dicter avec \(.applicationName)"
             ],
-            shortTitle: "Dictate (Kaona)",
+            shortTitle: "Dictate (Kaolu)",
             systemImageName: "waveform.circle.fill"
         )
         AppShortcut(
@@ -191,7 +211,7 @@ struct KaonaShortcutsProvider: AppShortcutsProvider {
                 "Catch last 30 seconds with \(.applicationName)",
                 "Rattraper avec \(.applicationName)"
             ],
-            shortTitle: "Time-Machine -30s",
+            shortTitle: "Rewind 30 s",
             systemImageName: "gobackward.30"
         )
         AppShortcut(
@@ -210,8 +230,8 @@ struct KaonaShortcutsProvider: AppShortcutsProvider {
                 "Hey \(.applicationName)",
                 "Demander à \(.applicationName)"
             ],
-            shortTitle: "Dis Kaona",
-            systemImageName: "waveform.badge.sparkles"
+            shortTitle: "Dis Kaolu",
+            systemImageName: "waveform"
         )
         AppShortcut(
             intent: KaonaVoiceNoteIntent(),
@@ -243,6 +263,17 @@ public struct KaonaPendingPairing: Identifiable {
 
 @main
 struct KaonaSpeechApp: App {
+    init() {
+        // Before anything reads the keychain.
+        KaonaInstallMark.thisInstallation?.run()
+        #if !KAONA_APP_STORE
+        KaonaClosingLog.shared.open()
+        #endif
+        #if targetEnvironment(simulator)
+        KaonaDebugDemo.seedIfRequested()
+        #endif
+    }
+
     @StateObject private var daemon = FlowAudioDaemon.shared
     @State private var pendingPairing: KaonaPendingPairing? = nil
     /// Lien d'appairage v3 en attente de confirmation et du code affiché sur le PC.
@@ -300,14 +331,13 @@ struct KaonaSpeechApp: App {
             KaonaSpeechDashboardView()
                 .environmentObject(daemon)
                 .environment(\.layoutDirection, daemon.uiLanguage.isRTL ? .rightToLeft : .leftToRight)
+                // Texts follow the size chosen in the iPhone's Settings, up to the first accessibility size.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .preferredColorScheme(.dark)
                 .alert(item: $pendingPairing) { pairing in
-                    let isFr = (daemon.uiLanguage == .fr)
-                    let title = isFr ? "Appairer avec un ordinateur ?" : "Pair with Computer?"
-                    let msg = isFr
-                        ? "Nom : \(pairing.pcName)\nAdresse : \(pairing.host):\(pairing.port)\n\nConfirmez-vous l'appairage ? Vos futures dictées audio seront transmises à cet ordinateur."
-                        : "Name: \(pairing.pcName)\nAddress: \(pairing.host):\(pairing.port)\n\nDo you want to pair with this PC? Your future voice dictations will be routed to it."
-                    let btnText = isFr ? "Appairer" : "Pair"
+                    let title = KaonaL10n.tr("pair.title")
+                    let msg = KaonaL10n.tr("pair.legacy_message", with: [pairing.pcName, pairing.host, pairing.port])
+                    let btnText = KaonaL10n.tr("pair.confirm")
                     return Alert(
                         title: Text(title),
                         message: Text(msg),
@@ -331,19 +361,16 @@ struct KaonaSpeechApp: App {
                     )
                 }
                 .alert(
-                    daemon.uiLanguage == .fr ? "Lien d'appairage refusé" : "Pairing link refused",
+                    KaonaL10n.tr("pair.refused_title", daemon.uiLanguage),
                     isPresented: $legacyPairingBlocked
                 ) {
                     Button("OK", role: .cancel) {}
                 } message: {
-                    Text(daemon.uiLanguage == .fr
-                        ? "Cet iPhone est appairé en connexion chiffrée : un lien à l'ancien format (HTTP non chiffré) est refusé. Pour l'utiliser quand même, touche d'abord « Oublier ce PC » dans les réglages."
-                        : "This iPhone is paired over an encrypted connection: an old-format link (unencrypted HTTP) is refused. To use one anyway, first tap \"Forget this PC\" in Settings.")
+                    Text(KaonaL10n.tr("pair.refused_message", daemon.uiLanguage))
                 }
                 .sheet(item: $pendingPairingV3) { link in
                     KaonaGatewayPairingV3Sheet(
                         link: link,
-                        isFr: daemon.uiLanguage == .fr,
                         onPaired: {
                             pendingPairingV3 = nil
                             daemon.probePcReachabilityInBackground(force: true)
@@ -393,9 +420,7 @@ struct KaonaSpeechApp: App {
                         let isAutoHop = comps?.queryItems?.contains(where: { $0.name == "autohop" && $0.value == "1" }) ?? false
                         let hostHint = comps?.queryItems?.first(where: { $0.name == "host" })?.value
                         Task { @MainActor in
-                            let reason = daemon.uiLanguage == .fr
-                                ? "Déverrouiller le Coffre Express Kaona"
-                                : "Unlock Kaona Express Vault"
+                            let reason = KaonaL10n.tr("vault.unlock_reason", daemon.uiLanguage)
                             let res = await KaonaClipboardVaultStore.authenticateVaultWithBiometrics(reason: reason)
                             if res.success {
                                 UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -410,6 +435,9 @@ struct KaonaSpeechApp: App {
                                 NotificationCenter.default.post(name: .kaonaOpenClipboardVault, object: 2)
                             }
                         }
+                    case "kaona-id":
+                        KaonaScreenRequest.opensAccount = true
+                        NotificationCenter.default.post(name: .kaonaSelectDashboardTab, object: 4)
                     case "pair":
                         handlePairLink(url)
                     default:
@@ -434,7 +462,6 @@ struct KaonaSpeechApp: App {
 /// En cas de refus, le texte `detail` du PC s'affiche et l'utilisateur peut réessayer.
 struct KaonaGatewayPairingV3Sheet: View {
     let link: KaonaGatewayPairingV3.Link
-    let isFr: Bool
     let onPaired: () -> Void
     let onCancel: () -> Void
 
@@ -452,36 +479,32 @@ struct KaonaGatewayPairingV3Sheet: View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent(isFr ? "Nom" : "Name", value: link.pcName)
-                    LabeledContent(isFr ? "Adresse" : "Address", value: "\(link.host):\(link.port)")
+                    LabeledContent(KaonaL10n.tr("pair.name"), value: link.pcName)
+                    LabeledContent(KaonaL10n.tr("pair.address"), value: "\(link.host):\(link.port)")
                 } footer: {
-                    Text(isFr
-                        ? "Tes futures dictées seront transmises à cet ordinateur, en connexion chiffrée."
-                        : "Your future dictations will be sent to this computer over an encrypted connection.")
+                    Text(KaonaL10n.tr("pair.encrypted_note"))
                 }
 
                 Section {
-                    TextField(isFr ? "Groupe n° \(fingerprintGroup + 1)" : "Group no. \(fingerprintGroup + 1)", text: $fingerprintGroupInput)
+                    TextField(KaonaL10n.tr("pair.group", with: [fingerprintGroup + 1]), text: $fingerprintGroupInput)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                         .font(.system(.title3, design: .monospaced))
                         .disabled(busy)
                 } header: {
-                    Text(isFr ? "Empreinte affichée sur le PC" : "Fingerprint shown on the PC")
+                    Text(KaonaL10n.tr("pair.fingerprint"))
                 } footer: {
-                    Text(isFr
-                        ? "Sur le PC, l'empreinte du certificat s'affiche en 4 groupes de 4 caractères. Saisis le groupe n° \(fingerprintGroup + 1)."
-                        : "On the PC, the certificate fingerprint is shown as 4 groups of 4 characters. Type group no. \(fingerprintGroup + 1).")
+                    Text(KaonaL10n.tr("pair.fingerprint_hint", with: [fingerprintGroup + 1]))
                 }
 
                 Section {
-                    TextField(isFr ? "Code affiché sur le PC" : "Code shown on the PC", text: $code)
+                    TextField(KaonaL10n.tr("pair.code"), text: $code)
                         .keyboardType(.numberPad)
                         .textContentType(.oneTimeCode)
                         .font(.system(.title3, design: .monospaced))
                         .disabled(busy)
                 } header: {
-                    Text(isFr ? "Code affiché sur le PC" : "Code shown on the PC")
+                    Text(KaonaL10n.tr("pair.code"))
                 } footer: {
                     if let errorText = errorText {
                         Text(errorText)
@@ -492,7 +515,7 @@ struct KaonaGatewayPairingV3Sheet: View {
                 Section {
                     Button(action: submit) {
                         HStack {
-                            Text(isFr ? "Appairer" : "Pair")
+                            Text(KaonaL10n.tr("pair.confirm"))
                             if busy {
                                 Spacer()
                                 ProgressView()
@@ -502,11 +525,11 @@ struct KaonaGatewayPairingV3Sheet: View {
                     .disabled(busy || digitsCount < 8)
                 }
             }
-            .navigationTitle(isFr ? "Appairer avec un ordinateur ?" : "Pair with Computer?")
+            .navigationTitle(KaonaL10n.tr("pair.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(isFr ? "Annuler" : "Cancel") { onCancel() }
+                    Button(KaonaL10n.tr("common.cancel")) { onCancel() }
                         .disabled(busy)
                 }
             }
@@ -518,9 +541,7 @@ struct KaonaGatewayPairingV3Sheet: View {
         guard !busy else { return }
         guard KaonaGatewayPairingV3.fingerprintGroupMatches(link.fingerprint, group: fingerprintGroup, typed: fingerprintGroupInput) else {
             // Rien n'est envoyé : le lien ne correspond pas à l'écran du PC.
-            errorText = isFr
-                ? "Cette empreinte ne correspond pas au lien : il ne vient peut-être pas de ton PC. Rien n'a été envoyé. Rescanne le QR Code affiché sur le PC."
-                : "This fingerprint does not match the link: it may not come from your PC. Nothing was sent. Scan the QR code shown on the PC again."
+            errorText = KaonaL10n.tr("pair.mismatch")
             return
         }
         busy = true
@@ -532,8 +553,7 @@ struct KaonaGatewayPairingV3Sheet: View {
                 let enrollment = try await KaonaGatewayPairingV3.enroll(
                     link: link,
                     code: typed,
-                    deviceName: deviceName,
-                    isFr: isFr
+                    deviceName: deviceName
                 )
                 KaonaGatewayPairingV3.apply(enrollment, link: link)
                 busy = false
@@ -542,21 +562,28 @@ struct KaonaGatewayPairingV3Sheet: View {
                 busy = false
                 code = ""
                 errorText = (error as? KaonaGatewayPairingV3.EnrollError)?.message
-                    ?? (isFr ? "Appairage impossible." : "Pairing failed.")
+                    ?? KaonaL10n.tr("pair.failed")
             }
         }
     }
 }
 
-// MARK: - 4-Tab Kaona OS iOS Dashboard (v3.0)
+// MARK: - 4-Tab Kaolu Suite iOS Dashboard (v3.0)
 struct KaonaSpeechDashboardView: View {
     @EnvironmentObject var daemon: FlowAudioDaemon
     @ObservedObject private var modelManager = KaonaLocalModelManager.shared
     @ObservedObject private var memoryEngine = KaonaMemoryEngine.shared
     @ObservedObject private var promptArchitect = KaonaPromptArchitectCoordinator.shared
+    @ObservedObject private var offlinePolicy = KaonaOfflinePolicy.shared
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(KaonaDictationLook.storageKey) private var dictationLook: KaonaDictationLook = .dawnAndCursor
+    @ScaledMetric(relativeTo: .title2) private var liveWordsSize: CGFloat = 23
+    @State private var caretSpot = KaonaCaretSpot()
 
-    @State private var selectedTab: Int = 0
+    @State private var selectedTab: Int = KaonaDebugLaunch.initialTab
+    /// Bumped after the administrator flag is re-read from the account, so the settings redraw.
+    @State private var adminFlagRevision: Int = 0
     @State private var notesSubMode: Int = 1
     @State private var showPromptArchitectSheet: Bool = false
     @State private var showDictionarySheet: Bool = false
@@ -578,9 +605,10 @@ struct KaonaSpeechDashboardView: View {
     @State private var sandboxText: String = ""
     @State private var noteDraft: String = ""
     @State private var historySearch: String = ""
+    @State private var showClearHistoryConfirm: Bool = false
     @State private var copiedHistoryBadgeKey: String? = nil
 
-    // Ask Kaona Memory (v3.4 Cross-Device PC + Mac + iPhone Semantic Q&A)
+    // Ask Kaolu Memory (v3.4 Cross-Device PC + Mac + iPhone Semantic Q&A)
     @State private var memoryQuestionInput: String = ""
     @State private var memoryFilter: KaonaMemoryFilterKind = .all
     @State private var isAskingMemory: Bool = false
@@ -606,16 +634,18 @@ struct KaonaSpeechDashboardView: View {
     @State private var newSnippetExpansion: String = ""
     @State private var syncedAppleReplacements: [KaonaSnippetEntry] = KaonaSharedConfig.syncedAppleTextReplacements
 
-    // Synced Custom Style Creator (Kaona ID)
+    // Synced Custom Style Creator (Kaolu Account)
     @State private var showCreateCustomStyleForm: Bool = false
     @State private var newStyleName: String = ""
     @State private var newStyleTonePrompt: String = ""
     @State private var newStyleLanguage: String = ""
+#if !KAONA_APP_STORE
     @State private var isSyncingPogoSphere: Bool = false
     @State private var pogoSyncedJustNow: Bool = false
     @State private var pogoUsernameDraft: String = KaonaSharedConfig.pogoProfileUsername
+#endif
 
-    // Kaona ID Auth Inputs
+    // Kaolu Account Auth Inputs
     @State private var kaonaEmailInput: String = KaonaIdClient.shared.email ?? ""
     @State private var kaonaCodeInput: String = ""
     @State private var kaonaCodeSent: Bool = false
@@ -654,36 +684,41 @@ struct KaonaSpeechDashboardView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             AnyView(dictateTab)
+                .tint(KaonaTheme.control)
                 .tabItem {
                     Label(KaonaL10n.tr("tab.dictate", lang), systemImage: "waveform.circle.fill")
                 }
                 .tag(0)
 
             KaonaTranslateTabView()
+                .tint(KaonaTheme.control)
                 .tabItem {
                     Label(KaonaL10n.tr("tab.translate", lang), systemImage: "character.bubble.fill")
                 }
                 .tag(1)
 
             KaonaConferenceTabView()
+                .tint(KaonaTheme.control)
                 .tabItem {
                     Label(KaonaL10n.tr("tab.conference", lang), systemImage: "person.3.fill")
                 }
                 .tag(2)
 
             AnyView(notesAndHistoryTab)
+                .tint(KaonaTheme.control)
                 .tabItem {
-                    Label(KaonaL10n.tr("tab.memory", lang), systemImage: "brain.head.profile")
+                    Label(KaonaL10n.tr("tab.history", lang), systemImage: "clock.arrow.circlepath")
                 }
                 .tag(3)
 
             AnyView(settingsTab)
+                .tint(KaonaTheme.control)
                 .tabItem {
                     Label(KaonaL10n.tr("tab.settings", lang), systemImage: "gearshape.fill")
                 }
                 .tag(4)
         }
-        .tint(Color(red: 0.56, green: 0.90, blue: 0.84))
+        .tint(KaonaTheme.accent)
         .sheet(isPresented: $showBugReportSheet) {
             AnyView(kaonaBugReportModalView)
                 .presentationDetents([.medium, .large])
@@ -749,13 +784,39 @@ struct KaonaSpeechDashboardView: View {
         } message: {
             Text(KaonaL10n.tr("consent.cloud_message", lang))
         }
+        // Asked once per account. It closes only with an answer; until then nothing of it is sent.
+        .alert(KaonaL10n.tr("sync.meetings_notes_title", lang), isPresented: Binding(
+            get: { daemon.kaonaIdStatus.asksMeetingsNotes && !showCloudAIConsentAlert && scenePhase == .active },
+            set: { _ in }
+        )) {
+            Button(KaonaL10n.tr("sync.meetings_notes_yes", lang)) { daemon.answerMeetingsNotes(true) }
+            Button(KaonaL10n.tr("sync.meetings_notes_no", lang), role: .cancel) { daemon.answerMeetingsNotes(false) }
+        } message: {
+            Text(String(format: KaonaL10n.tr("sync.meetings_notes_message", lang), daemon.kaonaIdStatus.email ?? KaonaBrand.accountName(lang)))
+        }
+        .modifier(KaonaPcOrderAlert(lang: lang, waits: showCloudAIConsentAlert || daemon.kaonaIdStatus.asksMeetingsNotes))
         .onAppear {
+            if KaonaDebugLaunch.startsDictation {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    if !KaonaDebugLaunch.sayWords(to: daemon) { daemon.startRecording() }
+                }
+            }
             consumePendingControlCenterActionIfNeeded()
             if KaonaSharedConfig.needsCloudAIConsentPrompt { showCloudAIConsentAlert = true }
             syncedAppleReplacements = KaonaSharedConfig.syncedAppleTextReplacements
             memoryEngine.loadIfNeeded()
             Task {
+                await KaonaIdClient.shared.refreshAdminFlag()
+                adminFlagRevision += 1
                 await KaonaPogoSearchCatalog.syncLiveFromPogoSphereAPI()
+            }
+        }
+        .onChange(of: offlinePolicy.strictMode) { _, isStrict in
+            // The account could not be reached in strict mode: read the administrator flag now.
+            guard !isStrict else { return }
+            Task {
+                await KaonaIdClient.shared.refreshAdminFlag()
+                adminFlagRevision += 1
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
@@ -773,7 +834,10 @@ struct KaonaSpeechDashboardView: View {
                 vaultItems = KaonaClipboardVaultStore.loadVaultItems()
                 isVaultUnlockedInApp = KaonaClipboardVaultStore.isVaultCurrentlyUnlocked
                 Task {
+                    await KaonaIdClient.shared.refreshAdminFlag()
+                    adminFlagRevision += 1
                     await daemon.syncAll()
+                    adminFlagRevision += 1
                     await KaonaPogoSearchCatalog.syncLiveFromPogoSphereAPI()
                     await promptArchitect.flushQueuedPrompts()
                 }
@@ -805,27 +869,10 @@ struct KaonaSpeechDashboardView: View {
         }
     }
 
-    // MARK: - Discreet Top-Bar Bug Report Button (Adjacent to Settings)
-    private var discreetBugReportToolbarButton: some View {
-        Button(action: {
-            bugErrorText = ""
-            bugSentSuccess = false
-            showBugReportSheet = true
-        }) {
-            HStack(spacing: 4) {
-                Image(systemName: "ladybug")
-                    .font(.system(size: 11.5, weight: .medium))
-                Text(KaonaL10n.tr("bug.button", lang))
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundColor(Color(white: 0.78))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(Color.white.opacity(0.09)))
-            .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.8))
-        }
-        .buttonStyle(.plain)
+    private func openBugReport() {
+        bugErrorText = ""
+        bugSentSuccess = false
+        showBugReportSheet = true
     }
 
     // MARK: - Tab 1: Dictate (Clean, Scannable Dashboard + 1-Tap Personal Dictionary & Recent Dictations)
@@ -835,61 +882,40 @@ struct KaonaSpeechDashboardView: View {
                 kaonaAmbientBackground
 
                 ScrollView {
-                    VStack(spacing: 14) {
+                    LazyVStack(spacing: 12) {
+                        AnyView(dictateHeaderRow)
+                        if daemon.kaonaIdStatus.sessionEnded {
+                            AnyView(sessionEndCard)
+                        }
                         if daemon.isAutoHopBannerVisible {
                             AnyView(autoHopActiveBanner)
                         }
-                        AnyView(topStandbyPill)
                         AnyView(voiceOrbCard)
-                        AnyView(dictateQuickShortcutsRow)
-                        AnyView(clipboardVaultQuickBarCard)
                         if !daemon.lastTranscript.isEmpty {
                             AnyView(aiRewriteCard)
                         }
-                        AnyView(recentDictationsCard)
+                        AnyView(dictateQuickShortcutsRow)
 
-                        settingsSectionHeader(
-                            icon: "waveform.badge.mic",
-                            title: lang == .fr ? "OUTILS VOCAUX" : "VOICE TOOLS",
-                            tint: Color(red: 0.56, green: 0.90, blue: 0.84)
-                        )
-                        AnyView(liveDictationAndTimeMachineCard)
-                        KaonaAssistantCardView()
-
-                        // Clean collapsible drawer for secondary / testing tools so the main Dictate view stays super crisp & readable!
                         Button(action: {
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 showAdvancedDictateTools.toggle()
                             }
                         }) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundColor(Color(red: 0.62, green: 0.88, blue: 0.98))
-                                Text(
-                                    lang == .fr
-                                        ? "Styles, Micro, Continuité & Bac à sable clavier"
-                                        : "Styles, Mic Gate, Continuity & Keyboard Sandbox"
-                                )
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(.white)
+                            HStack(spacing: 10) {
+                                Text(KaonaL10n.tr("dictate.more_tools", lang))
                                 Spacer()
                                 Image(systemName: showAdvancedDictateTools ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 11.5, weight: .bold))
-                                    .foregroundColor(Color(white: 0.65))
+                                    .font(.system(.caption, weight: .semibold))
+                                    .foregroundColor(KaonaTheme.textDim)
                             }
-                            .padding(.horizontal, 15)
-                            .padding(.vertical, 13)
-                            .background(.ultraThinMaterial)
-                            .cornerRadius(18)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 18)
-                                    .stroke(Color.white.opacity(0.11), lineWidth: 1)
-                            )
+                            .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.kaonaSecondary)
 
                         if showAdvancedDictateTools {
+                            AnyView(clipboardVaultQuickBarCard)
+                            AnyView(liveDictationAndTimeMachineCard)
+                            KaonaAssistantCardView()
                             AnyView(styleProfileQuickCard)
                             AnyView(micSensitivityGateCard)
                             AnyView(continuityQuickCard)
@@ -901,57 +927,17 @@ struct KaonaSpeechDashboardView: View {
                     .padding(.bottom, 28)
                 }
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 7) {
-                        Image("OrbSoft")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 22, height: 22)
-                        Text("Kaona Flow")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(.white)
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 6) {
-                        Button(action: {
-                            dictionarySheetTab = 0
-                            showDictionarySheet = true
-                        }) {
-                            Image(systemName: "character.book.closed.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
-                                .frame(width: 28, height: 28)
-                                .background(Circle().fill(Color.white.opacity(0.10)))
-                        }
-                        .buttonStyle(.plain)
-                        discreetBugReportToolbarButton
-                        Button(action: {
-                            selectedTab = 4
-                        }) {
-                            Image(systemName: "gearshape.fill")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(Color(white: 0.82))
-                                .frame(width: 28, height: 28)
-                                .background(Circle().fill(Color.white.opacity(0.10)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 
     private func settingsSectionHeader(icon: String, title: String, tint: Color) -> some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
-                .font(.system(size: 11.5, weight: .bold))
+                .font(.system(.caption, weight: .bold))
                 .foregroundColor(tint)
             Text(title)
-                .font(.system(size: 11.5, weight: .bold))
-                .tracking(0.6)
+                .font(.system(.caption, weight: .bold))
                 .foregroundColor(Color(white: 0.78))
             Spacer()
         }
@@ -963,102 +949,28 @@ struct KaonaSpeechDashboardView: View {
         let dictCount = daemon.customDictionary.count
         let queuedCount = promptArchitect.queuedPrompts.count
         return HStack(spacing: 10) {
-            Button(action: {
+            KaonaToolTile(
+                symbol: "character.book.closed",
+                title: KaonaL10n.tr("dictionary.title", lang),
+                detail: KaonaL10n.tr("dictionary.subtitle", lang),
+                count: dictCount
+            ) {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 dictionarySheetTab = 0
                 showDictionarySheet = true
-            }) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(Color(red: 0.16, green: 0.44, blue: 0.40))
-                                .frame(width: 30, height: 30)
-                            Image(systemName: "character.book.closed.fill")
-                                .font(.system(size: 13.5, weight: .bold))
-                                .foregroundColor(Color(red: 0.62, green: 0.96, blue: 0.88))
-                        }
-                        Spacer()
-                        Text("\(dictCount)")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(Color(red: 0.62, green: 0.96, blue: 0.88))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.white.opacity(0.10)))
-                    }
-                    Text(lang == .fr ? "Dictionnaire perso" : "Personal Dictionary")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                    Text(lang == .fr ? "Mots protégés & raccourcis" : "Protected words & snippets")
-                        .font(.system(size: 11))
-                        .foregroundColor(Color(white: 0.68))
-                        .lineLimit(1)
-                }
-                .padding(13)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.ultraThinMaterial)
-                .cornerRadius(20)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20)
-                        .stroke(Color(red: 0.56, green: 0.90, blue: 0.84).opacity(0.32), lineWidth: 1)
-                )
             }
-            .buttonStyle(.plain)
-
-            Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                showPromptArchitectSheet = true
-            }) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color(red: 0.56, green: 0.36, blue: 0.96), Color(red: 0.94, green: 0.54, blue: 0.24)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .frame(width: 30, height: 30)
-                            Image(systemName: "terminal.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(.white)
-                        }
-                        Spacer()
-                        if queuedCount > 0 {
-                            Text("\(queuedCount)")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(.black)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(Color.orange))
-                        } else {
-                            Circle()
-                                .fill(promptArchitect.pcReachable ? Color.green : Color(white: 0.45))
-                                .frame(width: 8, height: 8)
-                        }
-                    }
-                    Text("Prompt Architect")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                    Text(lang == .fr ? "Envoi PC Antigravity / Claude" : "Send to PC Antigravity / Claude")
-                        .font(.system(size: 11))
-                        .foregroundColor(Color(white: 0.68))
-                        .lineLimit(1)
+            // Shown only once a computer is paired: without one the tile leads nowhere.
+            if !KaonaSharedConfig.pairedPcName.isEmpty {
+                KaonaToolTile(
+                    symbol: "terminal",
+                    title: "Prompt Architect",
+                    detail: KaonaL10n.tr("architect.subtitle", lang),
+                    count: queuedCount
+                ) {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showPromptArchitectSheet = true
                 }
-                .padding(13)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.ultraThinMaterial)
-                .cornerRadius(20)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20)
-                        .stroke(Color(red: 0.64, green: 0.48, blue: 0.98).opacity(0.32), lineWidth: 1)
-                )
             }
-            .buttonStyle(.plain)
         }
     }
 
@@ -1074,50 +986,33 @@ struct KaonaSpeechDashboardView: View {
             showClipboardVaultSheet = true
         }) {
             HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(red: 0.16, green: 0.42, blue: 0.52), Color(red: 0.16, green: 0.50, blue: 0.44)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 36, height: 36)
-                    Image(systemName: "doc.on.clipboard.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(.white)
-                }
+                Image(systemName: "doc.on.clipboard")
+                    .font(.system(.body, weight: .medium))
+                    .foregroundColor(KaonaTheme.accent)
+                    .frame(width: 28)
 
                 VStack(alignment: .leading, spacing: 2.5) {
-                    Text(lang == .fr ? "Presse-papiers & Coffre Express" : "Smart Clipboard & Express Vault")
-                        .font(.system(size: 13.5, weight: .bold))
+                    Text(KaonaL10n.tr("clips.title", lang))
+                        .font(.system(.footnote, weight: .bold))
                         .foregroundColor(.white)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     Text(
-                        lang == .fr
-                            ? "\(recentCount)/15 récents (textes & images) · \(pinnedCount) épinglés · \(vaultCount) coffre 🔒"
-                            : "\(recentCount)/15 recent (text & images) · \(pinnedCount) pinned · \(vaultCount) vault 🔒"
+                        KaonaL10n.tr("clips.counts", lang, with: [recentCount, pinnedCount, vaultCount])
                     )
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundColor(Color(white: 0.70))
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 }
 
                 Spacer()
 
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                    .font(.system(.caption, weight: .bold))
+                    .foregroundColor(KaonaTheme.accent)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(.ultraThinMaterial)
-            .cornerRadius(20)
-            .overlay(
-                RoundedRectangle(cornerRadius: 20)
-                    .stroke(Color(red: 0.42, green: 0.84, blue: 0.92).opacity(0.32), lineWidth: 1)
-            )
+            .kaonaCard()
         }
         .buttonStyle(.plain)
     }
@@ -1132,22 +1027,22 @@ struct KaonaSpeechDashboardView: View {
                 ScrollView {
                     VStack(spacing: 14) {
                         Picker("", selection: $clipboardVaultTab) {
-                            Text(lang == .fr ? "Récents (\(recentItems.count)/15)" : "Recent (\(recentItems.count)/15)").tag(0)
-                            Text(lang == .fr ? "Épinglés (\(pinnedItems.count))" : "Pinned (\(pinnedItems.count))").tag(1)
-                            Text(lang == .fr ? "Coffre 🔒 (\(vaultItems.count))" : "Vault 🔒 (\(vaultItems.count))").tag(2)
+                            Text(KaonaL10n.tr("clips.recent_n", lang, with: [recentItems.count])).tag(0)
+                            Text(KaonaL10n.tr("clips.pinned_n", lang, with: [pinnedItems.count])).tag(1)
+                            Text(KaonaL10n.tr("clips.vault_n", lang, with: [vaultItems.count])).tag(2)
                         }
                         .pickerStyle(.segmented)
 
                         if !clipboardSheetStatus.isEmpty {
                             Text(clipboardSheetStatus)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(Color(red: 0.56, green: 0.94, blue: 0.84))
+                                .font(.system(.caption, weight: .semibold))
+                                .foregroundColor(KaonaTheme.accent)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(
                                     RoundedRectangle(cornerRadius: 12)
-                                        .fill(Color(red: 0.14, green: 0.34, blue: 0.32).opacity(0.55))
+                                        .fill(Color(white: 0.296).opacity(0.55))
                                 )
                         }
 
@@ -1156,38 +1051,38 @@ struct KaonaSpeechDashboardView: View {
                             HStack(spacing: 9) {
                                 Button(action: {
                                     if KaonaClipboardVaultStore.isSystemPasteboardConcealed() {
-                                        flashClipboardSheetStatus(lang == .fr ? "🔒 Mot de passe ignoré automatiquement" : "🔒 Password skipped automatically")
+                                        flashClipboardSheetStatus(KaonaL10n.tr("clips.password_skipped", lang))
                                     } else if let captured = KaonaClipboardVaultStore.captureSystemPasteboardIfChanged(force: true) {
                                         clipboardItems = KaonaClipboardVaultStore.loadItems()
                                         UINotificationFeedbackGenerator().notificationOccurred(.success)
                                         flashClipboardSheetStatus(
                                             captured.kind == .image
-                                                ? (lang == .fr ? "✓ Image copiée enregistrée (\(captured.text))" : "✓ Copied image saved (\(captured.text))")
-                                                : (lang == .fr ? "✓ Texte copié enregistré" : "✓ Copied text saved")
+                                                ? (KaonaL10n.tr("clips.image_saved", lang))
+                                                : (KaonaL10n.tr("clips.text_saved", lang))
                                         )
                                     } else {
-                                        flashClipboardSheetStatus(lang == .fr ? "Presse-papiers vide" : "Clipboard is empty")
+                                        flashClipboardSheetStatus(KaonaL10n.tr("clips.empty_clipboard", lang))
                                     }
                                 }) {
                                     HStack(spacing: 6) {
                                         Image(systemName: "arrow.down.doc.fill")
-                                            .font(.system(size: 12, weight: .bold))
-                                        Text(lang == .fr ? "Capturer le presse-papiers" : "Capture Clipboard")
-                                            .font(.system(size: 12.5, weight: .bold))
+                                            .font(.system(.caption, weight: .bold))
+                                        Text(KaonaL10n.tr("clips.capture", lang))
+                                            .font(.system(.footnote, weight: .bold))
                                     }
                                     .foregroundColor(.black)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 11)
-                                    .background(RoundedRectangle(cornerRadius: 14).fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                                    .background(RoundedRectangle(cornerRadius: 14).fill(KaonaTheme.accent))
                                 }
                                 .buttonStyle(.plain)
 
                                 PhotosPicker(selection: $selectedClipboardPhotoItem, matching: .images) {
                                     HStack(spacing: 5) {
                                         Image(systemName: "photo.badge.plus")
-                                            .font(.system(size: 12.5, weight: .bold))
-                                        Text(lang == .fr ? "+ Photo" : "+ Photo")
-                                            .font(.system(size: 12.5, weight: .bold))
+                                            .font(.system(.footnote, weight: .bold))
+                                        Text(KaonaL10n.tr("clips.add_photo", lang))
+                                            .font(.system(.footnote, weight: .bold))
                                     }
                                     .foregroundColor(.white)
                                     .padding(.horizontal, 14)
@@ -1207,9 +1102,7 @@ struct KaonaSpeechDashboardView: View {
                                             selectedClipboardPhotoItem = nil
                                             UINotificationFeedbackGenerator().notificationOccurred(.success)
                                             flashClipboardSheetStatus(
-                                                lang == .fr
-                                                    ? "✓ Photo ajoutée au clavier Kaona"
-                                                    : "✓ Photo added to Kaona Keyboard"
+                                                KaonaL10n.tr("clips.photo_added", lang)
                                             )
                                         }
                                     }
@@ -1219,15 +1112,13 @@ struct KaonaSpeechDashboardView: View {
                             // Helpful iOS Paste Permission Tip
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: "sparkles")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                                    .font(.caption)
+                                    .foregroundColor(KaonaTheme.accent)
                                     .padding(.top, 1)
                                 Text(
-                                    lang == .fr
-                                        ? "Astuce iOS : dans Réglages iPhone → Kaona Flow → « Coller depuis d’autres apps » → Autoriser, la capture dans le clavier devient instantanée sans pop-up Apple."
-                                        : "iOS Tip: in iPhone Settings → Kaona Flow → 'Paste from Other Apps' → Allow for silent instant capture without Apple popups."
+                                    KaonaL10n.tr("clips.paste_tip", lang)
                                 )
-                                .font(.system(size: 11))
+                                .font(.caption)
                                 .foregroundColor(Color(white: 0.68))
                                 .fixedSize(horizontal: false, vertical: true)
                             }
@@ -1239,10 +1130,10 @@ struct KaonaSpeechDashboardView: View {
                             if activeList.isEmpty {
                                 Text(
                                     clipboardVaultTab == 0
-                                        ? (lang == .fr ? "Aucun élément récent pour le moment." : "No recent items yet.")
-                                        : (lang == .fr ? "Aucun élément épinglé." : "No pinned items yet.")
+                                        ? (KaonaL10n.tr("clips.no_recent", lang))
+                                        : (KaonaL10n.tr("clips.no_pinned", lang))
                                 )
-                                .font(.system(size: 13))
+                                .font(.footnote)
                                 .foregroundColor(Color(white: 0.58))
                                 .padding(.vertical, 26)
                             } else {
@@ -1256,10 +1147,10 @@ struct KaonaSpeechDashboardView: View {
                                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                     }) {
                                         Label(
-                                            lang == .fr ? "Vider l'historique récent (garde les épinglés)" : "Clear recent history (keeps pinned)",
+                                            KaonaL10n.tr("clips.clear_recent", lang),
                                             systemImage: "trash"
                                         )
-                                        .font(.system(size: 12, weight: .semibold))
+                                        .font(.system(.caption, weight: .semibold))
                                         .foregroundColor(Color(red: 1.0, green: 0.56, blue: 0.56))
                                         .padding(.vertical, 10)
                                     }
@@ -1274,15 +1165,15 @@ struct KaonaSpeechDashboardView: View {
                     .padding(16)
                 }
             }
-            .navigationTitle(lang == .fr ? "Presse-papiers & Coffre" : "Clipboard & Vault")
+            .navigationTitle(KaonaL10n.tr("clips.title", lang))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(lang == .fr ? "Fermer" : "Done") {
+                    Button(KaonaL10n.tr("common.close", lang)) {
                         showClipboardVaultSheet = false
                     }
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                    .font(.system(.subheadline, weight: .bold))
+                    .foregroundColor(KaonaTheme.accent)
                 }
             }
         }
@@ -1304,28 +1195,28 @@ struct KaonaSpeechDashboardView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 if item.kind == .image {
-                    Text(lang == .fr ? "Image · \(item.text)" : "Image · \(item.text)")
-                        .font(.system(size: 13.5, weight: .semibold))
+                    Text(KaonaL10n.tr("clips.image_label", lang, with: [item.text]))
+                        .font(.system(.footnote, weight: .semibold))
                         .foregroundColor(.white)
                     Text(String(format: "%.0f Ko · %@", Double(item.imageBytes) / 1024.0, item.relativeTimeBadge))
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundColor(Color(white: 0.62))
                 } else {
                     Text(item.text)
-                        .font(.system(size: 13))
+                        .font(.footnote)
                         .foregroundColor(.white)
                         .lineLimit(3)
                     HStack(spacing: 6) {
                         if !item.sourceHint.isEmpty {
                             Text(item.sourceHint)
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(Color(red: 0.56, green: 0.92, blue: 0.84))
+                                .font(.system(.caption, weight: .bold))
+                                .foregroundColor(KaonaTheme.accent)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill(Color.white.opacity(0.10)))
                         }
                         Text(item.relativeTimeBadge)
-                            .font(.system(size: 10.5))
+                            .font(.caption)
                             .foregroundColor(Color(white: 0.55))
                     }
                 }
@@ -1337,18 +1228,18 @@ struct KaonaSpeechDashboardView: View {
                     Button(action: {
                         if item.kind == .image {
                             _ = KaonaClipboardVaultStore.writeImageItemToSystemPasteboard(item)
-                            flashClipboardSheetStatus(lang == .fr ? "✓ Image copiée dans le presse-papiers" : "✓ Image copied to pasteboard")
+                            flashClipboardSheetStatus(KaonaL10n.tr("clips.image_copied", lang))
                         } else {
                             UIPasteboard.general.string = item.text
                             KaonaClipboardVaultStore.lastCapturedChangeCount = UIPasteboard.general.changeCount
-                            flashClipboardSheetStatus(lang == .fr ? "✓ Texte copié" : "✓ Text copied")
+                            flashClipboardSheetStatus(KaonaL10n.tr("clips.text_copied", lang))
                         }
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
                     }) {
                         Image(systemName: "doc.on.doc")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(.caption, weight: .semibold))
                             .foregroundColor(.white)
-                            .frame(width: 28, height: 28)
+                            .kaonaSmallButton(square: true)
                             .background(Circle().fill(Color.white.opacity(0.12)))
                     }
                     .buttonStyle(.plain)
@@ -1358,9 +1249,9 @@ struct KaonaSpeechDashboardView: View {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     }) {
                         Image(systemName: item.isPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(item.isPinned ? Color(red: 0.56, green: 0.92, blue: 0.84) : Color(white: 0.72))
-                            .frame(width: 28, height: 28)
+                            .font(.system(.caption, weight: .semibold))
+                            .foregroundColor(item.isPinned ? KaonaTheme.accent : Color(white: 0.72))
+                            .kaonaSmallButton(square: true)
                             .background(Circle().fill(Color.white.opacity(0.10)))
                     }
                     .buttonStyle(.plain)
@@ -1371,9 +1262,9 @@ struct KaonaSpeechDashboardView: View {
                         }
                     }) {
                         Image(systemName: "trash")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(.caption, weight: .semibold))
                             .foregroundColor(Color(red: 1.0, green: 0.56, blue: 0.56))
-                            .frame(width: 28, height: 28)
+                            .kaonaSmallButton(square: true)
                             .background(Circle().fill(Color.red.opacity(0.14)))
                     }
                     .buttonStyle(.plain)
@@ -1381,7 +1272,7 @@ struct KaonaSpeechDashboardView: View {
             }
         }
         .padding(12)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(16)
         .overlay(
             RoundedRectangle(cornerRadius: 16)
@@ -1394,22 +1285,20 @@ struct KaonaSpeechDashboardView: View {
             // Face ID Status & Lock/Unlock Header
             HStack(spacing: 10) {
                 Image(systemName: isVaultUnlockedInApp ? "lock.open.fill" : "faceid")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(isVaultUnlockedInApp ? Color(red: 0.45, green: 0.94, blue: 0.72) : Color(red: 0.56, green: 0.90, blue: 0.84))
+                    .font(.system(.title3, weight: .semibold))
+                    .foregroundColor(isVaultUnlockedInApp ? Color(red: 0.45, green: 0.94, blue: 0.72) : KaonaTheme.accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(
                         isVaultUnlockedInApp
-                            ? (lang == .fr ? "Coffre déverrouillé (chiffré Keychain iOS)" : "Vault unlocked (iOS Keychain encrypted)")
-                            : (lang == .fr ? "Coffre protégé par Face ID" : "Vault protected by Face ID")
+                            ? (KaonaL10n.tr("vault.unlocked", lang))
+                            : (KaonaL10n.tr("vault.locked", lang))
                     )
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(.footnote, weight: .bold))
                     .foregroundColor(.white)
                     Text(
-                        lang == .fr
-                            ? "Insère IBAN, SIRET, adresse ou codes en 1 tap au clavier sans les afficher en clair."
-                            : "Insert IBAN, tax ID, address or codes in 1 keyboard tap without exposing plaintext."
+                        KaonaL10n.tr("vault.desc", lang)
                     )
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundColor(Color(white: 0.68))
                 }
                 Spacer()
@@ -1422,7 +1311,7 @@ struct KaonaSpeechDashboardView: View {
                     } else {
                         Task { @MainActor in
                             let res = await KaonaClipboardVaultStore.authenticateVaultWithBiometrics(
-                                reason: lang == .fr ? "Accéder au Coffre Express Kaona" : "Access Kaona Express Vault"
+                                reason: KaonaL10n.tr("vault.open_reason", lang)
                             )
                             isVaultUnlockedInApp = res.success
                             if res.success {
@@ -1431,28 +1320,28 @@ struct KaonaSpeechDashboardView: View {
                         }
                     }
                 }) {
-                    Text(isVaultUnlockedInApp ? (lang == .fr ? "Verrouiller" : "Lock") : "Face ID")
-                        .font(.system(size: 12, weight: .bold))
+                    Text(isVaultUnlockedInApp ? (KaonaL10n.tr("vault.lock", lang)) : "Face ID")
+                        .font(.system(.caption, weight: .bold))
                         .foregroundColor(.black)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(Capsule().fill(isVaultUnlockedInApp ? Color.orange : Color(red: 0.56, green: 0.90, blue: 0.84)))
+                        .kaonaSmallButton()
+                        .background(Capsule().fill(isVaultUnlockedInApp ? Color.orange : KaonaTheme.accent))
                 }
                 .buttonStyle(.plain)
             }
             .padding(14)
-            .background(.ultraThinMaterial)
+            .background(KaonaTheme.glass)
             .cornerRadius(18)
             .overlay(
                 RoundedRectangle(cornerRadius: 18)
-                    .stroke(Color(red: 0.56, green: 0.90, blue: 0.84).opacity(0.32), lineWidth: 1)
+                    .stroke(KaonaTheme.accent.opacity(0.32), lineWidth: 1)
             )
 
             // Add New Vault Secret Form
             VStack(alignment: .leading, spacing: 10) {
-                Text(lang == .fr ? "AJOUTER AU COFFRE EXPRESS" : "ADD TO EXPRESS VAULT")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                Text(KaonaL10n.tr("vault.add_title", lang))
+                    .font(.system(.caption, weight: .bold))
+                    .foregroundColor(KaonaTheme.accent)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -1468,14 +1357,14 @@ struct KaonaSpeechDashboardView: View {
                             }) {
                                 HStack(spacing: 4) {
                                     Image(systemName: cat.sfSymbol)
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .font(.system(.caption, weight: .semibold))
                                     Text(cat.title(for: lang))
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.system(.caption, weight: .semibold))
                                 }
                                 .foregroundColor(active ? .black : .white)
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(active ? Color(red: 0.56, green: 0.90, blue: 0.84) : Color.white.opacity(0.11)))
+                                .kaonaSmallButton()
+                                .background(Capsule().fill(active ? KaonaTheme.accent : Color.white.opacity(0.11)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1483,31 +1372,31 @@ struct KaonaSpeechDashboardView: View {
                 }
 
                 TextField(
-                    lang == .fr ? "Nom du raccourci (ex. Mon IBAN, SIRET, Adresse)" : "Label (e.g. My IBAN, Tax ID, Address)",
+                    KaonaL10n.tr("vault.name_hint", lang),
                     text: $newVaultLabel
                 )
-                .font(.system(size: 13.5))
+                .font(.footnote)
                 .padding(11)
                 .background(Color.black.opacity(0.38))
                 .foregroundColor(.white)
                 .cornerRadius(12)
 
                 TextField(
-                    lang == .fr ? "Valeur exacte à insérer (ex. FR76 3000…)" : "Exact value to insert",
+                    KaonaL10n.tr("vault.value_hint", lang),
                     text: $newVaultValue
                 )
-                .font(.system(size: 13.5))
+                .font(.footnote)
                 .padding(11)
                 .background(Color.black.opacity(0.38))
                 .foregroundColor(.white)
                 .cornerRadius(12)
 
                 Toggle(isOn: $newVaultRequiresBiometrics) {
-                    Text(lang == .fr ? "Exiger Face ID avant insertion au clavier" : "Require Face ID before keyboard insertion")
-                        .font(.system(size: 12.5))
+                    Text(KaonaL10n.tr("vault.require_faceid", lang))
+                        .font(.footnote)
                         .foregroundColor(.white)
                 }
-                .tint(Color(red: 0.56, green: 0.90, blue: 0.84))
+                .tint(KaonaTheme.control)
 
                 Button(action: {
                     guard !newVaultLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -1521,23 +1410,23 @@ struct KaonaSpeechDashboardView: View {
                     newVaultLabel = ""
                     newVaultValue = ""
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    flashClipboardSheetStatus(lang == .fr ? "✓ Ajouté au Coffre Express (chiffré)" : "✓ Added to encrypted Vault")
+                    flashClipboardSheetStatus(KaonaL10n.tr("vault.added", lang))
                 }) {
                     HStack(spacing: 6) {
                         Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 13, weight: .bold))
-                        Text(lang == .fr ? "Enregistrer dans le Coffre" : "Save to Vault")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.system(.footnote, weight: .bold))
+                        Text(KaonaL10n.tr("vault.save", lang))
+                            .font(.system(.footnote, weight: .bold))
                     }
                     .foregroundColor(.black)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 11)
-                    .background(RoundedRectangle(cornerRadius: 13).fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                    .background(RoundedRectangle(cornerRadius: 13).fill(KaonaTheme.accent))
                 }
                 .buttonStyle(.plain)
             }
             .padding(14)
-            .background(.ultraThinMaterial)
+            .background(KaonaTheme.glass)
             .cornerRadius(18)
             .overlay(
                 RoundedRectangle(cornerRadius: 18)
@@ -1546,8 +1435,8 @@ struct KaonaSpeechDashboardView: View {
 
             // Vault Items List
             if vaultItems.isEmpty {
-                Text(lang == .fr ? "Ton coffre est vide." : "Your vault is empty.")
-                    .font(.system(size: 13))
+                Text(KaonaL10n.tr("vault.empty", lang))
+                    .font(.footnote)
                     .foregroundColor(Color(white: 0.58))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
@@ -1557,24 +1446,24 @@ struct KaonaSpeechDashboardView: View {
                     let isRevealed = canReveal && revealedVaultItemIds.contains(vItem.id)
                     HStack(spacing: 10) {
                         Image(systemName: vItem.category.sfSymbol)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                            .font(.system(.subheadline, weight: .semibold))
+                            .foregroundColor(KaonaTheme.accent)
                             .frame(width: 30, height: 30)
                             .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.10)))
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 5) {
                                 Text(vItem.label)
-                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .font(.system(.footnote, weight: .semibold))
                                     .foregroundColor(.white)
                                 if vItem.requiresBiometrics {
                                     Image(systemName: "faceid")
-                                        .font(.system(size: 10))
-                                        .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                                        .font(.caption)
+                                        .foregroundColor(KaonaTheme.accent)
                                 }
                             }
                             Text(isRevealed ? vItem.value : vItem.maskedPreview)
-                                .font(.system(size: 12, design: .monospaced))
+                                .font(.caption.monospacedDigit())
                                 .foregroundColor(Color(white: 0.72))
                                 .lineLimit(2)
                         }
@@ -1589,9 +1478,9 @@ struct KaonaSpeechDashboardView: View {
                                 }
                             }) {
                                 Image(systemName: isRevealed ? "eye.slash" : "eye")
-                                    .font(.system(size: 12))
+                                    .font(.caption)
                                     .foregroundColor(Color(white: 0.78))
-                                    .frame(width: 28, height: 28)
+                                    .kaonaSmallButton(square: true)
                                     .background(Circle().fill(Color.white.opacity(0.10)))
                             }
                             .buttonStyle(.plain)
@@ -1600,12 +1489,12 @@ struct KaonaSpeechDashboardView: View {
                                 UIPasteboard.general.string = vItem.value
                                 KaonaClipboardVaultStore.lastCapturedChangeCount = UIPasteboard.general.changeCount
                                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                                flashClipboardSheetStatus(lang == .fr ? "✓ \(vItem.label) copié" : "✓ Copied \(vItem.label)")
+                                flashClipboardSheetStatus(KaonaL10n.tr("vault.copied", lang, with: [vItem.label]))
                             }) {
                                 Image(systemName: "doc.on.doc")
-                                    .font(.system(size: 11.5))
+                                    .font(.caption)
                                     .foregroundColor(.white)
-                                    .frame(width: 28, height: 28)
+                                    .kaonaSmallButton(square: true)
                                     .background(Circle().fill(Color.white.opacity(0.12)))
                             }
                             .buttonStyle(.plain)
@@ -1617,15 +1506,15 @@ struct KaonaSpeechDashboardView: View {
                             }
                         }) {
                             Image(systemName: "trash")
-                                .font(.system(size: 11))
+                                .font(.caption)
                                 .foregroundColor(Color(red: 1.0, green: 0.56, blue: 0.56))
-                                .frame(width: 28, height: 28)
+                                .kaonaSmallButton(square: true)
                                 .background(Circle().fill(Color.red.opacity(0.14)))
                         }
                         .buttonStyle(.plain)
                     }
                     .padding(12)
-                    .background(.ultraThinMaterial)
+                    .background(KaonaTheme.glass)
                     .cornerRadius(15)
                     .overlay(
                         RoundedRectangle(cornerRadius: 15)
@@ -1661,23 +1550,23 @@ struct KaonaSpeechDashboardView: View {
                 ScrollView {
                     VStack(spacing: 14) {
                         Picker("", selection: $dictionarySheetTab) {
-                            Text(lang == .fr ? "Dictionnaire (\(daemon.customDictionary.count))" : "Dictionary (\(daemon.customDictionary.count))").tag(0)
-                            Text(lang == .fr ? "Raccourcis (\(daemon.customSnippets.count + syncedAppleReplacements.count))" : "Snippets (\(daemon.customSnippets.count + syncedAppleReplacements.count))").tag(1)
+                            Text(KaonaL10n.tr("dictionary.count", lang, with: [daemon.customDictionary.count])).tag(0)
+                            Text(KaonaL10n.tr("snippets.count", lang, with: [daemon.customSnippets.count + syncedAppleReplacements.count])).tag(1)
                         }
                         .pickerStyle(.segmented)
 
                         if dictionarySheetTab == 0 {
                             // Clean Quick-Add Box
                             VStack(alignment: .leading, spacing: 10) {
-                                Text(lang == .fr ? "AJOUTER OU PROTÉGER UN MOT" : "ADD OR PROTECT A WORD")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                                Text(KaonaL10n.tr("dictionary.add_title", lang))
+                                    .font(.system(.caption, weight: .bold))
+                                    .foregroundColor(KaonaTheme.accent)
 
                                 TextField(
-                                    lang == .fr ? "Mot à protéger ou entendu (ex. Kaonaya)" : "Word to protect or heard (e.g. Kaonaya)",
+                                    KaonaL10n.tr("dictionary.word_hint", lang),
                                     text: $newDictWord
                                 )
-                                .font(.system(size: 14))
+                                .font(.subheadline)
                                 .padding(11)
                                 .background(Color.black.opacity(0.38))
                                 .foregroundColor(.white)
@@ -1685,10 +1574,10 @@ struct KaonaSpeechDashboardView: View {
 
                                 HStack(spacing: 8) {
                                     TextField(
-                                        lang == .fr ? "Remplacer par (laisser vide = protéger tel quel)" : "Replace with (leave empty = keep exact)",
+                                        KaonaL10n.tr("dictionary.replace_hint", lang),
                                         text: $newDictRepl
                                     )
-                                    .font(.system(size: 13.5))
+                                    .font(.footnote)
                                     .padding(11)
                                     .background(Color.black.opacity(0.38))
                                     .foregroundColor(.white)
@@ -1704,36 +1593,36 @@ struct KaonaSpeechDashboardView: View {
                                     }) {
                                         HStack(spacing: 4) {
                                             Image(systemName: "plus")
-                                                .font(.system(size: 12.5, weight: .bold))
-                                            Text(lang == .fr ? "Ajouter" : "Add")
-                                                .font(.system(size: 13, weight: .bold))
+                                                .font(.system(.footnote, weight: .bold))
+                                            Text(KaonaL10n.tr("common.add", lang))
+                                                .font(.system(.footnote, weight: .bold))
                                         }
                                         .foregroundColor(.black)
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 11)
-                                        .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                                        .background(Capsule().fill(KaonaTheme.accent))
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
                             .padding(14)
-                            .background(.ultraThinMaterial)
+                            .background(KaonaTheme.glass)
                             .cornerRadius(20)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 20)
-                                    .stroke(Color(red: 0.56, green: 0.90, blue: 0.84).opacity(0.28), lineWidth: 1)
+                                    .stroke(KaonaTheme.accent.opacity(0.28), lineWidth: 1)
                             )
 
                             // Search Bar
                             HStack(spacing: 8) {
                                 Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 13))
+                                    .font(.footnote)
                                     .foregroundColor(Color(white: 0.6))
                                 TextField(
-                                    lang == .fr ? "Rechercher dans mon dictionnaire…" : "Search my dictionary…",
+                                    KaonaL10n.tr("dictionary.search", lang),
                                     text: $dictionarySearch
                                 )
-                                .font(.system(size: 13.5))
+                                .font(.footnote)
                                 .foregroundColor(.white)
                                 if !dictionarySearch.isEmpty {
                                     Button(action: { dictionarySearch = "" }) {
@@ -1750,8 +1639,8 @@ struct KaonaSpeechDashboardView: View {
                             // Full Dictionary List
                             VStack(spacing: 8) {
                                 if filteredDictionaryEntries.isEmpty {
-                                    Text(lang == .fr ? "Aucun mot trouvé." : "No matching words.")
-                                        .font(.system(size: 13))
+                                    Text(KaonaL10n.tr("dictionary.none", lang))
+                                        .font(.footnote)
                                         .foregroundColor(Color(white: 0.6))
                                         .padding(.vertical, 18)
                                 } else {
@@ -1761,18 +1650,18 @@ struct KaonaSpeechDashboardView: View {
                                             VStack(alignment: .leading, spacing: 2) {
                                                 if isProtectedOnly {
                                                     Text(item.replacement)
-                                                        .font(.system(size: 14.5, weight: .semibold))
+                                                        .font(.system(.subheadline, weight: .semibold))
                                                         .foregroundColor(.white)
                                                 } else {
                                                     Text("\(item.word) → **\(item.replacement)**")
-                                                        .font(.system(size: 14))
+                                                        .font(.subheadline)
                                                         .foregroundColor(.white)
                                                 }
                                             }
                                             Spacer()
-                                            Text(isProtectedOnly ? (lang == .fr ? "Protégé" : "Protected") : (lang == .fr ? "Auto" : "Rule"))
-                                                .font(.system(size: 10, weight: .bold))
-                                                .foregroundColor(isProtectedOnly ? Color(red: 0.56, green: 0.94, blue: 0.84) : Color(white: 0.72))
+                                            Text(isProtectedOnly ? (KaonaL10n.tr("dictionary.kept", lang)) : (KaonaL10n.tr("dictionary.replaced", lang)))
+                                                .font(.system(.caption, weight: .bold))
+                                                .foregroundColor(isProtectedOnly ? KaonaTheme.accent : Color(white: 0.72))
                                                 .padding(.horizontal, 8)
                                                 .padding(.vertical, 3)
                                                 .background(Capsule().fill(Color.white.opacity(0.09)))
@@ -1783,16 +1672,16 @@ struct KaonaSpeechDashboardView: View {
                                                 }
                                             }) {
                                                 Image(systemName: "trash")
-                                                    .font(.system(size: 12))
+                                                    .font(.caption)
                                                     .foregroundColor(Color(red: 1.0, green: 0.56, blue: 0.56))
-                                                    .frame(width: 28, height: 28)
+                                                    .kaonaSmallButton(square: true)
                                                     .background(Circle().fill(Color.red.opacity(0.14)))
                                             }
                                             .buttonStyle(.plain)
                                         }
                                         .padding(.horizontal, 13)
                                         .padding(.vertical, 10)
-                                        .background(.ultraThinMaterial)
+                                        .background(KaonaTheme.glass)
                                         .cornerRadius(14)
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 14)
@@ -1804,19 +1693,19 @@ struct KaonaSpeechDashboardView: View {
                         } else {
                             // Snippets & Apple Text Replacements Tab
                             VStack(alignment: .leading, spacing: 10) {
-                                Text(lang == .fr ? "NOUVEAU RACCOURCI TEXTE" : "NEW TEXT SHORTCUT")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                                Text(KaonaL10n.tr("snippets.add_title", lang))
+                                    .font(.system(.caption, weight: .bold))
+                                    .foregroundColor(KaonaTheme.accent)
 
                                 HStack(spacing: 8) {
                                     TextField(KaonaL10n.tr("settings.snip_trig", lang), text: $newSnippetTrigger)
-                                        .font(.system(size: 13.5))
+                                        .font(.footnote)
                                         .padding(10)
                                         .background(Color.black.opacity(0.38))
                                         .foregroundColor(.white)
                                         .cornerRadius(11)
                                     TextField(KaonaL10n.tr("settings.snip_exp", lang), text: $newSnippetExpansion)
-                                        .font(.system(size: 13.5))
+                                        .font(.footnote)
                                         .padding(10)
                                         .background(Color.black.opacity(0.38))
                                         .foregroundColor(.white)
@@ -1828,34 +1717,34 @@ struct KaonaSpeechDashboardView: View {
                                         UINotificationFeedbackGenerator().notificationOccurred(.success)
                                     }) {
                                         Image(systemName: "plus")
-                                            .font(.system(size: 14, weight: .bold))
+                                            .font(.system(.subheadline, weight: .bold))
                                             .foregroundColor(.black)
                                             .frame(width: 36, height: 36)
-                                            .background(Circle().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                                            .background(Circle().fill(KaonaTheme.accent))
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
                             .padding(14)
-                            .background(.ultraThinMaterial)
+                            .background(KaonaTheme.glass)
                             .cornerRadius(20)
 
                             ForEach(daemon.customSnippets) { snip in
                                 HStack {
                                     Text("« \(snip.trigger) » → **\(snip.expansion)**")
-                                        .font(.system(size: 13.5))
+                                        .font(.footnote)
                                         .foregroundColor(.white)
                                     Spacer()
                                     Button(action: { daemon.removeSnippetEntry(id: snip.id) }) {
                                         Image(systemName: "trash")
-                                            .font(.system(size: 12))
+                                            .font(.caption)
                                             .foregroundColor(Color(red: 1.0, green: 0.56, blue: 0.56))
                                     }
                                     .buttonStyle(.plain)
                                 }
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 10)
-                                .background(.ultraThinMaterial)
+                                .background(KaonaTheme.glass)
                                 .cornerRadius(14)
                             }
 
@@ -1863,17 +1752,17 @@ struct KaonaSpeechDashboardView: View {
                                 settingsSectionHeader(
                                     icon: "apple.logo",
                                     title: "\(KaonaL10n.tr("settings.apple_repl_badge", lang)) (\(syncedAppleReplacements.count))",
-                                    tint: Color(red: 0.56, green: 0.90, blue: 0.84)
+                                    tint: KaonaTheme.accent
                                 )
                                 ForEach(syncedAppleReplacements) { appleSnip in
                                     HStack {
                                         Text("« \(appleSnip.trigger) » → **\(appleSnip.expansion)**")
-                                            .font(.system(size: 13))
+                                            .font(.footnote)
                                             .foregroundColor(Color(white: 0.88))
                                         Spacer()
                                         Text("iOS")
-                                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                            .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                                            .font(.system(.caption, weight: .bold).monospacedDigit())
+                                            .foregroundColor(KaonaTheme.accent)
                                             .padding(.horizontal, 7)
                                             .padding(.vertical, 3)
                                             .background(Capsule().fill(Color.white.opacity(0.09)))
@@ -1889,15 +1778,15 @@ struct KaonaSpeechDashboardView: View {
                     .padding(16)
                 }
             }
-            .navigationTitle(lang == .fr ? "Dictionnaire & Raccourcis" : "Dictionary & Snippets")
+            .navigationTitle(KaonaL10n.tr("settings.lexicon", lang))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(lang == .fr ? "Fermer" : "Done") {
+                    Button(KaonaL10n.tr("common.close", lang)) {
                         showDictionarySheet = false
                     }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                    .font(.system(.subheadline, weight: .semibold))
+                    .foregroundColor(KaonaTheme.accent)
                 }
             }
         }
@@ -1909,37 +1798,35 @@ struct KaonaSpeechDashboardView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.uturn.backward.circle.fill")
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.system(.title3, weight: .bold))
                     .foregroundColor(Color(red: 0.30, green: 0.88, blue: 0.66))
                 Text(KaonaL10n.tr("autohop.title", lang))
-                    .font(.system(size: 13.5, weight: .bold))
+                    .font(.system(.footnote, weight: .bold))
                     .foregroundColor(.white)
                 Spacer()
                 Button(action: {
                     daemon.isAutoHopBannerVisible = false
                 }) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(.caption, weight: .bold))
                         .foregroundColor(Color(white: 0.72))
-                        .frame(width: 24, height: 24)
+                        .kaonaSmallButton(square: true)
                         .background(Circle().fill(Color.white.opacity(0.10)))
                 }
                 .buttonStyle(.plain)
             }
 
             Text(KaonaL10n.tr("autohop.subtitle", lang))
-                .font(.system(size: 12))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.86))
                 .fixedSize(horizontal: false, vertical: true)
 
             if !installedApps.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(
-                        lang == .fr
-                            ? "TOUCHE « ◀ » EN HAUT À GAUCHE POUR REVENIR À TON APP, OU ACCÈS RAPIDE :"
-                            : "TAP « ◀ » TOP-LEFT TO RETURN TO YOUR PREVIOUS APP, OR QUICK JUMP:"
+                        KaonaL10n.tr("autohop.quick", lang)
                     )
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(.caption, weight: .bold))
                     .foregroundColor(Color(red: 0.56, green: 0.94, blue: 0.80))
 
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -1952,17 +1839,17 @@ struct KaonaSpeechDashboardView: View {
                                 }) {
                                     HStack(spacing: 5) {
                                         Image(systemName: "arrow.uturn.backward")
-                                            .font(.system(size: 10.5, weight: .bold))
+                                            .font(.system(.caption, weight: .bold))
                                         Text(target.displayName)
-                                            .font(.system(size: 12, weight: .bold))
+                                            .font(.system(.caption, weight: .bold))
                                         if isPinned {
                                             Image(systemName: "pin.fill")
-                                                .font(.system(size: 9))
+                                                .font(.caption)
                                         }
                                     }
                                     .foregroundColor(.black)
                                     .padding(.horizontal, 11)
-                                    .padding(.vertical, 7)
+                                    .kaonaSmallButton()
                                     .background(
                                         Capsule().fill(
                                             isPinned
@@ -1981,7 +1868,7 @@ struct KaonaSpeechDashboardView: View {
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color(red: 0.08, green: 0.24, blue: 0.20).opacity(0.94))
+                .fill(Color(white: 0.203).opacity(0.94))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -2003,25 +1890,25 @@ struct KaonaSpeechDashboardView: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(
                                 LinearGradient(
-                                    colors: [Color(red: 0.56, green: 0.36, blue: 0.96), Color(red: 0.94, green: 0.54, blue: 0.24)],
+                                    colors: [Color(white: 0.446), Color(red: 0.94, green: 0.54, blue: 0.24)],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 )
                             )
                             .frame(width: 32, height: 32)
                         Image(systemName: "terminal.fill")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(.subheadline, weight: .bold))
                             .foregroundColor(.white)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text("Prompt Architect Mobile")
-                                .font(.system(size: 14, weight: .bold))
+                            Text("Prompt Architect")
+                                .font(.system(.subheadline, weight: .bold))
                                 .foregroundColor(.white)
                             if queuedCount > 0 {
-                                Text(lang == .fr ? "\(queuedCount) en file" : "\(queuedCount) queued")
-                                    .font(.system(size: 10, weight: .bold))
+                                Text(KaonaL10n.tr("architect.queued", lang, with: [queuedCount]))
+                                    .font(.system(.caption, weight: .bold))
                                     .foregroundColor(.black)
                                     .padding(.horizontal, 6.5)
                                     .padding(.vertical, 2)
@@ -2029,11 +1916,9 @@ struct KaonaSpeechDashboardView: View {
                             }
                         }
                         Text(
-                            lang == .fr
-                                ? "Flux de pensée libre → Antigravity / Claude Code sur ton PC"
-                                : "Street brain-dump → Antigravity / Claude Code on your PC"
+                            KaonaL10n.tr("architect.pitch", lang)
                         )
-                        .font(.system(size: 11.5))
+                        .font(.caption)
                         .foregroundColor(Color(white: 0.72))
                         .lineLimit(1)
                     }
@@ -2041,8 +1926,8 @@ struct KaonaSpeechDashboardView: View {
                     Spacer()
 
                     Image(systemName: "chevron.right.circle.fill")
-                        .font(.system(size: 19))
-                        .foregroundColor(Color(red: 0.68, green: 0.54, blue: 1.0))
+                        .font(.title3)
+                        .foregroundColor(Color(white: 0.603))
                 }
 
                 HStack(spacing: 6) {
@@ -2051,37 +1936,33 @@ struct KaonaSpeechDashboardView: View {
                         .frame(width: 6.5, height: 6.5)
                     if let fg = fgTarget, promptArchitect.pcReachable {
                         Text(
-                            lang == .fr
-                                ? "Cible live : \(fg.agentLabel) · \(fg.repoName.isEmpty ? fg.conversationHint : fg.repoName)"
-                                : "Live target: \(fg.agentLabel) · \(fg.repoName.isEmpty ? fg.conversationHint : fg.repoName)"
+                            KaonaL10n.tr("architect.target", lang, with: [fg.agentLabel, fg.repoName.isEmpty ? fg.conversationHint : fg.repoName])
                         )
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color(red: 0.64, green: 0.94, blue: 0.84))
+                        .font(.system(.caption, weight: .semibold))
+                        .foregroundColor(KaonaTheme.accent)
                         .lineLimit(1)
                     } else {
                         Text(
-                            lang == .fr
-                                ? "Choisis la fenêtre ouverte ou un nouveau projet • File hors-ligne rue incluse"
-                                : "Pick exact open conversation or new repo thread • Street offline queue"
+                            KaonaL10n.tr("architect.choose", lang)
                         )
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(.caption, weight: .medium))
                         .foregroundColor(Color(white: 0.66))
                         .lineLimit(1)
                     }
                 }
             }
             .padding(14)
-            .background(.ultraThinMaterial)
+            .background(KaonaTheme.glass)
             .cornerRadius(22)
             .overlay(
                 RoundedRectangle(cornerRadius: 22)
-                    .stroke(Color(red: 0.64, green: 0.48, blue: 0.98).opacity(0.36), lineWidth: 1.1)
+                    .stroke(Color(white: 0.55).opacity(0.36), lineWidth: 1.1)
             )
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - v3.7: Automatic & Kaona ID Synced Style Profiles Card
+    // MARK: - v3.7: Automatic & Kaolu Account Synced Style Profiles Card
     private var styleProfileQuickCard: some View {
         let selected = daemon.keyboardSettings.defaultStyleProfile
         let selectedCustomId = daemon.keyboardSettings.selectedCustomStyleId
@@ -2090,25 +1971,25 @@ struct KaonaSpeechDashboardView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "paintpalette.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(red: 0.62, green: 0.88, blue: 0.98))
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundColor(Color(white: 0.832))
                 Text(KaonaL10n.tr("style.section", lang))
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(Color(white: 0.65))
-                    .lineLimit(1)
+                    .lineLimit(2)
                 Spacer()
                 if let custom = activeCustom {
                     let langSuffix = custom.normalizedLanguageCode.map { " · \($0.uppercased())" } ?? ""
-                    Text("☁️ \(custom.name)\(langSuffix)")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(Color(red: 0.72, green: 0.62, blue: 1.0))
+                    Text("\(custom.name)\(langSuffix)")
+                        .font(.system(.caption, weight: .semibold))
+                        .foregroundColor(Color(white: 0.669))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Capsule().fill(Color.white.opacity(0.09)))
                 } else if selected == .auto {
                     Text("Auto → \(effective.shortTitle(for: lang))")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                        .font(.system(.caption, weight: .semibold))
+                        .foregroundColor(KaonaTheme.accent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Capsule().fill(Color.white.opacity(0.09)))
@@ -2119,8 +2000,8 @@ struct KaonaSpeechDashboardView: View {
                     }
                 }) {
                     Image(systemName: showCreateCustomStyleForm ? "xmark.circle.fill" : "plus.circle.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(Color(red: 0.62, green: 0.88, blue: 0.98))
+                        .font(.system(.subheadline, weight: .semibold))
+                        .foregroundColor(Color(white: 0.832))
                 }
                 .buttonStyle(.plain)
             }
@@ -2138,17 +2019,17 @@ struct KaonaSpeechDashboardView: View {
                         }) {
                             HStack(spacing: 5) {
                                 Image(systemName: profile.sfSymbol)
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.system(.caption, weight: .semibold))
                                 Text(profile.shortTitle(for: lang))
-                                    .font(.system(size: 12, weight: isSel ? .bold : .medium))
+                                    .font(.system(.caption, weight: isSel ? .bold : .medium))
                             }
                             .foregroundColor(isSel ? .black : .white)
                             .padding(.horizontal, 11)
-                            .padding(.vertical, 7)
+                            .kaonaSmallButton()
                             .background(
                                 Capsule().fill(
                                     isSel
-                                        ? Color(red: 0.56, green: 0.90, blue: 0.84)
+                                        ? KaonaTheme.accent
                                         : Color.white.opacity(0.09)
                                 )
                             )
@@ -2167,12 +2048,12 @@ struct KaonaSpeechDashboardView: View {
                             }) {
                                 HStack(spacing: 5) {
                                     Image(systemName: "icloud.fill")
-                                        .font(.system(size: 10, weight: .semibold))
+                                        .font(.system(.caption, weight: .semibold))
                                     Text(custom.name)
-                                        .font(.system(size: 12, weight: isSel ? .bold : .medium))
+                                        .font(.system(.caption, weight: isSel ? .bold : .medium))
                                     if let code = custom.normalizedLanguageCode {
                                         Text(code.uppercased())
-                                            .font(.system(size: 9.5, weight: .heavy))
+                                            .font(.system(.caption, weight: .heavy))
                                             .padding(.horizontal, 4)
                                             .padding(.vertical, 1.5)
                                             .background(Capsule().fill(Color.black.opacity(isSel ? 0.18 : 0.35)))
@@ -2180,12 +2061,12 @@ struct KaonaSpeechDashboardView: View {
                                 }
                                 .foregroundColor(isSel ? .black : .white)
                                 .padding(.horizontal, 11)
-                                .padding(.vertical, 7)
+                                .kaonaSmallButton()
                                 .background(
                                     Capsule().fill(
                                         isSel
-                                            ? Color(red: 0.72, green: 0.62, blue: 1.0)
-                                            : Color(red: 0.50, green: 0.38, blue: 0.88).opacity(0.24)
+                                            ? Color(white: 0.669)
+                                            : Color(white: 0.442).opacity(0.24)
                                     )
                                 )
                             }
@@ -2197,7 +2078,7 @@ struct KaonaSpeechDashboardView: View {
                                     UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
                                 }) {
                                     Image(systemName: "trash.circle.fill")
-                                        .font(.system(size: 15))
+                                        .font(.subheadline)
                                         .foregroundColor(Color.red.opacity(0.85))
                                 }
                                 .buttonStyle(.plain)
@@ -2210,25 +2091,25 @@ struct KaonaSpeechDashboardView: View {
             if showCreateCustomStyleForm {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(KaonaL10n.tr("style.synced_badge", lang))
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundColor(Color(red: 0.72, green: 0.62, blue: 1.0))
+                        .font(.system(.caption, weight: .bold))
+                        .foregroundColor(Color(white: 0.669))
 
                     TextField(KaonaL10n.tr("style.name_placeholder", lang), text: $newStyleName)
-                        .font(.system(size: 13))
+                        .font(.footnote)
                         .padding(9)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
                         .foregroundColor(.white)
 
                     TextField(KaonaL10n.tr("style.prompt_placeholder", lang), text: $newStyleTonePrompt, axis: .vertical)
                         .lineLimit(2...4)
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .padding(9)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
                         .foregroundColor(.white)
 
                     HStack(spacing: 8) {
                         Text(KaonaL10n.tr("style.lang_lock", lang))
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(.caption, weight: .medium))
                             .foregroundColor(Color(white: 0.72))
                         Picker("", selection: $newStyleLanguage) {
                             Text(KaonaL10n.tr("style.lang_auto", lang)).tag("")
@@ -2237,7 +2118,7 @@ struct KaonaSpeechDashboardView: View {
                             }
                         }
                         .pickerStyle(.menu)
-                        .tint(Color(red: 0.62, green: 0.88, blue: 0.98))
+                        .tint(Color(white: 0.832))
 
                         Spacer()
 
@@ -2258,11 +2139,11 @@ struct KaonaSpeechDashboardView: View {
                             UINotificationFeedbackGenerator().notificationOccurred(.success)
                         }) {
                             Text(KaonaL10n.tr("settings.save", lang))
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                                .kaonaSmallButton()
+                                .background(Capsule().fill(KaonaTheme.accent))
                         }
                         .buttonStyle(.plain)
                     }
@@ -2274,18 +2155,18 @@ struct KaonaSpeechDashboardView: View {
             if let custom = activeCustom {
                 let sub = custom.tonePrompt.isEmpty ? custom.description : custom.tonePrompt
                 Text(sub.isEmpty ? KaonaL10n.tr("style.synced_badge", lang) : sub)
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundColor(Color(white: 0.68))
                     .lineLimit(2)
             } else {
                 Text(selected.subtitle(for: lang))
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundColor(Color(white: 0.68))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(14)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(22)
         .overlay(
             RoundedRectangle(cornerRadius: 22)
@@ -2293,7 +2174,7 @@ struct KaonaSpeechDashboardView: View {
         )
     }
 
-    // MARK: - Tab 4: Ask Kaona Memory (`🧠`) + Voice Notes + Searchable Dictation History
+    // MARK: - Tab 4: Ask Kaolu Memory (``) + Voice Notes + Searchable Dictation History
     private var notesAndHistoryTabTitle: String {
         switch notesSubMode {
         case 2: return KaonaL10n.tr("tab.memory", lang)
@@ -2309,9 +2190,9 @@ struct KaonaSpeechDashboardView: View {
 
                 VStack(spacing: 0) {
                     Picker("", selection: $notesSubMode) {
-                        Text("🕒 \(KaonaL10n.tr("tab.history", lang))").tag(1)
+                        Text(KaonaL10n.tr("tab.history", lang)).tag(1)
                         Text(KaonaL10n.tr("tab.notes", lang)).tag(0)
-                        Text("🧠 \(KaonaL10n.tr("tab.memory", lang))").tag(2)
+                        Text(KaonaL10n.tr("tab.memory", lang)).tag(2)
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16)
@@ -2329,11 +2210,6 @@ struct KaonaSpeechDashboardView: View {
             }
             .navigationTitle(notesAndHistoryTabTitle)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    discreetBugReportToolbarButton
-                }
-            }
         }
     }
 
@@ -2372,21 +2248,12 @@ struct KaonaSpeechDashboardView: View {
     }
 
     private var memoryStarterPrompts: [String] {
-        if lang == .fr {
-            return [
-                "Qu’est-ce que j’ai dicté sur mon PC aujourd’hui ?",
-                "Résume mes dernières notes vocales",
-                "Quels étaient les points clés de mes réunions ?",
-                "Qu’ai-je écrit hier sur iPhone ou PC ?"
-            ]
-        } else {
-            return [
-                "What did I dictate on my PC today?",
-                "Summarize my latest voice notes",
-                "What were the key points from my meetings?",
-                "What did I write yesterday on PC or iPhone?"
-            ]
-        }
+        [
+            KaonaL10n.tr("keyboard.q_computer_full", lang),
+            KaonaL10n.tr("keyboard.q_notes_full", lang),
+            KaonaL10n.tr("keyboard.q_meetings_full", lang),
+            KaonaL10n.tr("memory.q_yesterday", lang)
+        ]
     }
 
     private var memoryContentScroll: some View {
@@ -2394,26 +2261,26 @@ struct KaonaSpeechDashboardView: View {
         let isSpeakingAnswer = (daemon.speakingItemId == "memory_answer")
         return ScrollView {
             VStack(spacing: 15) {
-                // 1. Ask Kaona Memory Query Card
+                // 1. Ask Kaolu Memory Query Card
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
                         Image(systemName: "brain.head.profile")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                            .font(.system(.body, weight: .bold))
+                            .foregroundColor(KaonaTheme.accent)
                         Text(KaonaL10n.tr("memory.title", lang))
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(.subheadline, weight: .bold))
                             .foregroundColor(.white)
                         Spacer()
-                        Text(lang == .fr ? "\(memoryEngine.totalCount) souvenirs" : "\(memoryEngine.totalCount) memories")
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                        Text(KaonaL10n.tr("memory.count", lang, with: [memoryEngine.totalCount]))
+                            .font(.system(.caption, weight: .semibold))
+                            .foregroundColor(KaonaTheme.accent)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
-                            .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84).opacity(0.14)))
+                            .background(Capsule().fill(KaonaTheme.accent.opacity(0.14)))
                     }
 
                     Text(KaonaL10n.tr("memory.desc", lang))
-                        .font(.system(size: 12))
+                        .font(.caption)
                         .foregroundColor(Color(white: 0.72))
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -2429,14 +2296,14 @@ struct KaonaSpeechDashboardView: View {
                                     }
                                 }) {
                                     Text(f.title(for: lang))
-                                        .font(.system(size: 11.5, weight: isSel ? .bold : .medium))
+                                        .font(.system(.caption, weight: isSel ? .bold : .medium))
                                         .foregroundColor(isSel ? .black : Color(white: 0.88))
                                         .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
+                                        .kaonaSmallButton()
                                         .background(
                                             Capsule().fill(
                                                 isSel
-                                                    ? Color(red: 0.56, green: 0.90, blue: 0.84)
+                                                    ? KaonaTheme.accent
                                                     : Color.white.opacity(0.09)
                                             )
                                         )
@@ -2449,7 +2316,7 @@ struct KaonaSpeechDashboardView: View {
                     // Question Input + Voice Mic + Ask Button
                     HStack(spacing: 8) {
                         TextField(KaonaL10n.tr("memory.placeholder", lang), text: $memoryQuestionInput)
-                            .font(.system(size: 13.5))
+                            .font(.footnote)
                             .foregroundColor(.white)
                             .submitLabel(.search)
                             .onSubmit {
@@ -2468,7 +2335,7 @@ struct KaonaSpeechDashboardView: View {
                             toggleVoiceMemoryQuestion()
                         }) {
                             Image(systemName: isRecordingQuestion ? "stop.fill" : "mic.fill")
-                                .font(.system(size: 14, weight: .bold))
+                                .font(.system(.subheadline, weight: .bold))
                                 .foregroundColor(isRecordingQuestion ? .white : .black)
                                 .frame(width: 40, height: 40)
                                 .background(
@@ -2488,13 +2355,13 @@ struct KaonaSpeechDashboardView: View {
                                 ProgressView()
                                     .tint(.black)
                                     .frame(width: 42, height: 40)
-                                    .background(RoundedRectangle(cornerRadius: 13).fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                                    .background(RoundedRectangle(cornerRadius: 13).fill(KaonaTheme.accent))
                             } else {
                                 Image(systemName: "arrow.up.circle.fill")
-                                    .font(.system(size: 18, weight: .bold))
+                                    .font(.system(.title3, weight: .bold))
                                     .foregroundColor(.black)
                                     .frame(width: 42, height: 40)
-                                    .background(RoundedRectangle(cornerRadius: 13).fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                                    .background(RoundedRectangle(cornerRadius: 13).fill(KaonaTheme.accent))
                             }
                         }
                         .buttonStyle(.plain)
@@ -2507,9 +2374,9 @@ struct KaonaSpeechDashboardView: View {
                                 .fill(Color.red)
                                 .frame(width: 7, height: 7)
                             Text(daemon.livePartialTranscript.isEmpty
-                                 ? (lang == .fr ? "Pose ta question à voix haute, puis appuie sur Stop…" : "Speak your question aloud, then tap Stop…")
+                                 ? (KaonaL10n.tr("memory.speak", lang))
                                  : daemon.livePartialTranscript)
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(.caption, weight: .medium))
                                 .foregroundColor(Color(red: 0.98, green: 0.78, blue: 0.72))
                                 .lineLimit(2)
                         }
@@ -2524,14 +2391,14 @@ struct KaonaSpeechDashboardView: View {
                                 }) {
                                     HStack(spacing: 4) {
                                         Image(systemName: "sparkles")
-                                            .font(.system(size: 10, weight: .semibold))
+                                            .font(.system(.caption, weight: .semibold))
                                         Text(prompt)
-                                            .font(.system(size: 11.5, weight: .medium))
+                                            .font(.system(.caption, weight: .medium))
                                             .lineLimit(1)
                                     }
                                     .foregroundColor(Color(white: 0.86))
                                     .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
+                                    .kaonaSmallButton()
                                     .background(Capsule().fill(Color.white.opacity(0.08)))
                                     .overlay(Capsule().stroke(Color.white.opacity(0.11), lineWidth: 0.8))
                                 }
@@ -2541,7 +2408,7 @@ struct KaonaSpeechDashboardView: View {
                     }
                 }
                 .padding(16)
-                .background(.ultraThinMaterial)
+                .background(KaonaTheme.glass)
                 .cornerRadius(24)
                 .overlay(
                     RoundedRectangle(cornerRadius: 24)
@@ -2553,28 +2420,28 @@ struct KaonaSpeechDashboardView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 8) {
                             Label(ans.engineUsed, systemImage: "sparkles")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                                .font(.system(.caption, weight: .bold))
+                                .foregroundColor(KaonaTheme.accent)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3.5)
-                                .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84).opacity(0.14)))
+                                .background(Capsule().fill(KaonaTheme.accent.opacity(0.14)))
                             Spacer()
                             Button(action: {
                                 daemon.toggleSpeak(text: ans.answerText, itemId: "memory_answer")
                             }) {
                                 HStack(spacing: 4) {
                                     Image(systemName: isSpeakingAnswer ? "stop.fill" : "speaker.wave.2.fill")
-                                        .font(.system(size: 10, weight: .bold))
+                                        .font(.system(.caption, weight: .bold))
                                     Text(KaonaL10n.tr(isSpeakingAnswer ? "tts.stop" : "tts.speak", lang))
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.system(.caption, weight: .semibold))
                                 }
                                 .foregroundColor(isSpeakingAnswer ? .black : .white)
                                 .padding(.horizontal, 9)
-                                .padding(.vertical, 4.5)
+                                .kaonaSmallButton()
                                 .background(
                                     Capsule().fill(
                                         isSpeakingAnswer
-                                            ? Color(red: 0.56, green: 0.90, blue: 0.84)
+                                            ? KaonaTheme.accent
                                             : Color.white.opacity(0.12)
                                     )
                                 )
@@ -2587,20 +2454,20 @@ struct KaonaSpeechDashboardView: View {
                             }) {
                                 HStack(spacing: 4) {
                                     Image(systemName: "doc.on.doc")
-                                        .font(.system(size: 10, weight: .bold))
+                                        .font(.system(.caption, weight: .bold))
                                     Text(KaonaL10n.tr("sandbox.copy", lang))
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.system(.caption, weight: .semibold))
                                 }
-                                .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                                .foregroundColor(KaonaTheme.accent)
                                 .padding(.horizontal, 9)
-                                .padding(.vertical, 4.5)
+                                .kaonaSmallButton()
                                 .background(Capsule().fill(Color.white.opacity(0.10)))
                             }
                             .buttonStyle(.plain)
                         }
 
                         Text(ans.answerText)
-                            .font(.system(size: 14))
+                            .font(.subheadline)
                             .foregroundColor(.white)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2611,7 +2478,7 @@ struct KaonaSpeechDashboardView: View {
 
                         if !ans.sources.isEmpty {
                             Text("\(KaonaL10n.tr("memory.sources_label", lang)) (\(ans.sources.count))")
-                                .font(.system(size: 10.5, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                                 .foregroundColor(Color(white: 0.62))
                                 .padding(.top, 2)
 
@@ -2625,21 +2492,21 @@ struct KaonaSpeechDashboardView: View {
                                     VStack(alignment: .leading, spacing: 5) {
                                         HStack(spacing: 6) {
                                             Text(src.sourceBadge)
-                                                .font(.system(size: 10.5, weight: .bold))
-                                                .foregroundColor(Color(red: 0.62, green: 0.88, blue: 0.98))
+                                                .font(.system(.caption, weight: .bold))
+                                                .foregroundColor(Color(white: 0.832))
                                             if !src.windowTitle.isEmpty {
                                                 Text("• \(src.windowTitle)")
-                                                    .font(.system(size: 10.5, weight: .medium))
+                                                    .font(.system(.caption, weight: .medium))
                                                     .foregroundColor(Color(white: 0.68))
                                                     .lineLimit(1)
                                             }
                                             Spacer()
                                             Text(src.formattedDateLabel)
-                                                .font(.system(size: 10, weight: .medium))
+                                                .font(.system(.caption, weight: .medium))
                                                 .foregroundColor(Color(white: 0.55))
                                         }
                                         Text(src.content)
-                                            .font(.system(size: 12))
+                                            .font(.caption)
                                             .foregroundColor(Color(white: 0.88))
                                             .lineLimit(isExp ? 16 : 2)
                                             .multilineTextAlignment(.leading)
@@ -2654,25 +2521,25 @@ struct KaonaSpeechDashboardView: View {
                         }
                     }
                     .padding(16)
-                    .background(.ultraThinMaterial)
+                    .background(KaonaTheme.glass)
                     .cornerRadius(24)
                     .overlay(
                         RoundedRectangle(cornerRadius: 24)
-                            .stroke(Color(red: 0.56, green: 0.90, blue: 0.84).opacity(0.28), lineWidth: 1)
+                            .stroke(KaonaTheme.accent.opacity(0.28), lineWidth: 1)
                     )
                 } else if !memoryEngine.recentPreviewEntries.isEmpty {
                     // 3. Recent Indexed Cross-Device Memories Preview
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text(lang == .fr ? "DERNIERS SOUVENIRS SYNCHRONISÉS (PC • MAC • IPHONE)" : "RECENT SYNCED MEMORIES (PC • MAC • IPHONE)")
-                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(KaonaL10n.tr("memory.recent", lang))
+                                .font(.system(.caption, weight: .semibold))
                                 .foregroundColor(Color(white: 0.60))
                             Spacer()
                             Button(action: {
                                 Task { await daemon.syncAll() }
                             }) {
                                 Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 11, weight: .bold))
+                                    .font(.system(.caption, weight: .bold))
                                     .foregroundColor(Color(white: 0.72))
                             }
                             .buttonStyle(.plain)
@@ -2682,27 +2549,27 @@ struct KaonaSpeechDashboardView: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(spacing: 6) {
                                     Text(item.sourceBadge)
-                                        .font(.system(size: 10.5, weight: .bold))
-                                        .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                                        .font(.system(.caption, weight: .bold))
+                                        .foregroundColor(KaonaTheme.accent)
                                     if !item.windowTitle.isEmpty {
                                         Text("• \(item.windowTitle)")
-                                            .font(.system(size: 10.5))
+                                            .font(.caption)
                                             .foregroundColor(Color(white: 0.65))
                                             .lineLimit(1)
                                     }
                                     Spacer()
                                     Text(item.formattedDateLabel)
-                                        .font(.system(size: 10))
+                                        .font(.caption)
                                         .foregroundColor(Color(white: 0.52))
                                 }
                                 Text(item.content)
-                                    .font(.system(size: 12.5))
+                                    .font(.footnote)
                                     .foregroundColor(Color(white: 0.90))
                                     .lineLimit(3)
                             }
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.ultraThinMaterial)
+                            .background(KaonaTheme.glass)
                             .cornerRadius(16)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 16)
@@ -2712,7 +2579,7 @@ struct KaonaSpeechDashboardView: View {
                     }
                 } else {
                     Text(KaonaL10n.tr("memory.empty_corpus", lang))
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .foregroundColor(Color(white: 0.58))
                         .multilineTextAlignment(.center)
                         .padding(.vertical, 28)
@@ -2730,23 +2597,21 @@ struct KaonaSpeechDashboardView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Text(KaonaL10n.tr("notes.title", lang))
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(.caption, weight: .semibold))
                                     .foregroundColor(Color(white: 0.62))
                                 Spacer()
                                 Button(action: {
                                     daemon.toggleRecording(asVoiceNote: true)
                                 }) {
                                     HStack(spacing: 5) {
-                                        Image("OrbSoft")
-                                            .resizable()
-                                            .scaledToFit()
-                                            .frame(width: 16, height: 16)
+                                        Image(systemName: daemon.state == "listening" ? "stop.fill" : "mic.fill")
+                                            .font(.system(.caption, weight: .bold))
                                         Text(daemon.state == "listening" ? KaonaL10n.finishButton(lang) : KaonaL10n.dictateButton(lang))
-                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .font(.system(.caption, weight: .semibold))
                                     }
                                     .foregroundColor(daemon.state == "listening" ? .white : .black)
                                     .padding(.horizontal, 11)
-                                    .padding(.vertical, 6)
+                                    .kaonaSmallButton()
                                     .background(
                                         Capsule().fill(
                                             daemon.state == "listening"
@@ -2761,7 +2626,7 @@ struct KaonaSpeechDashboardView: View {
                             ZStack(alignment: .topLeading) {
                                 if noteDraft.isEmpty {
                                     Text(KaonaL10n.tr("notes.new_placeholder", lang))
-                                        .font(.system(size: 13.5))
+                                        .font(.footnote)
                                         .foregroundColor(Color(white: 0.45))
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 16)
@@ -2791,18 +2656,18 @@ struct KaonaSpeechDashboardView: View {
                                             Image(systemName: "checkmark.circle.fill")
                                             Text(KaonaL10n.tr("notes.save", lang))
                                         }
-                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .font(.system(.footnote, weight: .semibold))
                                         .foregroundColor(.black)
                                         .padding(.horizontal, 14)
-                                        .padding(.vertical, 8)
-                                        .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                                        .kaonaSmallButton()
+                                        .background(Capsule().fill(KaonaTheme.accent))
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
                         }
                         .padding(16)
-                        .background(.ultraThinMaterial)
+                        .background(KaonaTheme.glass)
                         .cornerRadius(24)
                         .overlay(
                             RoundedRectangle(cornerRadius: 24)
@@ -2811,7 +2676,7 @@ struct KaonaSpeechDashboardView: View {
 
                         if daemon.notes.isEmpty {
                             Text(KaonaL10n.tr("notes.empty", lang))
-                                .font(.system(size: 13))
+                                .font(.footnote)
                                 .foregroundColor(Color(white: 0.55))
                                 .multilineTextAlignment(.center)
                                 .padding(.vertical, 28)
@@ -2823,8 +2688,8 @@ struct KaonaSpeechDashboardView: View {
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack(spacing: 6) {
                                         Text(note.title)
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                                            .font(.system(.subheadline, weight: .semibold))
+                                            .foregroundColor(KaonaTheme.accent)
                                             .lineLimit(1)
                                         Spacer()
 
@@ -2837,15 +2702,15 @@ struct KaonaSpeechDashboardView: View {
                                                         .scaleEffect(0.65)
                                                 }
                                                 Text(KaonaL10n.tr(isDigesting ? "notes.digesting" : "notes.digest_btn", lang))
-                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .font(.system(.caption, weight: .semibold))
                                                     .lineLimit(1)
                                             }
-                                            .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                                            .foregroundColor(KaonaTheme.accent)
                                             .padding(.horizontal, 9)
-                                            .padding(.vertical, 5)
-                                            .background(Capsule().fill(Color(red: 0.35, green: 0.78, blue: 0.70).opacity(0.16)))
+                                            .kaonaSmallButton()
+                                            .background(Capsule().fill(Color(white: 0.683).opacity(0.16)))
                                             .overlay(
-                                                Capsule().stroke(Color(red: 0.56, green: 0.90, blue: 0.84).opacity(0.32), lineWidth: 0.8)
+                                                Capsule().stroke(KaonaTheme.accent.opacity(0.32), lineWidth: 0.8)
                                             )
                                         }
                                         .buttonStyle(.plain)
@@ -2855,13 +2720,13 @@ struct KaonaSpeechDashboardView: View {
                                             daemon.toggleSpeak(text: note.content, itemId: note.id)
                                         }) {
                                             Image(systemName: isSpeakingNote ? "stop.fill" : "speaker.wave.2.fill")
-                                                .font(.system(size: 11.5))
-                                                .foregroundColor(isSpeakingNote ? Color(red: 0.56, green: 0.90, blue: 0.84) : .white)
-                                                .frame(width: 28, height: 28)
+                                                .font(.caption)
+                                                .foregroundColor(isSpeakingNote ? KaonaTheme.accent : .white)
+                                                .kaonaSmallButton(square: true)
                                                 .background(
                                                     Circle().fill(
                                                         isSpeakingNote
-                                                            ? Color(red: 0.35, green: 0.78, blue: 0.70).opacity(0.24)
+                                                            ? Color(white: 0.683).opacity(0.24)
                                                             : Color.white.opacity(0.12)
                                                     )
                                                 )
@@ -2873,18 +2738,18 @@ struct KaonaSpeechDashboardView: View {
                                             UINotificationFeedbackGenerator().notificationOccurred(.success)
                                         }) {
                                             Image(systemName: "doc.on.doc")
-                                                .font(.system(size: 12.5))
+                                                .font(.footnote)
                                                 .foregroundColor(.white)
-                                                .frame(width: 28, height: 28)
+                                                .kaonaSmallButton(square: true)
                                                 .background(Circle().fill(Color.white.opacity(0.12)))
                                         }
                                         .buttonStyle(.plain)
 
                                         ShareLink(item: note.content) {
                                             Image(systemName: "square.and.arrow.up")
-                                                .font(.system(size: 12.5))
+                                                .font(.footnote)
                                                 .foregroundColor(.white)
-                                                .frame(width: 28, height: 28)
+                                                .kaonaSmallButton(square: true)
                                                 .background(Circle().fill(Color.white.opacity(0.12)))
                                         }
                                         .buttonStyle(.plain)
@@ -2893,23 +2758,23 @@ struct KaonaSpeechDashboardView: View {
                                             daemon.deleteVoiceNote(id: note.id)
                                         }) {
                                             Image(systemName: "trash")
-                                                .font(.system(size: 12))
+                                                .font(.caption)
                                                 .foregroundColor(Color(white: 0.58))
-                                                .frame(width: 28, height: 28)
+                                                .kaonaSmallButton(square: true)
                                                 .background(Circle().fill(Color.white.opacity(0.08)))
                                         }
                                         .buttonStyle(.plain)
                                     }
 
                                     Text(note.content)
-                                        .font(.system(size: 13.5))
+                                        .font(.footnote)
                                         .foregroundColor(.white)
                                         .fixedSize(horizontal: false, vertical: true)
 
                                     KaonaQuickScheduleStripView(sourceText: note.content, lang: lang)
                                 }
                                 .padding(14)
-                                .background(.ultraThinMaterial)
+                                .background(KaonaTheme.glass)
                                 .cornerRadius(20)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 20)
@@ -2926,49 +2791,48 @@ struct KaonaSpeechDashboardView: View {
 
     private var historyContentScroll: some View {
         ScrollView {
-                    VStack(spacing: 12) {
+                    LazyVStack(spacing: 12) {
                         HStack(spacing: 8) {
                             HStack(spacing: 6) {
                                 Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 13))
+                                    .font(.footnote)
                                     .foregroundColor(Color(white: 0.55))
                                 TextField(KaonaL10n.tr("history.search", lang), text: $historySearch)
-                                    .font(.system(size: 13.5))
+                                    .font(.footnote)
                                     .foregroundColor(.white)
                             }
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(Color.white.opacity(0.08))
-                            .cornerRadius(14)
+                            .frame(minHeight: KaonaTheme.minTouch)
+                            .kaonaCard(radius: KaonaTheme.controlRadius)
 
                             Button(action: {
                                 Task { await daemon.syncAll() }
                             }) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "arrow.triangle.2.circlepath")
-                                        .font(.system(size: 11, weight: .bold))
-                                    Text(daemon.isSyncingHistory ? "…" : "Sync")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                }
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 9)
-                                .background(Capsule().fill(Color.white.opacity(0.14)))
+                                Image(systemName: "arrow.triangle.2.circlepath")
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.kaonaIcon)
+                            .disabled(daemon.isSyncingHistory)
+                            .accessibilityLabel(KaonaL10n.tr("common.sync", lang))
 
                             if !daemon.history.isEmpty {
                                 Button(KaonaL10n.tr("history.clear", lang)) {
-                                    daemon.clearHistory()
+                                    showClearHistoryConfirm = true
                                 }
-                                .font(.system(size: 11.5))
-                                .foregroundColor(Color(white: 0.58))
+                                .buttonStyle(.kaonaQuiet)
+                                .alert(KaonaL10n.tr("history.clear_title", lang), isPresented: $showClearHistoryConfirm) {
+                                    Button(KaonaL10n.tr("confirm.delete", lang), role: .destructive) {
+                                        daemon.clearHistory()
+                                    }
+                                    Button(KaonaL10n.cancelButton(lang), role: .cancel) {}
+                                } message: {
+                                    Text(String(format: KaonaL10n.tr(daemon.kaonaIdStatus.syncsHistory ? "history.clear_msg_synced" : "history.clear_msg_local", lang), daemon.history.count))
+                                }
                             }
                         }
 
                         if filteredHistory.isEmpty {
                             Text(KaonaL10n.tr("history.empty", lang))
-                                .font(.system(size: 13))
+                                .font(.footnote)
                                 .foregroundColor(Color(white: 0.55))
                                 .padding(.vertical, 32)
                         } else {
@@ -2999,14 +2863,14 @@ struct KaonaSpeechDashboardView: View {
         return VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
                 Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(Color(red: 0.56, green: 0.92, blue: 0.84))
+                    .font(.system(.footnote, weight: .bold))
+                    .foregroundColor(KaonaTheme.accent)
                 Text(KaonaL10n.tr("history.recent_title", lang))
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(.footnote, weight: .bold))
                     .foregroundColor(.white)
                 if !daemon.history.isEmpty {
                     Text("\(daemon.history.count)")
-                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .font(.system(.caption, weight: .bold).monospacedDigit())
                         .foregroundColor(Color(white: 0.72))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
@@ -3021,13 +2885,13 @@ struct KaonaSpeechDashboardView: View {
                     }) {
                         HStack(spacing: 4) {
                             Text(KaonaL10n.tr("history.see_all", lang))
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(.caption, weight: .semibold))
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                         }
-                        .foregroundColor(Color(red: 0.58, green: 0.92, blue: 0.86))
+                        .foregroundColor(Color(white: 0.843))
                         .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
+                        .kaonaSmallButton()
                         .background(Capsule().fill(Color.white.opacity(0.09)))
                     }
                     .buttonStyle(.plain)
@@ -3036,7 +2900,7 @@ struct KaonaSpeechDashboardView: View {
 
             if recentItems.isEmpty {
                 Text(KaonaL10n.tr("history.empty", lang))
-                    .font(.system(size: 12.5))
+                    .font(.footnote)
                     .foregroundColor(Color(white: 0.58))
                     .padding(.vertical, 8)
             } else {
@@ -3048,12 +2912,28 @@ struct KaonaSpeechDashboardView: View {
             }
         }
         .padding(15)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
                 .stroke(Color.white.opacity(0.12), lineWidth: 1)
         )
+    }
+
+    private func toggleHistoryAudio(_ item: KaonaHistoryEntry) {
+        if daemon.hasLocalDictationAudio(for: item) {
+            daemon.togglePlayOriginalAudio(for: item)
+        } else {
+            daemon.toggleSpeak(text: item.rawText ?? item.text, itemId: item.id)
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    private func deleteHistoryItem(_ item: KaonaHistoryEntry) {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            daemon.deleteHistoryEntry(id: item.id)
+        }
+        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
     }
 
     private func historyEntryRowView(_ item: KaonaHistoryEntry, compact: Bool) -> some View {
@@ -3063,107 +2943,82 @@ struct KaonaSpeechDashboardView: View {
         let rawCopyKey = "raw_\(item.id)"
 
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(item.device.hasPrefix("iPhone") ? "📱 iPhone" : "💻 \(item.device)")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(
-                        item.device.hasPrefix("iPhone")
-                            ? Color(red: 0.62, green: 0.92, blue: 0.86)
-                            : Color(red: 0.76, green: 0.82, blue: 0.98)
-                    )
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.09)))
+            HStack(spacing: 8) {
+                Text("\(item.device.hasPrefix("iPhone") ? "iPhone" : item.device) · \(item.time)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundColor(Color(white: 0.66))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
 
-                Text(item.time)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(Color(white: 0.58))
+                Spacer(minLength: 4)
 
-                if !compact, !item.engine.isEmpty {
-                    Text(item.engine)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(Color(white: 0.50))
-                        .lineLimit(1)
-                } else if !compact, item.ms > 0 {
-                    Text("\(item.ms) ms")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundColor(Color(white: 0.48))
-                }
-
-                Spacer()
-
-                Button(action: {
-                    if hasWav {
-                        daemon.togglePlayOriginalAudio(for: item)
-                    } else {
-                        daemon.toggleSpeak(text: item.rawText ?? item.text, itemId: item.id)
+                if isPlayingThis {
+                    Button {
+                        toggleHistoryAudio(item)
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(.caption, weight: .bold))
+                            .foregroundColor(.black)
+                            .kaonaSmallButton(square: true)
+                            .background(Circle().fill(KaonaTheme.accent))
                     }
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                }) {
-                    Image(systemName: isPlayingThis ? "stop.fill" : (hasWav ? "waveform" : "speaker.wave.2.fill"))
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(isPlayingThis ? .black : (hasWav ? Color(red: 0.56, green: 0.92, blue: 0.84) : .white))
-                        .frame(width: 26, height: 26)
-                        .background(
-                            Circle().fill(
-                                isPlayingThis
-                                    ? Color(red: 0.56, green: 0.92, blue: 0.84)
-                                    : Color.white.opacity(0.12)
-                            )
-                        )
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(KaonaL10n.tr("tts.stop", lang))
                 }
-                .buttonStyle(.plain)
-
-                ShareLink(item: item.text) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 11))
-                        .foregroundColor(.white)
-                        .frame(width: 26, height: 26)
-                        .background(Circle().fill(Color.white.opacity(0.12)))
-                }
-                .buttonStyle(.plain)
-
-                Button(action: {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        daemon.deleteHistoryEntry(id: item.id)
-                    }
-                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-                }) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(Color(red: 1.0, green: 0.56, blue: 0.56))
-                        .frame(width: 26, height: 26)
-                        .background(Circle().fill(Color.red.opacity(0.14)))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(KaonaL10n.tr("history.delete_one", lang))
 
                 Button(action: {
                     UIPasteboard.general.string = item.text
                     triggerCopiedBadge(mainCopyKey)
                 }) {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 5) {
                         Image(systemName: copiedHistoryBadgeKey == mainCopyKey ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                         Text(KaonaL10n.tr(copiedHistoryBadgeKey == mainCopyKey ? "history.copied" : "sandbox.copy", lang))
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(.footnote, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
                     }
                     .foregroundColor(copiedHistoryBadgeKey == mainCopyKey ? .black : .white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 12)
+                    .kaonaSmallButton()
                     .background(
                         Capsule().fill(
                             copiedHistoryBadgeKey == mainCopyKey
-                                ? Color(red: 0.56, green: 0.92, blue: 0.84)
+                                ? KaonaTheme.accent
                                 : Color.white.opacity(0.14)
                         )
                     )
                 }
                 .buttonStyle(.plain)
+
+                Menu {
+                    Section(item.engine) {
+                        Button {
+                            toggleHistoryAudio(item)
+                        } label: {
+                            Label(KaonaL10n.tr("tts.speak", lang), systemImage: hasWav ? "waveform" : "speaker.wave.2")
+                        }
+                        ShareLink(item: item.text) {
+                            Label(KaonaL10n.tr("common.share", lang), systemImage: "square.and.arrow.up")
+                        }
+                        Button(role: .destructive) {
+                            deleteHistoryItem(item)
+                        } label: {
+                            Label(KaonaL10n.tr("history.delete_one", lang), systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(.footnote, weight: .bold))
+                        .foregroundColor(.white)
+                        .kaonaSmallButton(square: true)
+                        .background(Circle().fill(Color.white.opacity(0.12)))
+                }
+                .accessibilityLabel(KaonaL10n.tr("common.more", lang))
             }
 
             Text(item.text)
-                .font(.system(size: compact ? 13 : 13.5))
+                .font(compact ? .footnote : .subheadline)
                 .foregroundColor(.white)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -3172,8 +3027,8 @@ struct KaonaSpeechDashboardView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Text(KaonaL10n.tr("history.verbatim_label", lang))
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundColor(Color(red: 0.62, green: 0.94, blue: 0.86))
+                            .font(.system(.caption, weight: .bold))
+                            .foregroundColor(KaonaTheme.accent)
                             .lineLimit(1)
 
                         Spacer()
@@ -3184,18 +3039,18 @@ struct KaonaSpeechDashboardView: View {
                         }) {
                             HStack(spacing: 3) {
                                 Image(systemName: copiedHistoryBadgeKey == rawCopyKey ? "checkmark" : "doc.on.doc.fill")
-                                    .font(.system(size: 9.5, weight: .bold))
+                                    .font(.system(.caption, weight: .bold))
                                 Text(KaonaL10n.tr(copiedHistoryBadgeKey == rawCopyKey ? "history.copied" : "history.copy_original", lang))
-                                    .font(.system(size: 10.5, weight: .bold))
+                                    .font(.system(.caption, weight: .bold))
                             }
-                            .foregroundColor(copiedHistoryBadgeKey == rawCopyKey ? .black : Color(red: 0.64, green: 0.96, blue: 0.88))
+                            .foregroundColor(copiedHistoryBadgeKey == rawCopyKey ? .black : KaonaTheme.accent)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
+                            .kaonaSmallButton()
                             .background(
                                 Capsule().fill(
                                     copiedHistoryBadgeKey == rawCopyKey
-                                        ? Color(red: 0.56, green: 0.92, blue: 0.84)
-                                        : Color(red: 0.36, green: 0.82, blue: 0.72).opacity(0.18)
+                                        ? KaonaTheme.accent
+                                        : Color(white: 0.715).opacity(0.18)
                                 )
                             )
                         }
@@ -3203,7 +3058,7 @@ struct KaonaSpeechDashboardView: View {
                     }
 
                     Text(rawVerbatim)
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .foregroundColor(Color(white: 0.88))
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -3216,12 +3071,12 @@ struct KaonaSpeechDashboardView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .stroke(Color(red: 0.46, green: 0.88, blue: 0.78).opacity(0.28), lineWidth: 1)
+                        .stroke(Color(white: 0.783).opacity(0.28), lineWidth: 1)
                 )
             }
         }
         .padding(compact ? 11.5 : 13)
-        .background(compact ? AnyShapeStyle(Color.black.opacity(0.26)) : AnyShapeStyle(.ultraThinMaterial))
+        .background(compact ? AnyShapeStyle(Color.black.opacity(0.26)) : AnyShapeStyle(KaonaTheme.glass))
         .cornerRadius(compact ? 16 : 18)
         .overlay(
             RoundedRectangle(cornerRadius: compact ? 16 : 18)
@@ -3245,10 +3100,7 @@ struct KaonaSpeechDashboardView: View {
             }
 
             Button(role: .destructive) {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    daemon.deleteHistoryEntry(id: item.id)
-                }
-                UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                deleteHistoryItem(item)
             } label: {
                 Label(KaonaL10n.tr("history.delete_one", lang), systemImage: "trash")
             }
@@ -3261,326 +3113,403 @@ struct KaonaSpeechDashboardView: View {
             ZStack {
                 kaonaAmbientBackground
 
-                ScrollView {
-                    VStack(spacing: 14) {
-                        settingsSectionHeader(
-                            icon: "character.book.closed.fill",
-                            title: lang == .fr ? "DICTIONNAIRE & RACCOURCIS" : "DICTIONARY & SNIPPETS",
-                            tint: Color(red: 0.56, green: 0.90, blue: 0.84)
-                        )
-                        AnyView(lexiconAndSnippetsCard)
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        VStack(spacing: 14) {
+                            AnyView(bugReportSettingsRow)
 
-                        settingsSectionHeader(
-                            icon: "keyboard.fill",
-                            title: lang == .fr ? "LANGUE, CLAVIER & BATTERIE" : "LANGUAGE, KEYBOARD & BATTERY",
-                            tint: Color(red: 0.62, green: 0.84, blue: 0.98)
-                        )
-                        AnyView(languageAndLayoutCard)
-                        AnyView(keyboardExperienceCard)
-                        AnyView(batteryAndPerformanceMonitorCard)
+                            AnyView(lexiconAndSnippetsCard)
 
-                        if KaonaSharedConfig.isPokemonGoAvailableInBuild {
-                            AnyView(pokemonGoKeyboardCard)
+                            settingsSectionHeader(
+                                icon: "keyboard.fill",
+                                title: KaonaL10n.tr("settings.section_keyboard", lang),
+                                tint: Color(white: 0.803)
+                            )
+                            AnyView(languageAndLayoutCard)
+                                .id("language")
+                            AnyView(keyboardExperienceCard)
+                            AnyView(batteryAndPerformanceMonitorCard)
+
+#if !KAONA_APP_STORE
+                            if adminFlagRevision >= 0 && KaonaSharedConfig.isPokemonGoAvailableInBuild {
+                                AnyView(pokemonGoKeyboardCard)
+                            } else if offlinePolicy.strictMode && KaonaIdClient.shared.isAuthenticated {
+                                Text(KaonaL10n.tr("strict.admin", lang))
+                                    .font(.footnote)
+                                    .foregroundColor(Color(white: 0.75))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+#endif
+
+                            settingsSectionHeader(
+                                icon: "waveform",
+                                title: KaonaL10n.tr("settings.section_audio", lang),
+                                tint: Color(white: 0.669)
+                            )
+                            AnyView(dictationLookCard)
+                                .id("look")
+                            AnyView(micSensitivityGateCard)
+                            AnyView(localNeuralModelsCard)
+                                .id("models")
+                            AnyView(continuityQuickCard)
+
+                            settingsSectionHeader(
+                                icon: "person.crop.circle.fill",
+                                title: KaonaL10n.tr("settings.section_account", lang),
+                                tint: Color(red: 0.96, green: 0.78, blue: 0.44)
+                            )
+                            AnyView(kaonaIdSyncCard)
+                                .id("account")
+                            AnyView(apiKeysAndPrivacyCard)
                         }
-
-                        settingsSectionHeader(
-                            icon: "waveform",
-                            title: lang == .fr ? "AUDIO, MODÈLES LOCAUX & PC" : "AUDIO, LOCAL MODELS & PC",
-                            tint: Color(red: 0.72, green: 0.62, blue: 1.0)
-                        )
-                        AnyView(micSensitivityGateCard)
-                        AnyView(localNeuralModelsCard)
-                        AnyView(continuityQuickCard)
-                        AnyView(KaonaClipboardPairingCard(lang: lang))
-
-                        settingsSectionHeader(
-                            icon: "person.crop.circle.fill",
-                            title: lang == .fr ? "COMPTE KAONA ID & CLÉS API" : "KAONA ID & API KEYS",
-                            tint: Color(red: 0.96, green: 0.78, blue: 0.44)
-                        )
-                        AnyView(kaonaIdSyncCard)
-                        AnyView(apiKeysAndPrivacyCard)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 32)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 32)
+                    .onAppear {
+                        if let anchor = KaonaDebugLaunch.scrollAnchor {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                scrollProxy.scrollTo(anchor, anchor: .top)
+                            }
+                        }
+                        showAccountIfAsked(scrollProxy)
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: .kaonaSelectDashboardTab)) { _ in
+                        showAccountIfAsked(scrollProxy)
+                    }
                 }
             }
             .navigationTitle(KaonaL10n.tr("tab.settings", lang))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    discreetBugReportToolbarButton
-                }
-            }
+        }
+    }
+
+    /// Scrolls the settings to the Kaolu Account card when the keyboard or the message of the first tab asked for it.
+    private func showAccountIfAsked(_ scrollProxy: ScrollViewProxy) {
+        guard KaonaScreenRequest.opensAccount else { return }
+        KaonaScreenRequest.opensAccount = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            withAnimation { scrollProxy.scrollTo("account", anchor: .top) }
         }
     }
 
     // MARK: - Shared Subviews
     private var kaonaAmbientBackground: some View {
         ZStack {
-            Color(red: 0.045, green: 0.045, blue: 0.052)
-                .ignoresSafeArea()
+            LinearGradient(
+                colors: [KaonaTheme.backgroundTop, KaonaTheme.background],
+                startPoint: .top,
+                endPoint: .center
+            )
+            .ignoresSafeArea()
 
-            Circle()
-                .fill(
-                    daemon.state == "listening"
-                        ? Color(red: 0.35, green: 0.72, blue: 0.66).opacity(0.18)
-                        : Color(red: 0.45, green: 0.65, blue: 0.85).opacity(0.08)
-                )
-                .frame(width: 340, height: 340)
-                .blur(radius: 90)
-                .offset(y: -180)
+            RadialGradient(
+                colors: [
+                    Color.white.opacity(daemon.state == "listening" ? 0.10 : 0.045),
+                    Color.clear
+                ],
+                center: .top,
+                startRadius: 0,
+                endRadius: 360
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
         }
     }
 
-    private var topStandbyPill: some View {
+    /// Libellé court de l'état du micro : (titre, détail) tirés de la phrase « A • B ».
+    private var standbyStatusText: (title: String, detail: String?) {
+        if isMicrophoneRefused { return (KaonaL10n.tr("mic.refused", lang), nil) }
         let isSilentBridge = !daemon.isStandbyMicWarm && daemon.isSilentKeepAliveActive
+        let key: String
+        if daemon.state == "listening" { key = "pill.listening" }
+        else if daemon.state == "processing" { key = "pill.processing" }
+        else if daemon.isStandbyMicWarm { key = "pill.warm" }
+        else if isSilentBridge { key = "pill.silent_bridge" }
+        else { key = "pill.idle" }
+        let parts = KaonaL10n.tr(key, lang)
+            .components(separatedBy: " • ")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard let first = parts.first else { return ("", nil) }
+        // En écoute, la phrase commence par « Dynamic Island » : l'action passe devant.
+        if daemon.state == "listening", parts.count > 1 {
+            return (parts[1], parts[0])
+        }
+        return (first, parts.count > 1 ? parts[1] : nil)
+    }
+
+    /// En-tête de la page Dictée : le nom de l'appli à gauche, l'état du micro sur la même ligne.
+    private var dictateHeaderRow: some View {
+        HStack(spacing: 12) {
+            KaonaHeaderTitle()
+                .layoutPriority(1)
+            Spacer(minLength: 8)
+            standbyStatusChip
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 4)
+    }
+
+    private var standbyStatusChip: some View {
+        let isSilentBridge = !daemon.isStandbyMicWarm && daemon.isSilentKeepAliveActive
+        let listening = daemon.state == "listening"
+        let symbol = listening
+            ? "mic.fill"
+            : (daemon.isStandbyMicWarm ? "waveform" : (isSilentBridge ? "checkmark.circle" : "mic.slash"))
+        let tint: Color = listening
+            ? Color(red: 1.0, green: 0.48, blue: 0.42)
+            : (daemon.isStandbyMicWarm || isSilentBridge ? KaonaTheme.accent : Color(white: 0.70))
+        let text = standbyStatusText
         return Button(action: {
-            daemon.toggleRecording(asVoiceNote: false)
+            if isMicrophoneRefused { openPhoneSettings() } else { daemon.toggleRecording(asVoiceNote: false) }
         }) {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(
-                            daemon.state == "listening"
-                                ? Color.red.opacity(0.28)
-                                : (isSilentBridge ? Color(red: 0.30, green: 0.88, blue: 0.58).opacity(0.18) : Color.white.opacity(0.10))
-                        )
-                        .frame(width: 28, height: 28)
-                    Image(
-                        systemName: daemon.state == "listening"
-                            ? "mic.fill"
-                            : (daemon.isStandbyMicWarm ? "waveform" : (isSilentBridge ? "checkmark.circle.fill" : "mic.slash"))
-                    )
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(
-                        daemon.state == "listening"
-                            ? Color(red: 1.0, green: 0.42, blue: 0.35)
-                            : (daemon.isStandbyMicWarm
-                                ? Color(red: 0.56, green: 0.90, blue: 0.84)
-                                : (isSilentBridge ? Color(red: 0.36, green: 0.92, blue: 0.66) : Color(white: 0.68)))
-                    )
-                }
-
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(.footnote, weight: .semibold))
+                    .foregroundColor(tint)
+                    .frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(
-                        daemon.state == "listening"
-                            ? KaonaL10n.tr("pill.listening", lang)
-                            : daemon.state == "processing"
-                            ? KaonaL10n.tr("pill.processing", lang)
-                            : daemon.isStandbyMicWarm
-                            ? KaonaL10n.tr("pill.warm", lang)
-                            : isSilentBridge
-                            ? KaonaL10n.tr("pill.silent_bridge", lang)
-                            : KaonaL10n.tr("pill.idle", lang)
-                    )
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-
-                    Text(
-                        daemon.state == "listening"
-                            ? KaonaL10n.tr("pill.sub.listening", lang)
-                            : daemon.isStandbyMicWarm
-                            ? KaonaL10n.tr("pill.sub.warm", lang)
-                            : isSilentBridge
-                            ? KaonaL10n.tr("pill.sub.silent_bridge", lang)
-                            : KaonaL10n.tr("pill.sub.idle", lang)
-                    )
-                    .font(.system(size: 10))
-                    .foregroundColor(Color(white: 0.62))
-                    .lineLimit(1)
-                }
-
-                Spacer()
-
-                if daemon.state == "listening" {
-                    Text(KaonaL10n.finishButton(lang))
-                        .font(.system(size: 11, weight: .bold))
+                    Text(text.title)
+                        .font(.system(.footnote, weight: .semibold))
                         .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Color(red: 0.88, green: 0.22, blue: 0.16)))
-                } else {
-                    if daemon.isStandbyMicWarm {
-                        Button(action: {
-                            daemon.cutMicrophoneStandby(allowSilentKeepAlive: true)
-                        }) {
-                            Text(KaonaL10n.tr("pill.cut", lang))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundColor(Color(white: 0.78))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(Color.white.opacity(0.14)))
-                        }
-                        .buttonStyle(.plain)
+                        .lineLimit(text.detail == nil || dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail = text.detail, !dynamicTypeSize.isAccessibilitySize {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundColor(KaonaTheme.textDim)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
-                    Text(KaonaL10n.dictateButton(lang))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Color.white))
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color.black)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule().stroke(
-                    daemon.state == "listening"
-                        ? Color(red: 0.48, green: 0.92, blue: 0.84).opacity(0.55)
-                        : (isSilentBridge ? Color(red: 0.30, green: 0.88, blue: 0.58).opacity(0.35) : Color.white.opacity(0.18)),
-                    lineWidth: 1
-                )
-            )
-            .shadow(color: Color.black.opacity(0.45), radius: 8, x: 0, y: 4)
+            .padding(.leading, 12)
+            .padding(.trailing, 14)
+            .frame(minHeight: KaonaTheme.minTouch)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .kaonaGlass(in: Capsule(), tint: listening ? Color.red : nil, interactive: true)
+        .contextMenu {
+            if daemon.isStandbyMicWarm {
+                Button(action: { daemon.cutMicrophoneStandby(allowSilentKeepAlive: true) }) {
+                    Label(KaonaL10n.tr("pill.cut", lang), systemImage: "moon.zzz")
+                }
+            }
+        }
+        .accessibilityLabel([text.title, text.detail].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    private var isMicrophoneRefused: Bool {
+        AVAudioApplication.shared.recordPermission == .denied
+    }
+
+    private func openPhoneSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
     }
 
     private var voiceOrbCard: some View {
-        VStack(spacing: 12) {
-            Text(KaonaL10n.tr("orb.badge", lang))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(Color.white.opacity(0.08)))
+        let listening = daemon.state == "listening"
+        let showsLiveText = !daemon.shownLiveWords.isEmpty && (listening || daemon.state == "processing")
+        let statusLine: String? = daemon.state == "processing"
+            ? KaonaL10n.aiCleanupPrompt(lang)
+            : (isMicrophoneRefused
+                ? KaonaL10n.tr("err.mic_perm", lang)
+                : (!daemon.statusMessage.isEmpty ? daemon.statusMessage : nil))
 
-            Button(action: {
-                daemon.toggleRecording(asVoiceNote: false)
-            }) {
-                ZStack {
-                    Circle()
-                        .fill(
-                            daemon.state == "listening"
-                                ? Color(red: 0.41, green: 0.74, blue: 0.69).opacity(0.24)
-                                : Color.white.opacity(0.06)
-                        )
-                        .frame(width: 96, height: 96)
-                    Image("OrbSoft")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 76, height: 76)
-                        .scaleEffect(daemon.state == "listening" ? 1.08 : 1.0)
-                        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: daemon.state)
-                }
-            }
-            .buttonStyle(.plain)
+        let look = dictationLook
+        let busy = listening || daemon.state == "processing"
+        // Hauteur réservée aux mots et à la lumière : la carte ne saute pas quand la dictée commence.
+        let scale = min(liveWordsSize, 34) / 23
+        let words: CGFloat = look == .cursor ? 150 * scale : 90 * scale
+        let zone: CGFloat = look == .cursor ? words + 12 : words + 72
+        // En grand, l'en-tête dit déjà « Mise au propre » : seul un vrai message prend la place des mots.
+        let notice = daemon.state == "processing" ? nil : statusLine
 
-            Text(
-                daemon.state == "listening"
-                    ? KaonaL10n.tr("orb.hint.listening", lang)
-                    : daemon.state == "processing"
-                    ? KaonaL10n.aiCleanupPrompt(lang)
-                    : !daemon.statusMessage.isEmpty
-                    ? daemon.statusMessage
-                    : KaonaL10n.tr("orb.hint.idle", lang)
-            )
-            .font(.system(size: 13, weight: .medium))
-            .foregroundColor(!daemon.statusMessage.isEmpty ? Color.orange : Color(white: 0.88))
-            .multilineTextAlignment(.center)
-            .lineLimit(1)
-
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white.opacity(0.05))
-
-                if !daemon.livePartialTranscript.isEmpty && (daemon.state == "listening" || daemon.state == "processing") {
-                    Text(daemon.livePartialTranscript)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .truncationMode(.head)
-                        .padding(.horizontal, 12)
-                } else {
-                    HStack(spacing: 4.5) {
-                        ForEach(0..<16, id: \.self) { idx in
-                            let val = idx < daemon.bars.count ? daemon.bars[idx] : 0.09
-                            Capsule()
-                                .fill(val > 0.15 ? Color(red: 0.56, green: 0.90, blue: 0.84) : Color.white.opacity(0.28))
-                                .frame(width: 3.5, height: max(4, CGFloat(val * 30.0)))
-                        }
+        return VStack(spacing: 14) {
+            if look.writesBig {
+                ZStack(alignment: .topLeading) {
+                    KaonaLiveWords(
+                        text: showsLiveText ? daemon.shownLiveWords : "",
+                        fontSize: 23 * scale,
+                        room: 34,
+                        gap: look == .cursor ? 8.5 : 6,
+                        origin: CGPoint(x: 20, y: 18),
+                        caret: caretSpot
+                    )
+                    .frame(height: words)
+                    if !showsLiveText, let notice {
+                        Text(notice)
+                            .font(.system(.subheadline, weight: .medium))
+                            .foregroundColor(Color.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .padding(.horizontal, 2)
+                .frame(maxWidth: .infinity, minHeight: zone, alignment: .topLeading)
+            } else {
+                Color.clear.frame(height: 104)
+                ZStack(alignment: .top) {
+                    Color.clear.frame(height: 40)
+                    if showsLiveText {
+                        Text(daemon.shownLiveWords)
+                            .font(.system(.subheadline, weight: .medium))
+                            .foregroundColor(KaonaTheme.accent)
+                            .lineLimit(2)
+                            .truncationMode(.head)
+                    } else if let statusLine {
+                        Text(statusLine)
+                            .font(.system(.footnote, weight: .medium))
+                            .foregroundColor(!daemon.statusMessage.isEmpty || isMicrophoneRefused ? Color.orange : Color(white: 0.82))
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
             }
-            .frame(height: 52)
 
-            if daemon.state == "listening" {
+            if listening {
                 HStack(spacing: 10) {
-                    Button(action: {
-                        daemon.cancelRecording()
-                    }) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "xmark")
-                            Text(KaonaL10n.cancelButton(lang))
-                        }
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(Color(white: 0.82))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .background(Capsule().fill(Color.white.opacity(0.12)))
-                    }
-                    .buttonStyle(.plain)
-
-                    Button(action: {
-                        daemon.stopAndTranscribe()
-                    }) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 11, weight: .bold))
-                            Text(KaonaL10n.tr("orb.stop_cut", lang))
-                        }
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 9)
-                        .background(Capsule().fill(Color(red: 0.88, green: 0.22, blue: 0.16)))
-                    }
-                    .buttonStyle(.plain)
+                    KaonaGlassCapsuleButton(
+                        symbol: "xmark",
+                        title: KaonaL10n.cancelButton(lang),
+                        minHeight: 52,
+                        fontSize: 16,
+                        action: { daemon.cancelRecording() }
+                    )
+                    KaonaGlassCapsuleButton(
+                        symbol: "stop.fill",
+                        title: KaonaL10n.finishButton(lang),
+                        tint: KaonaTheme.accent,
+                        minHeight: 52,
+                        fontSize: 16,
+                        action: { daemon.stopAndTranscribe() }
+                    )
                 }
-            } else if daemon.hasRecoverableAudio && daemon.state == "idle" {
-                HStack(spacing: 8) {
-                    Button(action: {
-                        daemon.retryLastRecording()
-                    }) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.clockwise")
-                            Text(KaonaL10n.tr("orb.recover", lang))
-                        }
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color(red: 0.96, green: 0.82, blue: 0.45))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(Color(red: 0.96, green: 0.62, blue: 0.04).opacity(0.18)))
-                    }
-                    .buttonStyle(.plain)
+            } else if isMicrophoneRefused {
+                KaonaGlassCapsuleButton(
+                    symbol: "gearshape",
+                    title: KaonaL10n.tr("common.open_ios_settings", lang),
+                    tint: KaonaTheme.accent,
+                    minHeight: 52,
+                    action: { openPhoneSettings() }
+                )
+            } else {
+                KaonaGlassCapsuleButton(
+                    symbol: "mic.fill",
+                    title: KaonaL10n.dictateButton(lang),
+                    tint: KaonaTheme.accent,
+                    minHeight: 52,
+                    fontSize: 17,
+                    action: { daemon.toggleRecording(asVoiceNote: false) }
+                )
+                .disabled(daemon.state == "processing")
 
-                    Button(action: {
-                        daemon.dismissRecoverable()
-                    }) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(Color(white: 0.65))
-                            .frame(width: 28, height: 28)
-                            .background(Circle().fill(Color.white.opacity(0.1)))
+                if daemon.hasRecoverableAudio && daemon.state == "idle" {
+                    HStack(spacing: 10) {
+                        KaonaGlassCapsuleButton(
+                            symbol: "arrow.clockwise",
+                            title: KaonaL10n.tr("orb.recover", lang),
+                            fontSize: 14,
+                            action: { daemon.retryLastRecording() }
+                        )
+                        KaonaGlassIconButton(
+                            symbol: "xmark",
+                            label: KaonaL10n.cancelButton(lang),
+                            action: { daemon.dismissRecoverable() }
+                        )
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
         .frame(maxWidth: .infinity)
         .padding(18)
-        .background(.ultraThinMaterial)
-        .cornerRadius(26)
-        .overlay(
-            RoundedRectangle(cornerRadius: 26)
-                .stroke(Color.white.opacity(0.14), lineWidth: 1)
-        )
+        .background {
+            ZStack {
+                Color.black.opacity(busy ? look.night : 0)
+                    .animation(.easeInOut(duration: 0.5), value: busy)
+                KaonaVoiceLight(
+                    look: look,
+                    listening: listening,
+                    processing: daemon.state == "processing",
+                    horizon: look == .dawn ? 106 : 10 + zone,
+                    caret: caretSpot,
+                    showsCaret: showsLiveText || notice == nil
+                )
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .kaonaCard(radius: 22)
+    }
+
+    /// Le choix de l'apparence de la carte de dictée, avec une vignette de chacune.
+    private var dictationLookCard: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text(KaonaL10n.tr("look.title", lang))
+                .font(.system(.caption, weight: .semibold))
+                .foregroundColor(Color(white: 0.62))
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(KaonaDictationLook.allCases) { look in
+                    let chosen = look == dictationLook
+                    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        dictationLook = look
+                    } label: {
+                        VStack(spacing: 7) {
+                            KaonaDictationLookPreview(look: look)
+                                .clipShape(shape)
+                                .background(shape.fill(KaonaTheme.glass))
+                                .overlay(shape.strokeBorder(chosen ? KaonaTheme.accent : KaonaTheme.edge, lineWidth: chosen ? 1.5 : 1))
+                            Text(KaonaL10n.tr(look.titleKey, lang))
+                                .font(.system(.footnote, weight: chosen ? .semibold : .regular))
+                                .foregroundColor(chosen ? .white : KaonaTheme.textDim)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
+        }
+        .padding(16)
+        .kaonaCard()
+    }
+
+    private var bugReportSettingsRow: some View {
+        Button(action: openBugReport) {
+            HStack(spacing: 12) {
+                Image(systemName: "ladybug")
+                    .font(.system(.body, weight: .medium))
+                    .foregroundColor(Color(red: 1.0, green: 0.62, blue: 0.52))
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(KaonaL10n.tr("bug.button", lang))
+                        .font(.system(.subheadline, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text(KaonaL10n.tr("bug.row_subtitle", lang))
+                        .font(.caption)
+                        .foregroundColor(KaonaTheme.textDim)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundColor(KaonaTheme.textDim)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .kaonaCard()
+            .contentShape(RoundedRectangle(cornerRadius: KaonaTheme.cardRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Mic Input Sensitivity, Noise Gate & Whisper Mode Card (v3.1)
@@ -3596,10 +3525,10 @@ struct KaonaSpeechDashboardView: View {
             HStack {
                 HStack(spacing: 6) {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                        .font(.system(.caption, weight: .semibold))
+                        .foregroundColor(KaonaTheme.accent)
                     Text(KaonaL10n.tr("mic_gate.title", lang))
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(Color(white: 0.65))
                         .lineLimit(1)
                 }
@@ -3609,7 +3538,7 @@ struct KaonaSpeechDashboardView: View {
                         .fill(isAbove ? Color(red: 0.30, green: 0.88, blue: 0.58) : Color(white: 0.42))
                         .frame(width: 6.5, height: 6.5)
                     Text(String(format: "%.0f dB", liveDb))
-                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .font(.system(.caption, weight: .bold).monospacedDigit())
                         .foregroundColor(isAbove ? Color(red: 0.56, green: 0.96, blue: 0.74) : Color(white: 0.62))
                 }
                 .padding(.horizontal, 8)
@@ -3618,7 +3547,7 @@ struct KaonaSpeechDashboardView: View {
             }
 
             Text(KaonaL10n.tr("mic_gate.desc", lang))
-                .font(.system(size: 11.5))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.72))
 
             // Live input bar with threshold marker
@@ -3668,7 +3597,7 @@ struct KaonaSpeechDashboardView: View {
             if gateEnabled {
                 HStack(spacing: 10) {
                     Text("\(KaonaL10n.tr("mic_gate.threshold", lang)) : \(Int(thresholdDb)) dB")
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .font(.system(.caption, weight: .medium).monospacedDigit())
                         .foregroundColor(Color(white: 0.84))
                     Slider(
                         value: Binding(
@@ -3682,7 +3611,7 @@ struct KaonaSpeechDashboardView: View {
                         in: -58.0 ... -22.0,
                         step: 1.0
                     )
-                    .tint(Color(red: 0.56, green: 0.90, blue: 0.84))
+                    .tint(KaonaTheme.control)
                 }
             }
 
@@ -3695,7 +3624,7 @@ struct KaonaSpeechDashboardView: View {
                     s.whisperBoostEnabled = v
                 }
                 Text(KaonaL10n.tr("mic_gate.whisper_sub", lang))
-                    .font(.system(size: 10.5))
+                    .font(.caption)
                     .foregroundColor(Color(white: 0.58))
             }
 
@@ -3706,12 +3635,12 @@ struct KaonaSpeechDashboardView: View {
                     s.useBluetoothMicHFP = v
                 }
                 Text(KaonaL10n.tr("mic_gate.bt_hfp_sub", lang))
-                    .font(.system(size: 10.5))
+                    .font(.caption)
                     .foregroundColor(Color(white: 0.58))
             }
         }
         .padding(15)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
@@ -3725,12 +3654,12 @@ struct KaonaSpeechDashboardView: View {
             HStack {
                 HStack(spacing: 6) {
                     Image(systemName: "laptopcomputer.and.iphone")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color(red: 0.56, green: 0.84, blue: 0.98))
+                        .font(.system(.caption, weight: .semibold))
+                        .foregroundColor(Color(white: 0.791))
                     Text(KaonaL10n.tr("continuity.title", lang))
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(Color(white: 0.65))
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
                 Spacer()
                 HStack(spacing: 5) {
@@ -3742,7 +3671,7 @@ struct KaonaSpeechDashboardView: View {
                             ? KaonaL10n.tr("continuity.connected", lang)
                             : KaonaL10n.tr("continuity.offline", lang)
                     )
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(daemon.isPcConnected ? Color(red: 0.62, green: 0.94, blue: 0.78) : Color(white: 0.62))
                     .lineLimit(1)
                 }
@@ -3752,7 +3681,7 @@ struct KaonaSpeechDashboardView: View {
             }
 
             Text(KaonaL10n.tr("continuity.desc", lang))
-                .font(.system(size: 11.5))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.72))
 
             kbToggleRow(titleKey: "continuity.toggle", get: \.continuityMicEnabled) { s, v in
@@ -3770,13 +3699,13 @@ struct KaonaSpeechDashboardView: View {
             }
         }
         .padding(15)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
                 .stroke(
                     daemon.keyboardSettings.continuityMicEnabled
-                        ? Color(red: 0.38, green: 0.78, blue: 0.98).opacity(0.38)
+                        ? Color(white: 0.709).opacity(0.38)
                         : Color.white.opacity(0.12),
                     lineWidth: 1
                 )
@@ -3788,7 +3717,7 @@ struct KaonaSpeechDashboardView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Text(KaonaL10n.tr("ai.title", lang))
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(Color(white: 0.62))
                 Spacer()
                 if daemon.isRewritingAI {
@@ -3800,17 +3729,17 @@ struct KaonaSpeechDashboardView: View {
                     }) {
                         HStack(spacing: 4) {
                             Image(systemName: isSpeakingLast ? "stop.fill" : "speaker.wave.2.fill")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                             Text(KaonaL10n.tr(isSpeakingLast ? "tts.stop" : "tts.speak", lang))
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(.caption, weight: .semibold))
                         }
                         .foregroundColor(isSpeakingLast ? .black : .white)
                         .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
+                        .kaonaSmallButton()
                         .background(
                             Capsule().fill(
                                 isSpeakingLast
-                                    ? Color(red: 0.56, green: 0.90, blue: 0.84)
+                                    ? KaonaTheme.accent
                                     : Color.white.opacity(0.14)
                             )
                         )
@@ -3821,13 +3750,13 @@ struct KaonaSpeechDashboardView: View {
                         UIPasteboard.general.string = daemon.lastTranscript
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
                     }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundColor(KaonaTheme.accent)
                 }
             }
 
             Text(daemon.lastTranscript)
-                .font(.system(size: 13.5))
+                .font(.footnote)
                 .foregroundColor(.white)
                 .textSelection(.enabled)
                 .lineLimit(6)
@@ -3855,7 +3784,7 @@ struct KaonaSpeechDashboardView: View {
             )
         }
         .padding(15)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
@@ -3869,13 +3798,13 @@ struct KaonaSpeechDashboardView: View {
         }) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                 Text(KaonaL10n.tr(labelKey, lang))
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
             }
             .foregroundColor(.white)
             .padding(.horizontal, 11)
-            .padding(.vertical, 7)
+            .kaonaSmallButton()
             .background(Capsule().fill(Color.white.opacity(0.12)))
         }
         .buttonStyle(.plain)
@@ -3886,35 +3815,35 @@ struct KaonaSpeechDashboardView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Text(KaonaL10n.tr("sandbox.title", lang))
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(Color(white: 0.62))
-                    .lineLimit(1)
+                    .lineLimit(2)
                 Spacer()
                 if isSandboxFocused {
                     Button(KaonaL10n.tr("sandbox.close", lang)) {
                         isSandboxFocused = false
                     }
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(Color(white: 0.78))
                 } else {
                     Button(KaonaL10n.tr("sandbox.open", lang)) {
                         isSandboxFocused = true
                     }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundColor(KaonaTheme.accent)
                 }
                 if !sandboxText.isEmpty {
                     Button(KaonaL10n.tr("sandbox.copy", lang)) {
                         UIPasteboard.general.string = sandboxText
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
                     }
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(.white)
 
                     Button(KaonaL10n.tr("sandbox.clear", lang)) {
                         sandboxText = ""
                     }
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundColor(Color(white: 0.55))
                 }
             }
@@ -3933,7 +3862,7 @@ struct KaonaSpeechDashboardView: View {
                 )
         }
         .padding(16)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
@@ -3942,11 +3871,67 @@ struct KaonaSpeechDashboardView: View {
     }
 
     // MARK: - Settings Cards
+    /// Nom de langue sans drapeau, pour les réglages.
+    private func plainLanguageName(_ item: KaonaUILanguage) -> String {
+        let parts = item.nativeLabel.split(separator: " ", maxSplits: 1)
+        return parts.count == 2 ? String(parts[1]) : item.nativeLabel
+    }
+
+    private var languagePreferenceLabel: String {
+        let pref = daemon.languagePreference
+        if let item = KaonaUILanguage.allCases.first(where: { $0.rawValue == pref }) {
+            return plainLanguageName(item)
+        }
+        return KaonaL10n.tr("settings.auto_detect", lang)
+    }
+
+    private func layoutLabel(_ layout: KaonaPhysicalLayout) -> String {
+        if layout == .auto {
+            let resolved = KaonaPhysicalLayout.auto.resolved(for: lang).rawValue.uppercased()
+            return (KaonaL10n.tr("common.automatic", lang)) + " (\(resolved))"
+        }
+        return layout.rawValue.uppercased()
+    }
+
+    /// Ligne de réglage : libellé à gauche, valeur à droite dans un menu, même corps de texte.
+    private func settingsMenuRow<Content: View>(
+        title: String,
+        value: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        // In very large text the value goes under its title.
+        let row = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return row {
+            Text(title)
+                .font(.subheadline)
+                .foregroundColor(.white)
+                .fixedSize(horizontal: false, vertical: true)
+            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
+            Menu {
+                content()
+            } label: {
+                HStack(spacing: 5) {
+                    Text(value)
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .fixedSize()
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(.caption, weight: .semibold))
+                }
+                .foregroundColor(KaonaTheme.accent)
+                .frame(minHeight: KaonaTheme.minTouch)
+                .contentShape(Rectangle())
+            }
+        }
+    }
+
     private var languageAndLayoutCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center) {
                 Text(KaonaL10n.tr("settings.lang_section", lang))
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(Color(white: 0.62))
                 Spacer()
                 Button(action: {
@@ -3955,25 +3940,27 @@ struct KaonaSpeechDashboardView: View {
                     }
                 }) {
                     HStack(spacing: 5) {
-                        Circle()
-                            .fill(daemon.isKeyboardAddedInSettings ? Color.green : Color.orange)
-                            .frame(width: 7, height: 7)
-                        Text(daemon.isKeyboardAddedInSettings ? "Kaona Keyboard ✓" : "iOS Settings →")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundColor(.white)
+                        Image(systemName: daemon.isKeyboardAddedInSettings ? "checkmark" : "arrow.up.forward")
+                            .font(.system(.caption, weight: .bold))
+                            .foregroundColor(daemon.isKeyboardAddedInSettings ? KaonaTheme.accent : Color.orange)
+                        Text(
+                            daemon.isKeyboardAddedInSettings
+                                ? (KaonaL10n.tr("keyboard.on", lang))
+                                : (KaonaL10n.tr("keyboard.open_settings", lang))
+                        )
+                        .font(.system(.caption, weight: .medium))
+                        .foregroundColor(.white)
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 28)
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .kaonaGlass(in: Capsule(), interactive: true)
             }
+            .padding(.bottom, 4)
 
-            HStack {
-                Text(KaonaL10n.tr("settings.ui_lang", lang))
-                    .font(.system(size: 13))
-                    .foregroundColor(.white)
-                Spacer()
+            settingsMenuRow(title: KaonaL10n.tr("settings.ui_lang", lang), value: languagePreferenceLabel) {
                 Picker(
                     "",
                     selection: Binding(
@@ -3983,20 +3970,14 @@ struct KaonaSpeechDashboardView: View {
                 ) {
                     Text(KaonaL10n.tr("settings.auto_detect", lang)).tag("auto")
                     ForEach(KaonaUILanguage.allCases) { item in
-                        Text(item.nativeLabel).tag(item.rawValue)
+                        Text(plainLanguageName(item)).tag(item.rawValue)
                     }
                 }
-                .pickerStyle(.menu)
-                .tint(Color(red: 0.62, green: 0.92, blue: 0.86))
             }
 
             Divider().background(Color.white.opacity(0.12))
 
-            HStack {
-                Text(KaonaL10n.tr("settings.kb_layout", lang))
-                    .font(.system(size: 13))
-                    .foregroundColor(.white)
-                Spacer()
+            settingsMenuRow(title: KaonaL10n.tr("settings.kb_layout", lang), value: layoutLabel(daemon.layoutPreference)) {
                 Picker(
                     "",
                     selection: Binding(
@@ -4004,17 +3985,15 @@ struct KaonaSpeechDashboardView: View {
                         set: { daemon.setLayoutPreference($0) }
                     )
                 ) {
-                    Text("Auto (\(KaonaPhysicalLayout.auto.resolved(for: lang).rawValue.uppercased()))").tag(KaonaPhysicalLayout.auto)
+                    Text(layoutLabel(.auto)).tag(KaonaPhysicalLayout.auto)
                     Text("AZERTY").tag(KaonaPhysicalLayout.azerty)
                     Text("QWERTY").tag(KaonaPhysicalLayout.qwerty)
                     Text("QWERTZ").tag(KaonaPhysicalLayout.qwertz)
                 }
-                .pickerStyle(.menu)
-                .tint(Color(red: 0.62, green: 0.92, blue: 0.86))
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
@@ -4046,10 +4025,10 @@ struct KaonaSpeechDashboardView: View {
             HStack {
                 HStack(spacing: 6) {
                     Image(systemName: isWarm ? "bolt.badge.clock.fill" : "leaf.fill")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(isWarm ? Color.orange : Color(red: 0.36, green: 0.90, blue: 0.62))
                     Text(KaonaL10n.tr("battery.card_title", lang))
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(Color(white: 0.65))
                 }
                 Spacer()
@@ -4060,13 +4039,13 @@ struct KaonaSpeechDashboardView: View {
                     }) {
                         HStack(spacing: 4) {
                             Image(systemName: "power")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                             Text(KaonaL10n.tr("battery.cut_now", lang))
-                                .font(.system(size: 10.5, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                         }
                         .foregroundColor(.white)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .kaonaSmallButton()
                         .background(Capsule().fill(Color.orange.opacity(0.32)))
                     }
                     .buttonStyle(.plain)
@@ -4077,13 +4056,13 @@ struct KaonaSpeechDashboardView: View {
                     }) {
                         HStack(spacing: 4) {
                             Image(systemName: "moon.zzz.fill")
-                                .font(.system(size: 9.5, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                             Text(KaonaL10n.tr("pill.cut", lang))
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.system(.caption, weight: .semibold))
                         }
                         .foregroundColor(Color(white: 0.78))
                         .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
+                        .kaonaSmallButton()
                         .background(Capsule().fill(Color.white.opacity(0.12)))
                     }
                     .buttonStyle(.plain)
@@ -4101,7 +4080,7 @@ struct KaonaSpeechDashboardView: View {
                         ? KaonaL10n.tr("battery.silent_bridge", lang)
                         : KaonaL10n.tr("battery.deep_sleep", lang)
                 )
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.system(.footnote, weight: .semibold))
                 .foregroundColor(.white)
             }
             .padding(10)
@@ -4112,30 +4091,30 @@ struct KaonaSpeechDashboardView: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(KaonaL10n.tr("battery.warm_today", lang))
-                        .font(.system(size: 10))
+                        .font(.caption)
                         .foregroundColor(Color(white: 0.58))
                     Text(warmLabel)
-                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .font(.system(.footnote, weight: .bold).monospacedDigit())
                         .foregroundColor(.white)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(KaonaL10n.tr("battery.est_drain", lang))
-                        .font(.system(size: 10))
+                        .font(.caption)
                         .foregroundColor(Color(white: 0.58))
                     Text(String(format: "~%.1f %%", drainPct))
-                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .font(.system(.footnote, weight: .bold).monospacedDigit())
                         .foregroundColor(drainPct < 3.0 ? Color(red: 0.45, green: 0.92, blue: 0.72) : Color.orange)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(KaonaL10n.tr("battery.ram_thermal", lang))
-                        .font(.system(size: 10))
+                        .font(.caption)
                         .foregroundColor(Color(white: 0.58))
-                    Text(String(format: "%.0f Mo • %@", daemon.processMemoryMB, daemon.thermalStateBadge))
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    Text(KaonaL10n.tr("battery.memory_value", lang, with: [Int(daemon.processMemoryMB), KaonaL10n.tr("heat.\(daemon.thermalStateBadge)", lang)]))
+                        .font(.system(.caption, weight: .semibold).monospacedDigit())
                         .foregroundColor(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -4144,7 +4123,7 @@ struct KaonaSpeechDashboardView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
@@ -4155,7 +4134,7 @@ struct KaonaSpeechDashboardView: View {
     private var keyboardExperienceCard: some View {
         VStack(alignment: .leading, spacing: 11) {
             Text(KaonaL10n.tr("settings.kb_prefs", lang))
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(.caption, weight: .semibold))
                 .foregroundColor(Color(white: 0.62))
 
             // Highlighted Auto-Correction, Live Field Dictation & Key Haptic Feedback Controls (`v3.6`)
@@ -4164,7 +4143,7 @@ struct KaonaSpeechDashboardView: View {
                 KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinSettingsChanged)
             }
             Text(KaonaL10n.tr("settings.live_field_stream_sub", lang))
-                .font(.system(size: 11))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.62))
                 .padding(.bottom, 2)
 
@@ -4172,13 +4151,13 @@ struct KaonaSpeechDashboardView: View {
                 s.ecoMobileDataAutoFlushEnabled = v
             }
             Text(KaonaL10n.tr("settings.eco_autoflush_sub", lang))
-                .font(.system(size: 11))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.62))
                 .padding(.bottom, 2)
 
             HStack(spacing: 8) {
-                Text(lang == .fr ? "Fenêtre Time-Machine RAM" : "Time-Machine RAM window")
-                    .font(.system(size: 12))
+                Text(KaonaL10n.tr("rewind.window", lang))
+                    .font(.subheadline)
                     .foregroundColor(Color(white: 0.84))
                 Spacer()
                 Picker(
@@ -4192,8 +4171,8 @@ struct KaonaSpeechDashboardView: View {
                         }
                     )
                 ) {
-                    Text("-30 s (0,96 Mo)").tag(30)
-                    Text("-60 s (1,83 Mo)").tag(60)
+                    Text(KaonaL10n.tr("rewind.30s", lang)).tag(30)
+                    Text(KaonaL10n.tr("rewind.60s", lang)).tag(60)
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 196)
@@ -4203,8 +4182,8 @@ struct KaonaSpeechDashboardView: View {
             Divider().background(Color.white.opacity(0.12))
 
             HStack(spacing: 8) {
-                Text(lang == .fr ? "Apparence du clavier" : "Keyboard appearance")
-                    .font(.system(size: 12))
+                Text(KaonaL10n.tr("keyboard.look", lang))
+                    .font(.subheadline)
                     .foregroundColor(Color(white: 0.84))
                 Spacer()
                 Picker(
@@ -4219,8 +4198,8 @@ struct KaonaSpeechDashboardView: View {
                     )
                 ) {
                     Text("Auto").tag("auto")
-                    Text(lang == .fr ? "Sombre" : "Dark").tag("dark")
-                    Text(lang == .fr ? "Clair" : "Light").tag("light")
+                    Text(KaonaL10n.tr("common.dark", lang)).tag("dark")
+                    Text(KaonaL10n.tr("common.light", lang)).tag("light")
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 196)
@@ -4240,17 +4219,15 @@ struct KaonaSpeechDashboardView: View {
                         }
                     )
                 ) {
-                    Text(lang == .fr ? "Correcteur grammatical contextuel FR" : "Contextual French Grammar Engine")
-                        .font(.system(size: 13))
+                    Text(KaonaL10n.tr("keyboard.french_grammar", lang))
+                        .font(.subheadline)
                         .foregroundColor(.white)
                 }
-                .tint(Color(red: 0.56, green: 0.90, blue: 0.84))
+                .tint(KaonaTheme.control)
                 Text(
-                    lang == .fr
-                        ? "Homophones (a/à, ou/où, et/est, son/sont, on/ont, ce/se, la/là, ça/sa, ces/c'est), -er/-é, élisions & doublons."
-                        : "French homophones (a/à, ou/où, et/est, son/sont, on/ont, ce/se, la/là, ça/sa, ces/c'est), -er/-é, elisions & duplicates."
+                    KaonaL10n.tr("keyboard.french_grammar_hint", lang)
                 )
-                .font(.system(size: 10.5))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.60))
             }
 
@@ -4265,17 +4242,15 @@ struct KaonaSpeechDashboardView: View {
                         }
                     )
                 ) {
-                    Text(lang == .fr ? "Presse-papiers intelligent & Coffre Express" : "Smart Clipboard & Express Vault")
-                        .font(.system(size: 13))
+                    Text(KaonaL10n.tr("clips.title", lang))
+                        .font(.subheadline)
                         .foregroundColor(.white)
                 }
-                .tint(Color(red: 0.56, green: 0.90, blue: 0.84))
+                .tint(KaonaTheme.control)
                 Text(
-                    lang == .fr
-                        ? "15 derniers textes & images copiés + coffre protégé Face ID directement dans la barre du clavier."
-                        : "Last 15 copied texts & images + Face ID protected Express Vault inside the keyboard bar."
+                    KaonaL10n.tr("clips.keyboard_hint", lang)
                 )
-                .font(.system(size: 10.5))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.60))
             }
 
@@ -4288,8 +4263,8 @@ struct KaonaSpeechDashboardView: View {
 
             if daemon.keyboardSettings.hapticFeedbackEnabled {
                 HStack(spacing: 8) {
-                    Text(lang == .fr ? "Intensité des vibrations" : "Vibration strength")
-                        .font(.system(size: 12))
+                    Text(KaonaL10n.tr("keyboard.vibration", lang))
+                        .font(.subheadline)
                         .foregroundColor(Color(white: 0.80))
                     Spacer()
                     Picker(
@@ -4311,9 +4286,9 @@ struct KaonaSpeechDashboardView: View {
                             }
                         )
                     ) {
-                        Text(lang == .fr ? "Léger" : "Light").tag("light")
-                        Text(lang == .fr ? "Moyen" : "Medium").tag("medium")
-                        Text(lang == .fr ? "Franc" : "Strong").tag("strong")
+                        Text(KaonaL10n.tr("keyboard.vib_light", lang)).tag("light")
+                        Text(KaonaL10n.tr("keyboard.vib_medium", lang)).tag("medium")
+                        Text(KaonaL10n.tr("keyboard.vib_strong", lang)).tag("strong")
                     }
                     .pickerStyle(.segmented)
                     .frame(width: 196)
@@ -4342,7 +4317,7 @@ struct KaonaSpeechDashboardView: View {
             if daemon.keyboardSettings.backgroundMicKeepWarmEnabled {
                 HStack {
                     Text(KaonaL10n.tr("settings.standby_timeout", lang))
-                        .font(.system(size: 12))
+                        .font(.subheadline)
                         .foregroundColor(Color(white: 0.88))
                     Spacer()
                     Picker(
@@ -4373,79 +4348,20 @@ struct KaonaSpeechDashboardView: View {
 
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "info.circle.fill")
-                    .font(.system(size: 12.5))
-                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                    .font(.footnote)
+                    .foregroundColor(KaonaTheme.accent)
                     .padding(.top, 1)
                 Text(KaonaL10n.tr("settings.standby_explain", lang))
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundColor(Color(white: 0.68))
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(10)
             .background(Color.black.opacity(0.28))
             .cornerRadius(13)
-
-            Divider().background(Color.white.opacity(0.12))
-
-            HStack(spacing: 8) {
-                Text(lang == .fr ? "App de retour auto (Cold Start)" : "Cold-Start Auto-Return App")
-                    .font(.system(size: 12.5))
-                    .foregroundColor(Color(white: 0.90))
-                Spacer()
-                Picker(
-                    "",
-                    selection: Binding(
-                        get: { daemon.keyboardSettings.preferredReturnAppId },
-                        set: { nextId in
-                            var next = daemon.keyboardSettings
-                            next.preferredReturnAppId = nextId
-                            if nextId.isEmpty {
-                                KaonaSharedConfig.clearTrackedForegroundHostApp()
-                            }
-                            daemon.updateKeyboardSettings(next)
-                        }
-                    )
-                ) {
-                    Text(lang == .fr ? "Auto (App précédente)" : "Auto (Previous App)").tag("")
-                    ForEach(daemon.installedHostReturnApps()) { appTarget in
-                        Text(appTarget.displayName).tag(appTarget.id)
-                    }
-                }
-                .tint(Color(red: 0.56, green: 0.90, blue: 0.84))
-            }
-
-            kbToggleRow(titleKey: "settings.autoreturn_shortcut", get: \.autoReturnShortcutEnabled) { s, v in
-                s.autoReturnShortcutEnabled = v
-            }
-
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
-                    .font(.system(size: 12.5))
-                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
-                    .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(KaonaL10n.tr("settings.autoreturn_explain", lang))
-                        .font(.system(size: 11))
-                        .foregroundColor(Color(white: 0.68))
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let shortcutsURL = URL(string: "shortcuts://") {
-                        Link(
-                            lang == .fr
-                                ? "Ouvrir Raccourcis iOS (Automatisation App) ↗"
-                                : "Open Apple Shortcuts (App Automation) ↗",
-                            destination: shortcutsURL
-                        )
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
-                    }
-                }
-            }
-            .padding(10)
-            .background(Color.black.opacity(0.28))
-            .cornerRadius(13)
         }
         .padding(16)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
@@ -4469,28 +4385,47 @@ struct KaonaSpeechDashboardView: View {
             )
         ) {
             Text(KaonaL10n.tr(titleKey, lang))
-                .font(.system(size: 12.5))
+                .font(.subheadline)
                 .foregroundColor(Color(white: 0.90))
         }
     }
 
-    // MARK: - Piste D: On-Device A18 Pro Neural Engine Models Card
+    /// « iPhone 16 Pro Max · A18 Pro · 8 Go », ou l'identifiant brut pour un modèle inconnu.
+    private var deviceChipSummary: String {
+        let device = modelManager.device
+        let memory = device.memoryGB.rounded() == device.memoryGB
+            ? String(Int(device.memoryGB))
+            : String(format: "%.1f", device.memoryGB)
+        let memoryLabel = KaonaL10n.tr("models.memory", lang, with: [memory])
+        return [device.modelName ?? device.identifier, device.chipName, memoryLabel]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+    }
+
+    // MARK: - On-Device Models Card (filtered for this iPhone's chip)
     private var localNeuralModelsCard: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
-                Image(systemName: "cpu.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                Image(systemName: "cpu")
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundColor(KaonaTheme.accent)
                 Text(KaonaL10n.tr("local_models.title", lang))
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(Color(white: 0.65))
             }
 
+            Text(deviceChipSummary)
+                .font(.system(.subheadline, weight: .semibold))
+                .foregroundColor(.white)
+                .fixedSize(horizontal: false, vertical: true)
+
             Text(KaonaL10n.tr("local_models.desc", lang))
-                .font(.system(size: 11.5))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.72))
+                .fixedSize(horizontal: false, vertical: true)
 
             ForEach(modelManager.availableModels) { spec in
+                let isCompatible = modelManager.isCompatible(spec)
                 let isInstalled = modelManager.installedModelIds.contains(spec.id) || spec.isBuiltIn
                 let isActive = (modelManager.activeModelId == spec.id)
                 let isBusy = modelManager.isDownloading.contains(spec.id)
@@ -4499,22 +4434,23 @@ struct KaonaSpeechDashboardView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(spec.name)
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .font(.system(.subheadline, weight: .semibold))
                                     .foregroundColor(.white)
-                                    .lineLimit(1)
-                                Text(spec.speedBadge)
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().fill(Color.white.opacity(0.09)))
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            Text("\(spec.subtitle) • \(modelManager.diskUsageString(for: spec.id) ?? spec.sizeLabel)")
-                                .font(.system(size: 10.5))
-                                .foregroundColor(Color(white: 0.62))
-                                .lineLimit(1)
+                            Text(
+                                isCompatible
+                                    ? (spec.isBuiltIn
+                                        ? KaonaL10n.tr("models.sub_\(spec.id)", lang)
+                                        : KaonaL10n.tr("models.sub_\(spec.id)", lang) + " · "
+                                            + (modelManager.diskUsageString(for: spec.id) ?? spec.sizeLabel).replacingOccurrences(of: "MB", with: KaonaL10n.tr("unit.mb", lang)))
+                                    : (KaonaL10n.tr("models.too_heavy", lang))
+                            )
+                                .font(.caption)
+                                .foregroundColor(isCompatible ? Color(white: 0.62) : Color.orange)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
                         Spacer()
@@ -4525,33 +4461,35 @@ struct KaonaSpeechDashboardView: View {
                             }) {
                                 HStack(spacing: 4) {
                                     Text("\(Int(prog * 100))%")
-                                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                        .font(.system(.caption, weight: .bold).monospacedDigit())
                                     Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 12))
+                                        .font(.caption)
                                 }
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
+                                .kaonaSmallButton()
                                 .background(Capsule().fill(Color.white.opacity(0.14)))
                             }
                             .buttonStyle(.plain)
                         } else if isActive {
                             Text(KaonaL10n.tr("local_models.active", lang))
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                                .background(Capsule().fill(KaonaTheme.accent))
+                        } else if !isCompatible {
+                            EmptyView()
                         } else if isInstalled {
                             Button(action: {
                                 modelManager.selectModel(spec.id)
                                 daemon.keyboardSettings = KaonaSharedConfig.keyboardSettings
                             }) {
                                 Text(KaonaL10n.tr("local_models.use", lang))
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.system(.caption, weight: .semibold))
                                     .foregroundColor(.white)
                                     .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
+                                    .kaonaSmallButton()
                                     .background(Capsule().fill(Color.white.opacity(0.16)))
                             }
                             .buttonStyle(.plain)
@@ -4561,13 +4499,13 @@ struct KaonaSpeechDashboardView: View {
                             }) {
                                 HStack(spacing: 4) {
                                     Image(systemName: "arrow.down.circle.fill")
-                                        .font(.system(size: 11))
+                                        .font(.caption)
                                     Text(KaonaL10n.tr("local_models.download", lang))
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.system(.caption, weight: .semibold))
                                 }
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
+                                .kaonaSmallButton()
                                 .background(Capsule().fill(Color.white))
                             }
                             .buttonStyle(.plain)
@@ -4579,9 +4517,9 @@ struct KaonaSpeechDashboardView: View {
                                 daemon.keyboardSettings = KaonaSharedConfig.keyboardSettings
                             }) {
                                 Image(systemName: "trash")
-                                    .font(.system(size: 11))
+                                    .font(.caption)
                                     .foregroundColor(Color(white: 0.58))
-                                    .frame(width: 26, height: 26)
+                                    .kaonaSmallButton(square: true)
                                     .background(Circle().fill(Color.white.opacity(0.08)))
                             }
                             .buttonStyle(.plain)
@@ -4590,7 +4528,7 @@ struct KaonaSpeechDashboardView: View {
 
                     if isBusy {
                         ProgressView(value: prog)
-                            .tint(Color(red: 0.56, green: 0.90, blue: 0.84))
+                            .tint(KaonaTheme.control)
                     }
                 }
                 .padding(10)
@@ -4600,21 +4538,29 @@ struct KaonaSpeechDashboardView: View {
                     RoundedRectangle(cornerRadius: 14)
                         .stroke(
                             isActive
-                                ? Color(red: 0.56, green: 0.90, blue: 0.84).opacity(0.45)
+                                ? KaonaTheme.accent.opacity(0.45)
                                 : Color.white.opacity(0.08),
                             lineWidth: 1
                         )
                 )
             }
 
+            if modelManager.hiddenModelCount > 0 {
+                Text(
+                    KaonaL10n.tr("models.hidden", lang, with: [modelManager.hiddenModelCount])
+                )
+                .font(.caption)
+                .foregroundColor(Color(white: 0.58))
+            }
+
             if let err = modelManager.lastError, !err.isEmpty {
                 Text(err)
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundColor(.orange)
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
@@ -4622,19 +4568,56 @@ struct KaonaSpeechDashboardView: View {
         )
     }
 
+    /// One kind of content the person may copy to their account.
+    private func accountSyncToggle(title: String, hint: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(KaonaL10n.tr(title, lang))
+                    .font(.footnote)
+                    .foregroundColor(Color(white: 0.88))
+                Text(KaonaL10n.tr(hint, lang))
+                    .font(.caption)
+                    .foregroundColor(Color(white: 0.58))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .tint(KaonaTheme.control)
+    }
+
+    private var sessionEndCard: some View {
+        HStack(spacing: 12) {
+            Text(KaonaL10n.tr("account.session_closed", lang))
+                .font(.footnote)
+                .foregroundColor(Color.white.opacity(0.82))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            KaonaGlassCapsuleButton(
+                symbol: "person.crop.circle",
+                title: KaonaL10n.tr("account.sign_in_again", lang),
+                fontSize: 14
+            ) {
+                KaonaScreenRequest.opensAccount = true
+                selectedTab = 4
+            }
+            .fixedSize()
+        }
+        .padding(14)
+        .kaonaCard()
+    }
+
     private var kaonaIdSyncCard: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Text(KaonaL10n.tr("settings.kaona_id", lang))
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(Color(white: 0.62))
                 Spacer()
                 HStack(spacing: 5) {
                     Circle()
                         .fill(daemon.kaonaIdStatus.connected ? Color.green : Color(white: 0.45))
                         .frame(width: 7, height: 7)
-                    Text(daemon.kaonaIdStatus.connected ? (daemon.kaonaIdStatus.email ?? "Kaona ID") : "Offline")
-                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(daemon.kaonaIdStatus.connected ? (daemon.kaonaIdStatus.email ?? KaonaBrand.accountName(lang)) : KaonaL10n.tr("account.signed_out", lang))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(.white)
                 }
                 .padding(.horizontal, 9)
@@ -4643,7 +4626,7 @@ struct KaonaSpeechDashboardView: View {
             }
 
             Text(KaonaL10n.tr("settings.kaona_id.desc", lang))
-                .font(.system(size: 11.5))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.70))
 
             if daemon.kaonaIdStatus.connected {
@@ -4659,20 +4642,37 @@ struct KaonaSpeechDashboardView: View {
                             Image(systemName: "arrow.triangle.2.circlepath")
                             Text(daemon.isSyncingHistory ? "…" : KaonaL10n.tr("settings.sync_now", lang))
                         }
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(.black)
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                        .kaonaSmallButton()
+                        .background(Capsule().fill(KaonaTheme.accent))
                     }
                     .buttonStyle(.plain)
 
                     Button(KaonaL10n.tr("settings.logout", lang)) {
                         Task { await daemon.logoutKaonaId() }
                     }
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(.caption, weight: .medium))
                     .foregroundColor(Color(white: 0.65))
                 }
+
+                accountSyncToggle(
+                    title: "sync.meetings_notes_switch",
+                    hint: "sync.meetings_notes_hint",
+                    isOn: Binding(
+                        get: { daemon.kaonaIdStatus.syncsMeetingsNotes },
+                        set: { daemon.answerMeetingsNotes($0) }
+                    )
+                )
+                accountSyncToggle(
+                    title: "sync.history_switch",
+                    hint: "sync.history_hint",
+                    isOn: Binding(
+                        get: { daemon.kaonaIdStatus.syncsHistory },
+                        set: { daemon.setHistorySync($0) }
+                    )
+                )
 
                 // App Store 5.1.1(v) : le compte et tout ce qu'il garde, effacés sur kaona-api pour toutes les applis.
                 Button(role: .destructive, action: {
@@ -4680,7 +4680,7 @@ struct KaonaSpeechDashboardView: View {
                     showDeleteAccountConfirm = true
                 }) {
                     Text(deleteAccountBusy ? "…" : KaonaL10n.tr("account.delete", lang))
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(.caption, weight: .medium))
                         .foregroundColor(Color(red: 1.0, green: 0.45, blue: 0.42))
                 }
                 .buttonStyle(.plain)
@@ -4688,16 +4688,25 @@ struct KaonaSpeechDashboardView: View {
 
                 if !deleteAccountError.isEmpty {
                     Text(KaonaL10n.tr("account.delete_failed", lang) + " " + deleteAccountError)
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundColor(.orange)
                 }
             } else {
+                // The question of a refused deletion says more: one message at a time.
+                if daemon.kaonaIdStatus.sessionEnded && !accountSessionEndedNotice {
+                    Text(KaonaL10n.tr("account.session_closed", lang))
+                        .font(.caption)
+                        .foregroundColor(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 HStack(spacing: 8) {
                     TextField(KaonaL10n.tr("settings.email_placeholder", lang), text: $kaonaEmailInput)
+                        .textContentType(.emailAddress)
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .padding(9)
                         .background(Color.black.opacity(0.35))
                         .foregroundColor(.white)
@@ -4717,7 +4726,7 @@ struct KaonaSpeechDashboardView: View {
                         }
                     }) {
                         Text(kaonaAuthBusy ? "…" : KaonaL10n.tr("settings.send_code", lang))
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(.caption, weight: .semibold))
                             .foregroundColor(.black)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
@@ -4730,8 +4739,10 @@ struct KaonaSpeechDashboardView: View {
                 if kaonaCodeSent {
                     HStack(spacing: 8) {
                         TextField("123456", text: $kaonaCodeInput)
+                            // iOS offers the code of the message that just arrived in Mail or Messages.
+                            .textContentType(.oneTimeCode)
                             .keyboardType(.numberPad)
-                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                            .font(.system(.subheadline, weight: .semibold).monospacedDigit())
                             .padding(9)
                             .background(Color.black.opacity(0.35))
                             .foregroundColor(.white)
@@ -4756,11 +4767,11 @@ struct KaonaSpeechDashboardView: View {
                             }
                         }) {
                             Text(KaonaL10n.tr("settings.verify_code", lang))
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 9)
-                                .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                                .background(Capsule().fill(KaonaTheme.accent))
                         }
                         .buttonStyle(.plain)
                         .disabled(kaonaAuthBusy)
@@ -4769,26 +4780,26 @@ struct KaonaSpeechDashboardView: View {
 
                 if !kaonaAuthError.isEmpty {
                     Text(kaonaAuthError)
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundColor(.orange)
                 }
 
                 if accountDeletedNotice {
                     Text(KaonaL10n.tr("account.deleted", lang))
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundColor(Color(white: 0.70))
                 }
 
                 // Session refusée pendant la suppression : on ne sait pas si le compte existe encore.
                 if accountSessionEndedNotice {
                     Text(KaonaL10n.tr("account.session_ended", lang))
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundColor(.orange)
                 }
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
@@ -4820,11 +4831,12 @@ struct KaonaSpeechDashboardView: View {
             Button(KaonaL10n.tr("account.delete_cancel", lang), role: .cancel) {}
         } message: {
             Text(String(format: KaonaL10n.tr("account.delete_message", lang),
-                        daemon.kaonaIdStatus.email ?? "Kaona ID"))
+                        daemon.kaonaIdStatus.email ?? KaonaBrand.accountName(lang)))
         }
     }
 
-    // MARK: - Pokémon GO Keyboard Mode & PogoSphere Live Sync Card (off until a PogoSphere profile is chosen)
+#if !KAONA_APP_STORE
+    // MARK: - Pokémon GO Keyboard Mode & PogoSphere Live Sync Card (Kaona administrator session only)
     private var pokemonGoKeyboardCard: some View {
         let pogoUser = KaonaSharedConfig.pogoProfileUsername
         let profileCount = KaonaPogoSearchCatalog.cachedPogoProfileSnapshot()?.missingByAttr.count ?? 0
@@ -4845,7 +4857,7 @@ struct KaonaSpeechDashboardView: View {
                     Text(pogoUser.isEmpty
                          ? KaonaL10n.tr("settings.pogo_title", lang)
                          : "\(KaonaL10n.tr("settings.pogo_title", lang)) • \(pogoUser.uppercased())")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(Color(white: 0.65))
                         .lineLimit(1)
                 }
@@ -4861,7 +4873,7 @@ struct KaonaSpeechDashboardView: View {
                 }) {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                         Text(
                             isSyncingPogoSphere
                                 ? "…"
@@ -4869,11 +4881,11 @@ struct KaonaSpeechDashboardView: View {
                                     ? KaonaL10n.tr("settings.pogo_synced", lang)
                                     : KaonaL10n.tr("settings.pogo_sync_btn", lang))
                         )
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                     }
                     .foregroundColor(.white)
                     .padding(.horizontal, 9)
-                    .padding(.vertical, 4.5)
+                    .kaonaSmallButton()
                     .background(Capsule().fill(Color.white.opacity(0.13)))
                 }
                 .buttonStyle(.plain)
@@ -4881,17 +4893,17 @@ struct KaonaSpeechDashboardView: View {
             }
 
             Text(KaonaL10n.tr("settings.pogo_desc", lang))
-                .font(.system(size: 11.5))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.72))
 
             HStack(spacing: 8) {
                 TextField(
-                    lang == .fr ? "Ton pseudo PogoSphere" : "Your PogoSphere username",
+                    KaonaL10n.tr("pogo.username", lang),
                     text: $pogoUsernameDraft
                 )
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
-                .font(.system(size: 12))
+                .font(.caption)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .background(Color.black.opacity(0.28))
@@ -4900,7 +4912,7 @@ struct KaonaSpeechDashboardView: View {
                     KaonaSharedConfig.pogoProfileUsername = pogoUsernameDraft
                     pogoUsernameDraft = KaonaSharedConfig.pogoProfileUsername
                 }
-                Button(lang == .fr ? "Enregistrer" : "Save") {
+                Button(KaonaL10n.tr("common.save", lang)) {
                     KaonaSharedConfig.pogoProfileUsername = pogoUsernameDraft
                     pogoUsernameDraft = KaonaSharedConfig.pogoProfileUsername
                     pogoSyncedJustNow = false
@@ -4912,7 +4924,7 @@ struct KaonaSpeechDashboardView: View {
                         pogoSyncedJustNow = true
                     }
                 }
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(.caption, weight: .semibold))
                 .buttonStyle(.plain)
                 .foregroundColor(.white)
                 .padding(.horizontal, 10)
@@ -4932,30 +4944,30 @@ struct KaonaSpeechDashboardView: View {
 
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "person.crop.circle.badge.checkmark")
-                    .font(.system(size: 13))
-                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                    .font(.footnote)
+                    .foregroundColor(KaonaTheme.accent)
                     .padding(.top, 1)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(
                         lang == .fr
                             ? (pogoUser.isEmpty
-                                ? "Indique ton pseudo PogoSphere pour activer le mode : les filtres de ton profil (Shiny, Chanceux, XXL, XXS, Obscur, Purifié et 100%) se synchronisent ensuite en direct. Laisse vide pour le désactiver."
+                                ? "Le bouton Poké Ball du clavier propose les mots-clés PogoSphere. Indique ton pseudo pour y ajouter les filtres de ton profil (Shiny, Chanceux, XXL, XXS, Obscur, Purifié et 100%), synchronisés en direct."
                                 : "Synchronisé en direct avec ton profil PogoSphere (Shiny, Chanceux, XXL, XXS, Obscur, Purifié et 100%).")
                             : (pogoUser.isEmpty
-                                ? "Enter your PogoSphere username to turn the mode on: your profile filters (Shiny, Lucky, XXL, XXS, Shadow, Purified & 100%) then live-sync. Leave empty to turn it off."
+                                ? "The keyboard's Poké Ball button offers PogoSphere keywords. Enter your username to add your profile filters (Shiny, Lucky, XXL, XXS, Shadow, Purified & 100%), live-synced."
                                 : "Live-synced with your PogoSphere profile (Shiny, Lucky, XXL, XXS, Shadow, Purified & 100%).")
                     )
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundColor(Color(white: 0.72))
                     .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         if let profileURL = KaonaPogoSearchCatalog.profilePageURL {
                             Link("pogosphere.com/u/\(pogoUser) ↗", destination: profileURL)
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                                .font(.system(.caption, weight: .semibold))
+                                .foregroundColor(KaonaTheme.accent)
                         }
-                        Text("• \(profileCount)/7 profil + \(remoteCount) presets")
-                            .font(.system(size: 10, design: .monospaced))
+                        Text(KaonaL10n.tr("pogo.presets", lang, with: [profileCount, remoteCount]))
+                            .font(.caption.monospacedDigit())
                             .foregroundColor(Color(white: 0.55))
                     }
                 }
@@ -4965,23 +4977,24 @@ struct KaonaSpeechDashboardView: View {
             .cornerRadius(13)
         }
         .padding(16)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
                 .stroke(Color.white.opacity(0.12), lineWidth: 1)
         )
     }
+#endif
 
     private var lexiconAndSnippetsCard: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "character.book.closed.fill")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                        .font(.system(.footnote, weight: .bold))
+                        .foregroundColor(KaonaTheme.accent)
                     Text("\(KaonaL10n.tr("settings.lexicon", lang)) (\(daemon.customDictionary.count))")
-                        .font(.system(size: 13.5, weight: .bold))
+                        .font(.system(.footnote, weight: .bold))
                         .foregroundColor(.white)
                 }
                 Spacer()
@@ -4990,34 +5003,34 @@ struct KaonaSpeechDashboardView: View {
                     showDictionarySheet = true
                 }) {
                     HStack(spacing: 4) {
-                        Text(lang == .fr ? "Tout gérer" : "Manage all")
-                            .font(.system(size: 11.5, weight: .bold))
+                        Text(KaonaL10n.tr("dictionary.manage", lang))
+                            .font(.system(.caption, weight: .bold))
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                     }
                     .foregroundColor(.black)
                     .padding(.horizontal, 11)
-                    .padding(.vertical, 5.5)
-                    .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                    .kaonaSmallButton()
+                    .background(Capsule().fill(KaonaTheme.accent))
                 }
                 .buttonStyle(.plain)
             }
 
             HStack(spacing: 6) {
                 TextField(
-                    lang == .fr ? "Mot à protéger (ex. Kaonaya)" : "Word to protect (e.g. Kaonaya)",
+                    KaonaL10n.tr("dictionary.word_hint", lang),
                     text: $newDictWord
                 )
-                .font(.system(size: 13))
+                .font(.footnote)
                 .padding(9)
                 .background(Color.black.opacity(0.35))
                 .foregroundColor(.white)
                 .cornerRadius(10)
                 TextField(
-                    lang == .fr ? "Remplacer (opt.)" : "Replace (opt.)",
+                    KaonaL10n.tr("dictionary.replace_short", lang),
                     text: $newDictRepl
                 )
-                .font(.system(size: 13))
+                .font(.footnote)
                 .padding(9)
                 .background(Color.black.opacity(0.35))
                 .foregroundColor(.white)
@@ -5029,9 +5042,9 @@ struct KaonaSpeechDashboardView: View {
                     newDictRepl = ""
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 }
-                .font(.system(size: 15, weight: .bold))
+                .font(.system(.subheadline, weight: .bold))
                 .frame(width: 34, height: 34)
-                .background(Circle().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                .background(Circle().fill(KaonaTheme.accent))
                 .foregroundColor(.black)
             }
 
@@ -5041,20 +5054,20 @@ struct KaonaSpeechDashboardView: View {
                 HStack {
                     if isProtectedOnly {
                         Text("**\(item.replacement)**")
-                            .font(.system(size: 13))
+                            .font(.footnote)
                             .foregroundColor(.white)
-                        Text(lang == .fr ? "· Protégé" : "· Protected")
-                            .font(.system(size: 11))
-                            .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                        Text(KaonaL10n.tr("dictionary.kept_dot", lang))
+                            .font(.caption)
+                            .foregroundColor(KaonaTheme.accent)
                     } else {
                         Text("\(item.word) → **\(item.replacement)**")
-                            .font(.system(size: 13))
+                            .font(.footnote)
                             .foregroundColor(.white)
                     }
                     Spacer()
                     Button(action: { daemon.removeDictionaryEntry(id: item.id) }) {
                         Image(systemName: "trash")
-                            .font(.system(size: 11.5))
+                            .font(.caption)
                             .foregroundColor(Color(white: 0.55))
                     }
                 }
@@ -5067,12 +5080,10 @@ struct KaonaSpeechDashboardView: View {
                     showDictionarySheet = true
                 }) {
                     Text(
-                        lang == .fr
-                            ? "📖 Voir les \(daemon.customDictionary.count) mots du dictionnaire"
-                            : "📖 View all \(daemon.customDictionary.count) dictionary words"
+                        KaonaL10n.tr("dictionary.see_all", lang, with: [daemon.customDictionary.count])
                     )
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundColor(KaonaTheme.accent)
                 }
                 .buttonStyle(.plain)
                 Spacer()
@@ -5081,11 +5092,9 @@ struct KaonaSpeechDashboardView: View {
                     showDictionarySheet = true
                 }) {
                     Text(
-                        lang == .fr
-                            ? "⚡ \(daemon.customSnippets.count + syncedAppleReplacements.count) raccourcis ›"
-                            : "⚡ \(daemon.customSnippets.count + syncedAppleReplacements.count) shortcuts ›"
+                        KaonaL10n.tr("snippets.count", lang, with: [daemon.customSnippets.count + syncedAppleReplacements.count])
                     )
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(Color(white: 0.78))
                 }
                 .buttonStyle(.plain)
@@ -5093,11 +5102,11 @@ struct KaonaSpeechDashboardView: View {
             .padding(.top, 2)
         }
         .padding(16)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
-                .stroke(Color(red: 0.56, green: 0.90, blue: 0.84).opacity(0.28), lineWidth: 1)
+                .stroke(KaonaTheme.accent.opacity(0.28), lineWidth: 1)
         )
     }
 
@@ -5125,40 +5134,40 @@ struct KaonaSpeechDashboardView: View {
     private var apiKeysAndPrivacyCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(KaonaL10n.tr("settings.cloud_keys", lang))
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(.caption, weight: .semibold))
                 .foregroundColor(Color(white: 0.62))
 
             HStack {
-                Text("Groq API (Whisper Large v3 Turbo)")
-                    .font(.system(size: 11.5, weight: .semibold))
+                Text(KaonaL10n.tr("keys.groq", lang))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(Color(white: 0.85))
                 Spacer()
-                Link("Groq Console ↗", destination: URL(string: "https://console.groq.com/keys")!)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                Link(KaonaL10n.tr("keys.get", lang), destination: URL(string: "https://console.groq.com/keys")!)
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundColor(KaonaTheme.accent)
             }
             SecureField("gsk_...", text: $groqKeyInput)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .font(.system(size: 12, design: .monospaced))
+                .font(.caption.monospacedDigit())
                 .padding(9)
                 .background(Color.black.opacity(0.35))
                 .foregroundColor(.white)
                 .cornerRadius(10)
 
             HStack {
-                Text("Google Gemini 2.5 Flash")
-                    .font(.system(size: 11.5, weight: .semibold))
+                Text(KaonaL10n.tr("keys.gemini", lang))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(Color(white: 0.85))
                 Spacer()
-                Link("Google AI Studio ↗", destination: URL(string: "https://aistudio.google.com/apikey")!)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                Link(KaonaL10n.tr("keys.get", lang), destination: URL(string: "https://aistudio.google.com/apikey")!)
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundColor(KaonaTheme.accent)
             }
             SecureField("AIza...", text: $geminiKeyInput)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .font(.system(size: 12, design: .monospaced))
+                .font(.caption.monospacedDigit())
                 .padding(9)
                 .background(Color.black.opacity(0.35))
                 .foregroundColor(.white)
@@ -5167,10 +5176,10 @@ struct KaonaSpeechDashboardView: View {
             Toggle(isOn: $cloudAIConsentGranted) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(KaonaL10n.tr("consent.cloud_toggle", lang))
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .foregroundColor(Color(white: 0.88))
                     Text(KaonaL10n.tr("consent.cloud_toggle_hint", lang))
-                        .font(.system(size: 10.5))
+                        .font(.caption)
                         .foregroundColor(Color(white: 0.58))
                 }
             }
@@ -5188,8 +5197,8 @@ struct KaonaSpeechDashboardView: View {
             Divider().background(Color.white.opacity(0.12))
 
             Toggle(isOn: $useHomePc) {
-                Text("LAN / Tailscale Desktop Engine")
-                    .font(.system(size: 12.5))
+                Text(KaonaL10n.tr("keys.computer", lang))
+                    .font(.footnote)
                     .foregroundColor(Color(white: 0.88))
             }
             .onChange(of: useHomePc) { _, newValue in
@@ -5208,23 +5217,23 @@ struct KaonaSpeechDashboardView: View {
                                 ? "Relié à \(KaonaSharedConfig.pairedPcName) (Zero-Trust Agent actif)"
                                 : "\(KaonaSharedConfig.pairedPcName) jumelé (hors ligne Wi-Fi / Tailscale)"
                         )
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(Color(white: 0.85))
                     }
                 }
                 TextField("http://192.0.2.10:18766", text: $serverURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.caption.monospacedDigit())
                     .padding(9)
                     .background(Color.black.opacity(0.35))
                     .foregroundColor(.white)
                     .cornerRadius(10)
 
-                SecureField("Secret d'appairage PC (auto via QR / Kaona ID)", text: $mobileTokenInput)
+                SecureField("Secret d'appairage PC (auto via QR / Compte Kaolu)", text: $mobileTokenInput)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.caption.monospacedDigit())
                     .padding(9)
                     .background(Color.black.opacity(0.35))
                     .foregroundColor(.white)
@@ -5237,8 +5246,8 @@ struct KaonaSpeechDashboardView: View {
                         KaonaSharedConfig.clearV3Pairing()
                         daemon.probePcReachabilityInBackground(force: true)
                     } label: {
-                        Text(daemon.uiLanguage == .fr ? "Oublier ce PC" : "Forget this PC")
-                            .font(.system(size: 12, weight: .semibold))
+                        Text(KaonaL10n.tr("pair.forget", daemon.uiLanguage))
+                            .font(.system(.caption, weight: .semibold))
                     }
                 }
             }
@@ -5254,11 +5263,11 @@ struct KaonaSpeechDashboardView: View {
                         saveCloudKeysAndEngine()
                     }
                 }) {
-                    Text(showSavedKeysBanner ? "✓" : KaonaL10n.tr("settings.save", lang))
-                        .font(.system(size: 12, weight: .bold))
+                    Text(showSavedKeysBanner ? (KaonaL10n.tr("share.saved", lang)) : KaonaL10n.tr("settings.save", lang))
+                        .font(.system(.caption, weight: .bold))
                         .foregroundColor(.black)
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .kaonaSmallButton()
                         .background(Capsule().fill(Color.white))
                 }
                 .buttonStyle(.plain)
@@ -5267,12 +5276,21 @@ struct KaonaSpeechDashboardView: View {
             }
 
             Text(KaonaL10n.tr("settings.privacy_note", lang))
-                .font(.system(size: 11))
+                .font(.caption)
                 .foregroundColor(Color(white: 0.60))
                 .padding(.top, 4)
+
+            if let privacyURL = KaonaServices.privacyPolicyURL {
+                Link(destination: privacyURL) {
+                    Label(KaonaL10n.tr("settings.privacy_policy", lang), systemImage: "hand.raised")
+                        .font(.system(.caption, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(minHeight: 44)
+                }
+            }
         }
         .padding(16)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
@@ -5284,17 +5302,17 @@ struct KaonaSpeechDashboardView: View {
     private var kaonaBugReportModalView: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.05, green: 0.05, blue: 0.06).ignoresSafeArea()
+                Color(white: 0.053).ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         Text(KaonaL10n.tr("bug.subtitle", lang))
-                            .font(.system(size: 12.5))
+                            .font(.footnote)
                             .foregroundColor(Color(white: 0.68))
 
                         HStack {
                             Text(KaonaL10n.tr("bug.category", lang))
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(.footnote, weight: .semibold))
                                 .foregroundColor(.white)
                             Spacer()
                             Picker("", selection: $bugCategory) {
@@ -5303,7 +5321,7 @@ struct KaonaSpeechDashboardView: View {
                                 }
                             }
                             .pickerStyle(.menu)
-                            .tint(Color(red: 0.56, green: 0.90, blue: 0.84))
+                            .tint(KaonaTheme.accent)
                         }
                         .padding(12)
                         .background(Color.white.opacity(0.06))
@@ -5312,7 +5330,7 @@ struct KaonaSpeechDashboardView: View {
                         ZStack(alignment: .topLeading) {
                             if bugMessage.isEmpty {
                                 Text(KaonaL10n.tr("bug.message_placeholder", lang))
-                                    .font(.system(size: 13))
+                                    .font(.footnote)
                                     .foregroundColor(Color(white: 0.45))
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 16)
@@ -5331,7 +5349,7 @@ struct KaonaSpeechDashboardView: View {
                         )
 
                         TextField(KaonaL10n.tr("bug.contact_placeholder", lang), text: $bugContact)
-                            .font(.system(size: 13))
+                            .font(.footnote)
                             .padding(12)
                             .background(Color.white.opacity(0.06))
                             .foregroundColor(.white)
@@ -5339,16 +5357,16 @@ struct KaonaSpeechDashboardView: View {
 
                         if !bugErrorText.isEmpty {
                             Text(bugErrorText)
-                                .font(.system(size: 12))
+                                .font(.caption)
                                 .foregroundColor(.orange)
                         }
 
                         if bugSentSuccess {
                             HStack(spacing: 6) {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                                    .foregroundColor(KaonaTheme.accent)
                                 Text(KaonaL10n.tr("bug.sent", lang))
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.system(.footnote, weight: .semibold))
                                     .foregroundColor(.white)
                             }
                             .padding(.top, 4)
@@ -5364,7 +5382,7 @@ struct KaonaSpeechDashboardView: View {
                                         .tint(.black)
                                 } else {
                                     Text(KaonaL10n.tr("bug.send", lang))
-                                        .font(.system(size: 14, weight: .bold))
+                                        .font(.system(.subheadline, weight: .bold))
                                         .foregroundColor(.black)
                                 }
                                 Spacer()
@@ -5373,7 +5391,7 @@ struct KaonaSpeechDashboardView: View {
                             .background(
                                 Capsule().fill(
                                     bugMessage.trimmingCharacters(in: .whitespacesAndNewlines).count >= 8
-                                        ? Color(red: 0.56, green: 0.90, blue: 0.84)
+                                        ? KaonaTheme.accent
                                         : Color.white.opacity(0.25)
                                 )
                             )
@@ -5408,10 +5426,10 @@ struct KaonaSpeechDashboardView: View {
             // 1. Live Field Streaming vs Kaona AI Cleanup Mode Switcher
             HStack(spacing: 7) {
                 Image(systemName: isLiveField ? "bolt.fill" : "sparkles")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(isLiveField ? Color(red: 0.52, green: 0.94, blue: 0.84) : Color(red: 0.78, green: 0.64, blue: 1.0))
-                Text(lang == .fr ? "MODE DICTÉE CLAVIER IOS" : "IOS KEYBOARD DICTATION MODE")
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(.footnote, weight: .bold))
+                    .foregroundColor(isLiveField ? KaonaTheme.accent : Color(white: 0.696))
+                Text(KaonaL10n.tr("dictation.mode", lang))
+                    .font(.system(.caption, weight: .bold))
                     .foregroundColor(Color(white: 0.65))
                 Spacer()
             }
@@ -5426,17 +5444,17 @@ struct KaonaSpeechDashboardView: View {
                 }) {
                     HStack(spacing: 5) {
                         Image(systemName: "bolt.fill")
-                            .font(.system(size: 11, weight: .bold))
-                        Text(lang == .fr ? "Direct dans le champ" : "Live in Field")
-                            .font(.system(size: 12, weight: .bold))
-                            .lineLimit(1)
+                            .font(.system(.caption, weight: .bold))
+                        Text(KaonaL10n.tr("dictation.live", lang))
+                            .font(.system(.caption, weight: .bold))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundColor(isLiveField ? .black : .white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, minHeight: KaonaTheme.minTouch)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(isLiveField ? Color(red: 0.56, green: 0.92, blue: 0.84) : Color.white.opacity(0.08))
+                            .fill(isLiveField ? KaonaTheme.accent : Color.white.opacity(0.08))
                     )
                 }
                 .buttonStyle(.plain)
@@ -5450,17 +5468,17 @@ struct KaonaSpeechDashboardView: View {
                 }) {
                     HStack(spacing: 5) {
                         Image(systemName: "sparkles")
-                            .font(.system(size: 11, weight: .bold))
-                        Text(lang == .fr ? "Nettoyage IA Kaona" : "Kaona AI Cleanup")
-                            .font(.system(size: 12, weight: .bold))
-                            .lineLimit(1)
+                            .font(.system(.caption, weight: .bold))
+                        Text(KaonaL10n.tr("dictation.clean", lang))
+                            .font(.system(.caption, weight: .bold))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundColor(!isLiveField ? .white : Color(white: 0.82))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, minHeight: KaonaTheme.minTouch)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(!isLiveField ? Color(red: 0.44, green: 0.30, blue: 0.86) : Color.white.opacity(0.08))
+                            .fill(!isLiveField ? Color(white: 0.37) : Color.white.opacity(0.08))
                     )
                 }
                 .buttonStyle(.plain)
@@ -5468,14 +5486,10 @@ struct KaonaSpeechDashboardView: View {
 
             Text(
                 isLiveField
-                    ? (lang == .fr
-                        ? "⚡ Dictée en direct : tes mots s’écrivent en direct dans le champ sélectionné pendant que tu parles (~0,1 s à la validation)."
-                        : "⚡ Live dictation: words stream live directly into the selected field as you speak.")
-                    : (lang == .fr
-                        ? "✨ Nettoyage IA Kaona : reformule, ponctue et applique ton profil de ton (Moteur PC / Groq / Gemini) en fin de dictée."
-                        : "✨ Kaona AI Cleanup: polishes grammar, punctuation & tone profile at the end of dictation.")
+                    ? (KaonaL10n.tr("dictation.live_hint", lang))
+                    : (KaonaL10n.tr("dictation.clean_hint", lang))
             )
-            .font(.system(size: 11.5))
+            .font(.caption)
             .foregroundColor(Color(white: 0.72))
             .fixedSize(horizontal: false, vertical: true)
 
@@ -5484,18 +5498,18 @@ struct KaonaSpeechDashboardView: View {
             // 2. Retroactive Audio Time-Machine (-30s / -60s Circular RAM Ring Buffer + Auto-Cutout Walk Mode)
             HStack(spacing: 7) {
                 Image(systemName: "gobackward.30")
-                    .font(.system(size: 13.5, weight: .bold))
+                    .font(.system(.footnote, weight: .bold))
                     .foregroundColor(.orange)
                 Text(KaonaL10n.tr("timemachine.title", lang))
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(.caption, weight: .bold))
                     .foregroundColor(Color(white: 0.65))
                 Spacer()
                 Text(
                     daemon.isStandbyMicWarm
-                        ? (lang == .fr ? "RAM : \(bufSec)s / \(tmWindow)s" : "RAM: \(bufSec)s / \(tmWindow)s")
-                        : (lang == .fr ? "Veille 0,0 % batt." : "0.0% Deep Sleep")
+                        ? (KaonaL10n.tr("rewind.kept", lang, with: [bufSec, tmWindow]))
+                        : (KaonaL10n.tr("rewind.off", lang))
                 )
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .font(.system(.caption, weight: .semibold))
                 .foregroundColor(daemon.isStandbyMicWarm ? .orange : Color(white: 0.58))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
@@ -5513,18 +5527,17 @@ struct KaonaSpeechDashboardView: View {
                             ProgressView().scaleEffect(0.75).tint(.black)
                         } else {
                             Image(systemName: "gobackward.30")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(.footnote, weight: .bold))
                         }
                         Text(
-                            lang == .fr
-                                ? "Rattraper -\(bufSec >= 2 ? bufSec : tmWindow) s"
-                                : "Catch Last -\(bufSec >= 2 ? bufSec : tmWindow)s"
+                            KaonaL10n.tr("rewind.catch", lang, with: [bufSec >= 2 ? bufSec : tmWindow])
                         )
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.system(.footnote, weight: .bold))
+                        .minimumScaleFactor(0.6)
                     }
                     .foregroundColor(bufSec >= 2 ? .black : Color(white: 0.85))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: KaonaTheme.minTouch)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(bufSec >= 2 ? Color.orange : Color.white.opacity(0.10))
@@ -5540,41 +5553,37 @@ struct KaonaSpeechDashboardView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "stop.circle.fill")
                             Text(
-                                lang == .fr
-                                    ? "Couper Balade (\(max(1, daemon.timeMachineWalkRemainingSec / 60))m)"
-                                    : "Stop Walk (\(max(1, daemon.timeMachineWalkRemainingSec / 60))m)"
+                                KaonaL10n.tr("rewind.stop", lang, with: [max(1, daemon.timeMachineWalkRemainingSec / 60)])
                             )
-                            .font(.system(size: 11.5, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .lineLimit(1)
                         }
                         .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, minHeight: KaonaTheme.minTouch)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.red.opacity(0.72)))
                     }
                     .buttonStyle(.plain)
                 } else {
                     Menu {
-                        Button(lang == .fr ? "🚶 Balade 15 min (~0,7 % batterie)" : "🚶 15 min Walk (~0.7% battery)") {
+                        Button(KaonaL10n.tr("rewind.15", lang)) {
                             daemon.armTimeMachineWalkMode(minutes: 15)
                         }
-                        Button(lang == .fr ? "🚶 Balade 30 min (~1,4 % batterie)" : "🚶 30 min Walk (~1.4% battery)") {
+                        Button(KaonaL10n.tr("rewind.30", lang)) {
                             daemon.armTimeMachineWalkMode(minutes: 30)
                         }
-                        Button(lang == .fr ? "🚶 Discussion 60 min (~2,8 % batterie)" : "🚶 60 min Session (~2.8% battery)") {
+                        Button(KaonaL10n.tr("rewind.60", lang)) {
                             daemon.armTimeMachineWalkMode(minutes: 60)
                         }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "figure.walk")
-                                .font(.system(size: 12, weight: .bold))
-                            Text(lang == .fr ? "Armer Mode Balade ▾" : "Arm Walk Mode ▾")
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(.caption, weight: .bold))
+                            Text(KaonaL10n.tr("rewind.start", lang))
+                                .font(.system(.caption, weight: .semibold))
                                 .lineLimit(1)
                         }
                         .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, minHeight: KaonaTheme.minTouch)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.10)))
                     }
                 }
@@ -5584,18 +5593,18 @@ struct KaonaSpeechDashboardView: View {
             if daemon.keyboardSettings.ecoMobileDataAutoFlushEnabled {
                 HStack(spacing: 7) {
                     Image(systemName: daemon.isOnCellularOnly ? "antenna.radiowaves.left.and.right" : "wifi")
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundColor(daemon.isOnCellularOnly ? .yellow : Color(red: 0.52, green: 0.94, blue: 0.84))
+                        .font(.system(.caption, weight: .bold))
+                        .foregroundColor(daemon.isOnCellularOnly ? .yellow : KaonaTheme.accent)
                     Text(
-                        daemon.isOnCellularOnly
-                            ? (lang == .fr
-                                ? "Éco-Data 4G/5G actif (0 Mo audio exporté)\(pendingTotal > 0 ? " · \(pendingTotal) en attente RTX" : "")"
-                                : "4G/5G Zero-Data active\(pendingTotal > 0 ? " · \(pendingTotal) queued for RTX" : "")")
+                        pendingTotal == 0
+                            ? KaonaL10n.tr(daemon.isPcConnected ? "eco.ready" : "eco.none", lang)
+                            : daemon.isOnCellularOnly
+                            ? (KaonaL10n.tr("eco.mobile", lang, with: [pendingTotal]))
                             : (daemon.isPcConnected
-                                ? (lang == .fr ? "Wi-Fi Maison · Moteur PC prêt (< 1 s)" : "Home Wi-Fi · Local PC ready (< 1s)")
-                                : (lang == .fr ? "Auto-Flush Wi-Fi Maison armé\(pendingTotal > 0 ? " (\(pendingTotal) en file)" : "")" : "Home Wi-Fi Auto-Flush armed"))
+                                ? (KaonaL10n.tr("eco.ready", lang))
+                                : (KaonaL10n.tr("eco.waiting", lang, with: [pendingTotal])))
                     )
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(.caption, weight: .medium))
                     .foregroundColor(Color(white: 0.78))
                     .lineLimit(1)
                     Spacer()
@@ -5606,12 +5615,12 @@ struct KaonaSpeechDashboardView: View {
                                 await daemon.triggerHomeWiFiAutoFlushIfNeeded(reason: "manual")
                             }
                         }) {
-                            Text(daemon.isAutoFlushingHome ? "…" : "Flush RTX")
-                                .font(.system(size: 10.5, weight: .bold))
+                            Text(daemon.isAutoFlushingHome ? "…" : KaonaL10n.tr("eco.send_now", lang))
+                                .font(.system(.caption, weight: .bold))
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(Color(red: 0.56, green: 0.92, blue: 0.84)))
+                                .kaonaSmallButton()
+                                .background(Capsule().fill(KaonaTheme.accent))
                         }
                         .buttonStyle(.plain)
                     }
@@ -5620,7 +5629,7 @@ struct KaonaSpeechDashboardView: View {
             }
         }
         .padding(16)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
@@ -5665,96 +5674,169 @@ struct KaonaSpeechDashboardView: View {
     }
 }
 
-// MARK: - Kaona Clipboard v1 pairing card (relay; see KaonaClipboardRelay in Shared/KaonaSharedConfig.swift)
-struct KaonaClipboardPairingCard: View {
-    let lang: KaonaUILanguage
-    @State private var paired: Bool = KaonaClipboardRelay.isPaired
-    @State private var linkInput: String = ""
-    @State private var status: String = ""
-    /// Clé lue dans le lien collé, en attente de confirmation.
-    @State private var pendingKey: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "doc.on.clipboard")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
-                Text("Kaona Clipboard")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(Color(white: 0.65))
-                Spacer()
-                Text(KaonaClipboardRelay.t(paired ? "paired" : "not_paired", lang))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(paired ? Color(red: 0.62, green: 0.94, blue: 0.78) : Color(white: 0.62))
-                    .lineLimit(1)
-            }
-
-            Text(KaonaClipboardRelay.t("desc", lang))
-                .font(.system(size: 11.5))
-                .foregroundColor(Color(white: 0.72))
-                .fixedSize(horizontal: false, vertical: true)
-
-            if paired {
-                Button(KaonaClipboardRelay.t("unpair_btn", lang)) {
-                    KaonaClipboardRelay.unpair()
-                    paired = KaonaClipboardRelay.isPaired
-                    status = ""
-                }
-                .buttonStyle(.bordered)
-            } else {
-                TextField(KaonaClipboardRelay.t("paste_hint", lang), text: $linkInput)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .keyboardType(.URL)
-                    .font(.system(size: 12))
-                    .padding(9)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
-                Button(KaonaClipboardRelay.t("pair_btn", lang)) {
-                    // « coller le lien » demande toujours confirmation.
-                    if let key = KaonaClipboardRelay.parsePairingKey(linkInput.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                        pendingKey = key
-                    } else {
-                        status = KaonaClipboardRelay.t("pair_invalid", lang)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(red: 0.56, green: 0.90, blue: 0.84))
-                .foregroundColor(.black)
-            }
-
-            if !status.isEmpty {
-                Text(status)
-                    .font(.system(size: 11))
-                    .foregroundColor(Color(white: 0.8))
-            }
+#if targetEnvironment(simulator)
+/// Invented dictations and meetings for the App Store captures (`-KaonaDebugDemo 1`).
+/// Compiled in simulator builds only, never into a build for a real iPhone.
+enum KaonaDebugDemo {
+    static func seedIfRequested() {
+        guard UserDefaults.standard.bool(forKey: "KaonaDebugDemo") else { return }
+        let dictations: [(String, String)] = [
+            ("9:38", "Remind me to send the updated floor plan to Marta before Thursday, and ask her whether the studio is free on the 14th."),
+            ("9:12", "Quick idea for the newsletter: open with the lighthouse photo, then three short paragraphs about the autumn trip, and end with the signup link."),
+            ("8:47", "Thanks for the quick reply. I will review the draft this afternoon and send my comments by tomorrow morning."),
+            ("8:20", "Grocery list: oat milk, two lemons, basil, brown rice, a pack of coffee filters and something sweet for Sunday."),
+            ("Yesterday", "Meeting notes with Jonas: move the launch to the second week of March, keep the beta group small, and book the review for Friday."),
+            ("Yesterday", "Hi Clara, I am running ten minutes late. Please start without me and I will join as soon as I arrive."),
+        ]
+        let entries = dictations.enumerated().map { (i, d) in
+            KaonaHistoryEntry(
+                id: "demo-\(i)",
+                text: d.1,
+                rawText: d.1,
+                time: d.0,
+                timestampMs: Int64(Date().timeIntervalSince1970 * 1000.0) - Int64(i) * 1_800_000,
+                ms: 140 + i * 17,
+                engine: "On-device"
+            )
         }
-        .padding(15)
-        .background(.ultraThinMaterial)
-        .cornerRadius(24)
-        .overlay(
-            RoundedRectangle(cornerRadius: 24)
-                .stroke(Color.white.opacity(0.12), lineWidth: 1)
+        KaonaSharedConfig.savedHistory = entries
+
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let dir = docs.appendingPathComponent("Conferences", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func seg(_ i: Int, _ start: Double, _ speaker: String, _ cluster: Int, _ text: String) -> KaonaConferenceSegment {
+            KaonaConferenceSegment(
+                startSec: start, endSec: start + 14,
+                clockTime: String(format: "%02d:%02d", Int(start) / 60, Int(start) % 60),
+                speaker: speaker, speakerClusterId: cluster, speakerConfirmed: true,
+                text: text, detectedLang: "en")
+        }
+        let planning = KaonaConferenceRecord(
+            id: "demo-meeting-1",
+            title: "Spring launch planning",
+            createdAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600)),
+            durationSec: 1860,
+            participants: ["Jonas", "Clara", "Me"],
+            segments: [
+                seg(0, 0, "Jonas", 0, "Let us start with the timeline. The beta can open next week if the onboarding fixes are in."),
+                seg(1, 18, "Clara", 1, "They are in. I would keep the group under fifty people so feedback stays easy to follow."),
+                seg(2, 41, "Me", 2, "Agreed. I will prepare the invitation and the short survey, and share both on Wednesday."),
+                seg(3, 66, "Jonas", 0, "Then the public launch moves to the second week of March. Clara, can you confirm the press list?"),
+                seg(4, 90, "Clara", 1, "Yes, I will confirm it on Friday and send the final text for review."),
+            ],
+            humanNotes: "Beta next week, group under fifty. Launch in the second week of March.",
+            granolaEnrichedNotes: "Beta opens next week with a small group. Public launch planned for the second week of March. Invitation and survey on Wednesday, press list on Friday.",
+            aiExecutiveDigest: "The team agreed to open a small beta next week and to launch publicly in the second week of March.",
+            compacted: KaonaConferenceCompactedData(
+                autoTitle: "Spring launch planning",
+                contextOverview: "Three people plan the beta and the public launch.",
+                compactedNarrative: "The beta opens next week with fewer than fifty people. The public launch moves to the second week of March.",
+                keyPoints: ["Beta opens next week", "Group kept under fifty people", "Public launch in the second week of March"],
+                bySpeaker: ["Jonas": ["Beta timeline", "Launch date"], "Clara": ["Group size", "Press list"], "Me": ["Invitation and survey"]],
+                speakerStats: [
+                    KaonaSpeakerStat(speaker: "Jonas", turns: 2, words: 38, sharePercent: 40),
+                    KaonaSpeakerStat(speaker: "Clara", turns: 2, words: 33, sharePercent: 35),
+                    KaonaSpeakerStat(speaker: "Me", turns: 1, words: 24, sharePercent: 25),
+                ],
+                compactedTurns: [],
+                actionItems: ["Send the invitation and the survey on Wednesday", "Confirm the press list on Friday"],
+                topics: ["Beta", "Launch date", "Press"]
+            )
         )
-        .onAppear { paired = KaonaClipboardRelay.isPaired }
-        .alert(
-            "Kaona Clipboard",
-            isPresented: Binding(get: { pendingKey != nil }, set: { if !$0 { pendingKey = nil } }),
-            presenting: pendingKey
-        ) { key in
-            Button(KaonaClipboardRelay.t("cancel", lang), role: .cancel) { pendingKey = nil }
-            Button(KaonaClipboardRelay.t("pair_btn", lang)) {
-                if KaonaClipboardRelay.pair(withKey: key) {
-                    status = KaonaClipboardRelay.t("pair_ok", lang)
-                    linkInput = ""
-                } else {
-                    status = KaonaClipboardRelay.t("pair_invalid", lang)
-                }
-                paired = KaonaClipboardRelay.isPaired
-                pendingKey = nil
-            }
-        } message: { key in
-            Text(KaonaClipboardRelay.pairingConfirmText(forNewKey: key, lang))
+        let review = KaonaConferenceRecord(
+            id: "demo-meeting-2",
+            title: "Weekly design review",
+            createdAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-90000)),
+            durationSec: 1320,
+            participants: ["Marta", "Me"],
+            segments: [
+                seg(0, 0, "Marta", 0, "The new home screen is ready for a first look. I simplified the header and the colors."),
+                seg(1, 22, "Me", 1, "It feels calmer. Let us test the larger buttons with two people this week."),
+            ],
+            humanNotes: "",
+            granolaEnrichedNotes: "Home screen simplified. Larger buttons to be tested with two people.",
+            aiExecutiveDigest: "The home screen redesign is ready; larger buttons will be tested this week.",
+            compacted: KaonaConferenceCompactedData(
+                autoTitle: "Weekly design review",
+                contextOverview: "A short review of the new home screen.",
+                compactedNarrative: "The home screen was simplified. Larger buttons will be tested.",
+                keyPoints: ["Home screen simplified", "Test larger buttons"],
+                bySpeaker: [:],
+                speakerStats: [],
+                compactedTurns: [],
+                actionItems: ["Test larger buttons with two people"],
+                topics: ["Design"]
+            )
+        )
+        if let data = try? JSONEncoder().encode([planning, review]) {
+            try? data.write(to: dir.appendingPathComponent("conferences_v1.json"), options: .atomic)
         }
+    }
+}
+#endif
+
+/// Lancement au simulateur pour les captures d'écran : `-KaonaDebugTab 4 -KaonaDebugScroll models`.
+/// Sans effet sur un vrai iPhone.
+@MainActor
+enum KaonaScreenRequest {
+    /// Settings open on the Kaolu Account card. Kept here: at a cold start the link arrives before the settings exist.
+    static var opensAccount = false
+}
+
+enum KaonaDebugLaunch {
+    static var initialTab: Int {
+        #if targetEnvironment(simulator)
+        if UserDefaults.standard.object(forKey: "KaonaDebugTab") != nil {
+            return UserDefaults.standard.integer(forKey: "KaonaDebugTab")
+        }
+        #endif
+        return 0
+    }
+
+    /// Niveau de micro simulé, de 0 à 1, pour capturer l'onde en mouvement.
+    static var fakeLevel: Double? {
+        #if targetEnvironment(simulator)
+        guard UserDefaults.standard.object(forKey: "KaonaDebugLevel") != nil else { return nil }
+        return UserDefaults.standard.double(forKey: "KaonaDebugLevel")
+        #else
+        return nil
+        #endif
+    }
+
+    /// Démarre une dictée au lancement, pour capturer l'écran d'écoute.
+    static var startsDictation: Bool {
+        #if targetEnvironment(simulator)
+        return UserDefaults.standard.bool(forKey: "KaonaDebugDictate")
+        #else
+        return false
+        #endif
+    }
+
+    /// Montre des mots inventés un par un sans ouvrir le micro, puis passe à la mise au propre si
+    /// `KaonaDebugTidy` le demande. Rend faux quand aucun mot n'est donné.
+    @MainActor static func sayWords(to daemon: FlowAudioDaemon) -> Bool {
+        #if targetEnvironment(simulator)
+        guard let text = UserDefaults.standard.string(forKey: "KaonaDebugWords") else { return false }
+        daemon.state = "listening"
+        let words = text.split(separator: " ")
+        Task { @MainActor in
+            for n in 1...max(1, words.count) {
+                try? await Task.sleep(for: .milliseconds(280))
+                daemon.livePartialTranscript = words.prefix(n).joined(separator: " ")
+            }
+            if UserDefaults.standard.bool(forKey: "KaonaDebugTidy") { daemon.state = "processing" }
+        }
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    static var scrollAnchor: String? {
+        #if targetEnvironment(simulator)
+        return UserDefaults.standard.string(forKey: "KaonaDebugScroll")
+        #else
+        return nil
+        #endif
     }
 }

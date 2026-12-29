@@ -1,5 +1,5 @@
 #!/bin/zsh -l
-# Builds Kaona Speech for macOS, signs it with the Developer ID (Terminal: the keychain is
+# Builds Kaolu Voice for macOS, signs it with the Developer ID (Terminal: the keychain is
 # open here, not over SSH) and zips it for an update. Opened with `open` from the PC, which
 # then fetches the zip and publishes it (apps/macos/publish-update.mjs).
 #   open apps/macos/release_mac.command
@@ -9,21 +9,21 @@
 cd "${0:A:h}/../.." || exit 1
 export PATH="$HOME/.local/bin:$PATH"
 export LANG=en_US.UTF-8
-LOG=~/kaona-speech-release.log
+LOG=~/kaolu-voice-release.log
 {
-  echo "== $(date) Kaona Speech macOS"
+  echo "== $(date) Kaolu Voice macOS"
   # One build at a time on this Mac (the iPhone's or another release).
   for i in $(seq 1 60); do pgrep -q xcodebuild || break; echo "un build iPhone tourne, j'attends…"; sleep 30; done
   VERSION="$(tr -d '\r' < engine/main.py | sed -n 's/^KAONA_VERSION = "\(.*\)"$/\1/p')"
   if [ -z "${ASC_KEY_ID:-}" ] && [ "${KAONA_ALLOW_UNNOTARIZED:-}" != "1" ]; then
     echo "RELEASE ECHEC : ASC_KEY_ID manquant (identifiant de la clé App Store Connect, AuthKey_<ID>.p8). Ajoute « export ASC_KEY_ID=<ID> » à ~/.zprofile sur ce Mac."
   elif bash apps/macos/build_full_app.sh --no-install; then
-    APP="apps/macos/build/Kaona Speech.app"
+    APP="apps/macos/build/Kaolu Voice.app"
     if codesign -dv "$APP" 2>&1 | grep -q "TeamIdentifier=P5XGV7D886"; then
-      # Archive named Kaona Flow; the bundle inside stays "Kaona Speech.app" (mac-updater.cjs looks for it).
-      ZIP="apps/macos/build/Kaona-Flow-$VERSION-darwin-aarch64.zip"
+      # Archive named Kaolu Voice; the bundle inside has the app's former name (sign-notarize-macos.sh).
+      ZIP="apps/macos/build/Kaolu-Voice-$VERSION-darwin-aarch64.zip"
       rm -f apps/macos/build/*.zip
-      # Notarized with the App Store Connect key of the Mac (the one Wheel and Capture use, see
+      # Notarized with the App Store Connect key of the Mac (the one Ring and Capture use, see
       # apps/desktop/scripts/sign-notarize-macos.sh). Without that key the release fails:
       # an archive signed but not notarized is never "ZIP OK".
       # Tests only: KAONA_ALLOW_UNNOTARIZED=1 zsh apps/macos/release_mac.command (in Terminal)
@@ -35,7 +35,7 @@ LOG=~/kaona-speech-release.log
           echo "RELEASE ECHEC : signature ou notarisation"
         fi
       elif [ "${KAONA_ALLOW_UNNOTARIZED:-}" = "1" ]; then
-        TEST_ZIP="apps/macos/build/Kaona-Flow-$VERSION-darwin-aarch64-ARCHIVE-DE-TEST-NE-PAS-PUBLIER.zip"
+        TEST_ZIP="apps/macos/build/Kaolu-Voice-$VERSION-darwin-aarch64-ARCHIVE-DE-TEST-NE-PAS-PUBLIER.zip"
         if ditto -c -k --keepParent "$APP" "$TEST_ZIP"; then
           echo "ARCHIVE DE TEST, NE PAS PUBLIER : $TEST_ZIP (signée Developer ID, NON notarisée)"
         else

@@ -5,8 +5,14 @@ import { parseAst } from "rollup/parseAst";
 
 // CSP stricte, posée seulement dans la version compilée (dist/index.html). En
 // développement, le rechargement à chaud de Vite injecte un script en ligne que la CSP bloquerait.
-// L'interface charge les images (captures Vision) et l'audio du moteur local : 127.0.0.1:18765.
-const ENGINE = "127.0.0.1:18765";
+// L'interface charge les images (captures Vision) et l'audio du moteur local, sur 127.0.0.1 et le port
+// du moteur : KAONA_PORT au moment de la compilation (comme au lancement d'Electron), 18765 sinon.
+const enginePort = (() => {
+  const raw = String(process.env.KAONA_PORT ?? "").trim();
+  const port = /^\d+$/.test(raw) ? Number(raw) : 0;
+  return port >= 1024 && port <= 65535 ? port : 18765;
+})();
+const ENGINE = `127.0.0.1:${enginePort}`;
 const buildContentSecurityPolicy = (services: string[]) => [
   "default-src 'self'",
   "script-src 'self'",

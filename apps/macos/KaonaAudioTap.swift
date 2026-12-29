@@ -1,7 +1,7 @@
 // KaonaAudioTap.swift — Zero-Driver Native macOS 13+ System Audio Loopback (ScreenCaptureKit)
 // Captures system audio (Zoom, Google Meet, Teams, Discord, Safari/Brave/Chrome) at 16 kHz mono float32le
-// and streams raw PCM frames to stdout for Kaona Speech's Conference Mode.
-// Excludes Kaona Speech's own process audio so UI sound cues never feed back into the transcript.
+// and streams raw PCM frames to stdout for Kaolu Voice's Conference Mode.
+// Excludes Kaolu Voice's own process audio so UI sound cues never feed back into the transcript.
 
 import AVFoundation
 import CoreMedia
@@ -81,7 +81,7 @@ func runTap() async throws {
     }
     let excludedApps = content.applications.filter {
         let bid = $0.bundleIdentifier.lowercased()
-        return bid.contains("kaonaspeech") || bid.contains("kaona.speech")
+        return bid.contains("kaoluvoice") || bid.contains("kaonaspeech") || bid.contains("kaona.speech")
     }
     let filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
 

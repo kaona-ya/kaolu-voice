@@ -84,12 +84,12 @@ public enum KaonaVaultCategory: String, Codable, CaseIterable, Identifiable {
 
     public func title(for lang: KaonaUILanguage) -> String {
         switch self {
-        case .bank: return lang == .fr ? "Banque / IBAN" : "Bank / IBAN"
-        case .identity: return lang == .fr ? "Identité / SIRET" : "Identity / Tax ID"
-        case .address: return lang == .fr ? "Adresse" : "Address"
-        case .code: return lang == .fr ? "Codes / IDs" : "Codes / IDs"
-        case .link: return lang == .fr ? "Liens / Contact" : "Links / Contact"
-        case .note: return lang == .fr ? "Note coffre" : "Vault Note"
+        case .bank: return KaonaL10n.tr("vault.cat_bank", lang)
+        case .identity: return KaonaL10n.tr("vault.cat_identity", lang)
+        case .address: return KaonaL10n.tr("vault.cat_address", lang)
+        case .code: return KaonaL10n.tr("vault.cat_codes", lang)
+        case .link: return KaonaL10n.tr("vault.cat_links", lang)
+        case .note: return KaonaL10n.tr("vault.cat_note", lang)
         }
     }
 }

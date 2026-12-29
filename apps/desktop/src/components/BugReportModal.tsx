@@ -91,9 +91,12 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 app-no-drag"
-      onClick={onClose}
+            onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bug-title"
         onClick={(e) => e.stopPropagation()}
         style={{ backdropFilter: "blur(28px) saturate(1.4)", WebkitBackdropFilter: "blur(28px) saturate(1.4)" }}
         data-glass-pane=""
@@ -105,7 +108,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-base font-semibold">{t("bug.title")}</h3>
+            <h3 id="bug-title" className="text-sm font-semibold">{t("bug.title")}</h3>
             <p className={`text-xs mt-0.5 ${isDark ? "text-zinc-400" : "text-zinc-600"}`}>
               {t("bug.subtitle")}
             </p>
@@ -114,6 +117,8 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
             type="button"
             onClick={onClose}
             className={`k-aura k-aura--sm k-aura--icon k-aura--ghost cursor-pointer transition `}
+            title={t("common.close")}
+            aria-label={t("common.close")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -122,7 +127,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
         <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
             <label
-              className={`block text-[11px] font-medium mb-1.5 ${
+              className={`block text-note font-medium mb-1.5 ${
                 isDark ? "text-zinc-400" : "text-zinc-600"
               }`}
             >
@@ -149,12 +154,12 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
           <div>
             <div className="flex items-center justify-between mb-1">
               <label
-                className={`text-[11px] font-medium ${isDark ? "text-zinc-400" : "text-zinc-600"}`}
+                className={`text-note font-medium ${isDark ? "text-zinc-400" : "text-zinc-600"}`}
               >
                 {t("bug.messageLabel")}
               </label>
               <span
-                className={`text-[10px] font-mono ${
+                className={`text-note font-mono ${
                   trimmed.length > 0 && trimmed.length < 8
                     ? isDark
                       ? "text-amber-400"
@@ -182,7 +187,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
 
           <div>
             <label
-              className={`block text-[11px] font-medium mb-1 ${
+              className={`block text-note font-medium mb-1 ${
                 isDark ? "text-zinc-400" : "text-zinc-600"
               }`}
             >

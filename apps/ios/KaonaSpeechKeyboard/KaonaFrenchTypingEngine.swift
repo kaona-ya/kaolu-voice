@@ -166,9 +166,11 @@ public final class KaonaFrenchTypingEngine {
         "youre": "you're",
         "theyre": "they're",
         "weve": "we've",
-        "kaonaspeech": "Kaona Speech",
-        "kaonaflow": "Kaona Flow",
+        "kaonaspeech": "Kaolu Voice",
+        "kaonaflow": "Kaolu Voice",
+        "kaoluvoice": "Kaolu Voice",
         "uppwind": "Uppwind",
+        "kaolu": "Kaolu",
         "kaona": "Kaona",
         "kaonaya": "Kaonaya",
         "antigravity": "Antigravity",
@@ -179,8 +181,6 @@ public final class KaonaFrenchTypingEngine {
         "macbook": "MacBook",
         "macos": "macOS",
         "watchos": "watchOS",
-        "pogosphere": "PogoSphere",
-        "pokemon": "Pokémon"
     ]
 
     // Strictly unambiguous French contractions & accented words (excludes valid English words like "video", "general", "different"
@@ -475,9 +475,11 @@ public final class KaonaFrenchTypingEngine {
         "controler": "contrôler",
         "apple": "Apple",
         // Kaona ecosystem quick typos
-        "kaonaspeech": "Kaona Speech",
-        "kaonaflow": "Kaona Flow",
+        "kaonaspeech": "Kaolu Voice",
+        "kaonaflow": "Kaolu Voice",
+        "kaoluvoice": "Kaolu Voice",
         "uppwind": "Uppwind",
+        "kaolu": "Kaolu",
         "kaona": "Kaona",
         "kaonaya": "Kaonaya",
         "antigravity": "Antigravity",
@@ -488,8 +490,6 @@ public final class KaonaFrenchTypingEngine {
         "macbook": "MacBook",
         "macos": "macOS",
         "watchos": "watchOS",
-        "pogosphere": "PogoSphere",
-        "pokemon": "Pokémon"
     ]
 
     /// French-English shared Latin words that ARE valid unaccented words in English (`en_US`) or lax `fr_FR`,
@@ -3089,12 +3089,24 @@ public final class KaonaFrenchTypingEngine {
             ]
         }
         let c1 = comps.count > 0 ? comps[0] : activeToken
-        let c2 = comps.count > 1 ? comps[1] : (activeToken + "s")
+        // With a single completion, the plural in « s » fills the third slot, where the language has one.
+        let plural = [.fr, .en, .es, .pt].contains(activeLanguage) ? activeToken + "s" : "’"
+        let c2 = comps.count > 1 ? comps[1] : (c1 == plural ? "’" : plural)
         return [
             QuickTypeSlot(id: 0, display: "« \(activeToken) »", replacement: activeToken, isVerbatimLiteral: true),
             QuickTypeSlot(id: 1, display: c1, replacement: c1),
             QuickTypeSlot(id: 2, display: c2, replacement: c2)
         ]
+    }
+
+    /// The languages words are completed in, the main one first.
+    var completionLanguages: [String] {
+        let primary = activeLanguage.textCheckerLocale
+        return [primary, primary == "en_US" ? "fr_FR" : "en_US"]
+    }
+
+    func loadCompletions(_ language: String) {
+        _ = textChecker.completions(forPartialWordRange: NSRange(location: 0, length: 2), in: "bo", language: language)
     }
 
     private func topCompletions(for prefix: String, excluding: Set<String>) -> [String] {
@@ -3120,8 +3132,8 @@ public final class KaonaFrenchTypingEngine {
             return results
         }
         let nsRange = NSRange(location: 0, length: (prefix as NSString).length)
-        let primaryLoc = activeLanguage.textCheckerLocale
-        let secondaryLoc = (primaryLoc == "en_US") ? "fr_FR" : "en_US"
+        let primaryLoc = completionLanguages[0]
+        let secondaryLoc = completionLanguages[1]
 
         if let pComps = textChecker.completions(forPartialWordRange: nsRange, in: prefix, language: primaryLoc) {
             for item in pComps {

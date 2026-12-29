@@ -1,8 +1,8 @@
-//! Kaona Speech — pont de collage vers les fenêtres administrateur.
+//! Kaolu Voice — pont de collage vers les fenêtres administrateur.
 //!
 //! Windows (UIPI) ignore le Ctrl+V qu'une application normale envoie à une fenêtre lancée
 //! en administrateur. Ce programme tourne avec les droits élevés (tâche planifiée
-//! `KaonaSpeechUIPIBridge`) et ne sait faire qu'une chose : envoyer Ctrl+V ou Ctrl+Shift+V
+//! `KaoluVoiceUIPIBridge`) et ne sait faire qu'une chose : envoyer Ctrl+V ou Ctrl+Shift+V
 //! à une fenêtre élevée, sur demande du moteur local.
 //!
 //! Pourquoi un exécutable natif et pas Python ou .NET : la tâche tourne avec l'environnement
@@ -262,16 +262,20 @@ fn paste_into(hwnd: HWND, ctrl_shift_v: bool) -> bool {
 
 // ───────────────────────────── Jeton ─────────────────────────────
 
-/// Jeton du moteur (`%LOCALAPPDATA%\KaonaSpeech\engine-token`). Pas de variable de
-/// substitution du chemin : seul l'emplacement standard est lu.
+/// Jeton du moteur (`%LOCALAPPDATA%\KaoluVoice\engine-token`, sinon celui du dossier à l'ancien
+/// nom, tant que les données n'y ont pas été copiées). Pas de variable de
+/// substitution du chemin : seuls ces emplacements standard sont lus.
 fn engine_token() -> Option<Vec<u8>> {
     let base = std::env::var_os("LOCALAPPDATA")?;
-    let path = std::path::Path::new(&base).join("KaonaSpeech").join("engine-token");
-    let meta = std::fs::metadata(&path).ok()?;
+    ["KaoluVoice", "KaoSpeak", "KaonaSpeech"].iter().find_map(|dir| read_token(&std::path::Path::new(&base).join(dir).join("engine-token")))
+}
+
+fn read_token(path: &std::path::Path) -> Option<Vec<u8>> {
+    let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > 512 {
         return None;
     }
-    let raw = std::fs::read(&path).ok()?;
+    let raw = std::fs::read(path).ok()?;
     let tok: Vec<u8> = raw.into_iter().filter(|b| b.is_ascii_graphic()).collect();
     if tok.len() < 16 {
         None

@@ -1,14 +1,14 @@
 ﻿# =============================================================================
-# Kaona Speech — Standalone Windows x64 Release & NSIS Packager
+# Kaolu Voice — Standalone Windows x64 Release & NSIS Packager
 # =============================================================================
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File installer\build_win_release.ps1
 #
 # Outputs in dist-release\:
-#   - win-unpacked\Kaona Speech.exe        (self-contained Electron + Engine + uv.exe)
-#   - Kaona-Speech-Setup-<version>.exe     (15-language NSIS installer if makensis present)
-#   - Kaona-Speech-<version>-windows-x86_64.zip
-#   - Kaona-Speech-<version>.sha256
+#   - win-unpacked\Kaolu Voice.exe        (self-contained Electron + Engine + uv.exe)
+#   - Kaolu-Voice-Setup-<version>.exe     (15-language NSIS installer if makensis present)
+#   - Kaolu-Voice-<version>-windows-x86_64.zip
+#   - Kaolu-Voice-<version>.sha256
 #
 # Optional Authenticode Code Signing:
 #   Set $env:KAONA_WIN_CERT_PFX and $env:KAONA_WIN_CERT_PASSWORD before running.
@@ -32,7 +32,7 @@ $PkgJson = Get-Content (Join-Path $DesktopDir "package.json") -Raw | ConvertFrom
 $Version = $PkgJson.version
 if (-not $Version) { throw "Missing version in apps/desktop/package.json" }
 
-Write-Host "=== Kaona Speech v$Version — Windows x64 Release Builder ===" -ForegroundColor Cyan
+Write-Host "=== Kaolu Voice v$Version — Windows x64 Release Builder ===" -ForegroundColor Cyan
 
 # 1. Build React + TypeScript Frontend
 if (-not $SkipFrontendBuild) {
@@ -58,25 +58,25 @@ if (-not (Test-Path (Join-Path $ElectronDist "electron.exe"))) {
   throw "Electron runtime not found at $ElectronDist. Run 'npm install' in apps/desktop first."
 }
 Copy-Item -Path (Join-Path $ElectronDist "*") -Destination $UnpackedDir -Recurse -Force
-$MainExePath = Join-Path $UnpackedDir "Kaona Speech.exe"
-Rename-Item -Path (Join-Path $UnpackedDir "electron.exe") -NewName "Kaona Speech.exe"
-if (Test-Path (Join-Path $UnpackedDir "KaonaSpeech.exe")) {
-  Remove-Item -Force (Join-Path $UnpackedDir "KaonaSpeech.exe")
+$MainExePath = Join-Path $UnpackedDir "Kaolu Voice.exe"
+Rename-Item -Path (Join-Path $UnpackedDir "electron.exe") -NewName "Kaolu Voice.exe"
+if (Test-Path (Join-Path $UnpackedDir "KaoluVoice.exe")) {
+  Remove-Item -Force (Join-Path $UnpackedDir "KaoluVoice.exe")
 }
 
-# Embed official Kaona Speech Orb icon (.ico) & Win32 version metadata into Kaona Speech.exe
+# Embed official Kaolu Voice Orb icon (.ico) & Win32 version metadata into Kaolu Voice.exe
 $RceditExe = Join-Path $DesktopDir "node_modules\rcedit\bin\rcedit-x64.exe"
 $IconIco = Join-Path $DesktopDir "electron\icon.ico"
 if ((Test-Path $RceditExe) -and (Test-Path $IconIco)) {
-  Write-Host "  -> Embedding official Kaona Speech Orb icon & PE metadata via rcedit..." -ForegroundColor Green
+  Write-Host "  -> Embedding official Kaolu Voice Orb icon & PE metadata via rcedit..." -ForegroundColor Green
   & $RceditExe $MainExePath `
     --set-icon $IconIco `
-    --set-version-string "ProductName" "Kaona Flow" `
-    --set-version-string "FileDescription" "Kaona Flow — AI Voice Dictation & Studio" `
+    --set-version-string "ProductName" "Kaolu Voice" `
+    --set-version-string "FileDescription" "Kaolu Voice — AI Voice Dictation & Studio" `
     --set-version-string "CompanyName" "Kaonaya" `
     --set-version-string "LegalCopyright" "© Lucas Moreau (Kaonaya)" `
-    --set-version-string "InternalName" "Kaona Speech" `
-    --set-version-string "OriginalFilename" "Kaona Speech.exe" `
+    --set-version-string "InternalName" "Kaolu Voice" `
+    --set-version-string "OriginalFilename" "Kaolu Voice.exe" `
     --set-file-version $Version `
     --set-product-version $Version
   if ($LASTEXITCODE -ne 0) { throw "rcedit failed on $MainExePath" }
@@ -95,7 +95,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $AppBundleDir "dist") | Out
 
 $ProdPkg = [ordered]@{
   name = $PkgJson.name
-  productName = "Kaona Speech"
+  productName = "Kaolu Voice"
   version = $Version
   description = $PkgJson.description
   author = $PkgJson.author
@@ -217,12 +217,12 @@ function Invoke-OptionalSign([string]$FilePath) {
   if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $FilePath" }
 }
 
-Invoke-OptionalSign (Join-Path $UnpackedDir "Kaona Speech.exe")
+Invoke-OptionalSign (Join-Path $UnpackedDir "Kaolu Voice.exe")
 Invoke-OptionalSign $BridgeDst
 
 # 5. Compile NSIS Setup .exe (if makensis is installed) + Portable/OTA .zip
 Write-Host "[5/6] Building NSIS Installer & Portable Archive..." -ForegroundColor Yellow
-$SetupExe = Join-Path $OutRoot "Kaona-Flow-Setup-$Version.exe"
+$SetupExe = Join-Path $OutRoot "Kaolu-Voice-Setup-$Version.exe"
 $MakensisCandidates = @(
   (Get-Command makensis.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
   (Join-Path $env:LOCALAPPDATA "tauri\NSIS\makensis.exe"),
@@ -237,7 +237,7 @@ if ($SkipInstaller) {
   Write-Host "  -> -SkipInstaller: no NSIS Setup.exe (Microsoft Store build)." -ForegroundColor DarkYellow
 } elseif ($MakensisCandidates.Count -gt 0) {
   $Makensis = $MakensisCandidates[0]
-  $NsiScript = Join-Path $PSScriptRoot "kaona-speech.nsi"
+  $NsiScript = Join-Path $PSScriptRoot "kaolu-voice.nsi"
   $NsisArgs = @("/DVERSION=$Version", "/DSOURCE_DIR=$UnpackedDir", "/DOUT_FILE=$SetupExe")
   # Site address of the private build, from apps\desktop\.env.local (ignored by git); none otherwise.
   $LocalEnvFile = Join-Path $DesktopDir ".env.local"
@@ -255,7 +255,7 @@ if ($SkipInstaller) {
 }
 
 if (-not $SkipZip) {
-  $ZipFile = Join-Path $OutRoot "Kaona-Flow-$Version-windows-x86_64.zip"
+  $ZipFile = Join-Path $OutRoot "Kaolu-Voice-$Version-windows-x86_64.zip"
   if (Test-Path $ZipFile) { Remove-Item -Force $ZipFile }
   Compress-Archive -Path (Join-Path $UnpackedDir "*") -DestinationPath $ZipFile -CompressionLevel Optimal
   $Artifacts += $ZipFile
@@ -264,7 +264,7 @@ if (-not $SkipZip) {
 
 # 6. Emit SHA-256 Checksum Manifest
 Write-Host "[6/6] Computing SHA-256 checksums..." -ForegroundColor Yellow
-$ShaManifest = Join-Path $OutRoot "Kaona-Flow-$Version.sha256"
+$ShaManifest = Join-Path $OutRoot "Kaolu-Voice-$Version.sha256"
 $Lines = @()
 foreach ($Art in $Artifacts) {
   if (Test-Path $Art) {

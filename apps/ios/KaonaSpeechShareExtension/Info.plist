@@ -27,7 +27,7 @@
 		<string>zh</string>
 	</array>
 	<key>CFBundleDisplayName</key>
-	<string>Kaona Flow</string>
+	<string>Kaolu Voice</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -43,7 +43,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Kaona Flow uses Apple on-device speech recognition to transcribe shared voice messages privately when offline.</string>
+	<string>Kaolu Voice uses Apple speech recognition to transcribe the voice messages you share.</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>

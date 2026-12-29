@@ -24,7 +24,7 @@
     </base-config>
 
     <domain-config cleartextTrafficPermitted="false">
-        <!-- Kaona ID, Kaona Clipboard relay, bug reports: hosts of the build -->
+        <!-- Kaolu Account, bug reports: hosts of the build -->
         <!-- KAONA_SERVICE_DOMAINS -->
         <!-- Gemini -->
         <domain includeSubdomains="true">googleapis.com</domain>

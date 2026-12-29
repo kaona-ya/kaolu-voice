@@ -67,7 +67,7 @@ enum KaonaOfflineL10n {
         .en: [
             "title": "Offline packs",
             "strict.title": "Strict no-network mode",
-            "strict.desc": "No online request from the app, the keyboard or the share extension, home PC included: dictation and translation run on this iPhone, or are refused. Anything waiting to sync (home PC, Kaona account) is sent once you turn it off. Only packs you download yourself go through iOS. The Apple Watch is not covered.",
+            "strict.desc": "No online request from the app, the keyboard or the share extension, home PC included: dictation and translation run on this iPhone, or are refused. Anything waiting to sync (home PC, Kaolu account) is sent once you turn it off. Only packs you download yourself go through iOS. The Apple Watch is not covered.",
             "mine": "Your language",
             "ready": "Ready offline",
             "dictation": "Dictation",
@@ -89,7 +89,7 @@ enum KaonaOfflineL10n {
         .fr: [
             "title": "Packs hors ligne",
             "strict.title": "Mode sans réseau strict",
-            "strict.desc": "Aucune requête en ligne depuis l'app, le clavier et le partage, PC maison compris : la dictée et la traduction se font sur cet iPhone, sinon elles sont refusées. Ce qui attend une synchronisation (PC maison, compte Kaona) partira quand tu le désactiveras. Seuls les packs que tu télécharges toi-même passent par iOS. L'Apple Watch n'est pas concernée.",
+            "strict.desc": "Aucune requête en ligne depuis l'app, le clavier et le partage, PC maison compris : la dictée et la traduction se font sur cet iPhone, sinon elles sont refusées. Ce qui attend une synchronisation (PC maison, compte Kaolu) partira quand tu le désactiveras. Seuls les packs que tu télécharges toi-même passent par iOS. L'Apple Watch n'est pas concernée.",
             "mine": "Ta langue",
             "ready": "Prêt hors ligne",
             "dictation": "Dictée",
@@ -350,7 +350,7 @@ public struct KaonaOfflinePacksView: View {
 
     private var lang: KaonaUILanguage { daemon.uiLanguage }
     private var mine: KaonaUILanguage { manager.myLang }
-    private let mint = Color(red: 0.56, green: 0.90, blue: 0.84)
+    private let mint = KaonaTheme.accent
 
     public init() {}
 
@@ -361,9 +361,9 @@ public struct KaonaOfflinePacksView: View {
                     Toggle(isOn: $policy.strictMode) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(KaonaOfflineL10n.tr("strict.title", lang))
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(.subheadline, weight: .semibold))
                             Text(KaonaOfflineL10n.tr("strict.desc", lang))
-                                .font(.system(size: 12))
+                                .font(.caption)
                                 .foregroundColor(.secondary)
                         }
                     }
@@ -412,11 +412,11 @@ public struct KaonaOfflinePacksView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(item.nativeLabel)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(.body, weight: .semibold))
                 Spacer()
                 if state == .ready && dictOK {
                     Label(KaonaOfflineL10n.tr("ready", lang), systemImage: "checkmark.seal.fill")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(.caption, weight: .bold))
                         .foregroundColor(.black)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -459,7 +459,7 @@ public struct KaonaOfflinePacksView: View {
             Image(systemName: ok ? "checkmark.circle.fill" : "circle.dashed")
             Text("\(title) · \(label)")
         }
-        .font(.system(size: 11, weight: .semibold))
+        .font(.system(.caption, weight: .semibold))
         .foregroundColor(ok ? mint : .secondary)
     }
 

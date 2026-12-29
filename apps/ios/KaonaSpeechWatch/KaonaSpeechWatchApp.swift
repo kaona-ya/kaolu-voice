@@ -13,7 +13,7 @@ import WatchKit
 import WatchConnectivity
 #endif
 
-// MARK: - 15-Language Kaona Pack for Standalone watchOS (Zero UIKit Dependency)
+// MARK: - 15-Language Kaolu Pack for Standalone watchOS (Zero UIKit Dependency)
 enum WatchLanguage: String, CaseIterable, Codable, Identifiable {
     case en = "en"
     case fr = "fr"
@@ -36,21 +36,21 @@ enum WatchLanguage: String, CaseIterable, Codable, Identifiable {
 
     var nativeLabel: String {
         switch self {
-        case .en: return "🇬🇧 English"
-        case .fr: return "🇫🇷 Français"
-        case .es: return "🇪🇸 Español"
-        case .de: return "🇩🇪 Deutsch"
-        case .it: return "🇮🇹 Italiano"
-        case .pt: return "🇵🇹 Português"
-        case .nl: return "🇳🇱 Nederlands"
-        case .pl: return "🇵🇱 Polski"
-        case .tr: return "🇹🇷 Türkçe"
-        case .ru: return "🇷🇺 Русский"
-        case .ar: return "🇸🇦 العربية"
-        case .sv: return "🇸🇪 Svenska"
-        case .ja: return "🇯🇵 日本語"
-        case .ko: return "🇰🇷 한국어"
-        case .zh: return "🇨🇳 简体中文"
+        case .en: return "English"
+        case .fr: return "Français"
+        case .es: return "Español"
+        case .de: return "Deutsch"
+        case .it: return "Italiano"
+        case .pt: return "Português"
+        case .nl: return "Nederlands"
+        case .pl: return "Polski"
+        case .tr: return "Türkçe"
+        case .ru: return "Русский"
+        case .ar: return "العربية"
+        case .sv: return "Svenska"
+        case .ja: return "日本語"
+        case .ko: return "한국어"
+        case .zh: return "简体中文"
         }
     }
 
@@ -79,60 +79,84 @@ enum WatchL10n {
             "listening": "Listening… Tap to Finish",
             "transcribing": "Transcribing…",
             "notes_title": "Recent Notes",
-            "notes_empty": "No wrist notes yet. Tap the Kaona Orb to dictate.",
+            "notes_empty": "No wrist notes yet. Tap the Kaolu Orb to dictate.",
             "settings": "Settings",
-            "pair_title": "Kaona ID & API Keys",
+            "pair_title": "Kaolu ID",
             "sync_iphone": "Sync from iPhone",
             "iphone_ready": "iPhone Connected",
             "standalone": "Standalone Mode",
-            "email_prompt": "Kaona ID Email",
+            "email_prompt": "Kaolu ID email",
             "send_code": "Send 6-Digit Code",
             "code_prompt": "6-Digit Code",
             "verify_code": "Pair Watch",
             "groq_key": "Groq API Key (gsk_…)",
             "save": "Save",
-            "saved": "Saved ✓",
+            "saved": "Saved",
             "language": "Language",
-            "auto_lang": "✨ Automatic",
-            "need_key": "Sync with iPhone or pair Kaona ID in Settings to transcribe.",
+            "auto_lang": "Automatic",
+            "need_key": "Add a Groq API key in Settings to transcribe.",
+            "cloud_title": "Use cloud AI?",
+            "cloud_message": "To write down what you say, this watch sends the audio of your dictations to Groq (Groq, Inc.) or Google Gemini (Google LLC), with your own API key. They process it under their own privacy policies. Kaolu Voice does not receive it. Without it, this watch cannot transcribe. You can change it in Settings.",
+            "cloud_allow": "Allow",
+            "cloud_deny": "Not now",
+            "cloud_switch": "Send audio to Groq / Gemini",
+            "cloud_off": "Turn on “Send audio to Groq / Gemini” in Settings to transcribe.",
+            "groq_key_note": "Saving a key allows Kaolu Voice to send the audio of your dictations to Groq, or to Google Gemini if its key is on this watch.",
             "mic_denied": "Allow Microphone in Watch Settings.",
             "bug_report": "Report a Bug",
             "bug_desc": "Describe issue (8+ chars)…",
             "bug_contact": "Contact (optional)",
             "bug_send": "Send Alert",
-            "bug_sent": "Sent ✓",
+            "bug_sent": "Sent",
             "delete": "Delete",
-            "sync_cloud": "Sync Cloud"
+            "sync_cloud": "Sync Cloud",
+            "sync_notes_title": "Sync your notes?",
+            "sync_notes_message": "Kaolu Voice can copy the notes of this watch to your Kaolu Account (%@), and show here those of your other devices. Until you answer, none is sent. No answer deletes anything. You can change it in Settings.",
+            "sync_notes_yes": "Sync them",
+            "sync_notes_no": "Keep them here",
+            "sync_notes_switch": "Sync notes"
         ],
         .fr: [
             "tap_record": "Touche l’Orbe pour dicter",
             "listening": "Écoute… Touche pour finir",
             "transcribing": "Transcription…",
             "notes_title": "Notes récentes",
-            "notes_empty": "Aucune note vocale. Touche l’Orbe Kaona pour dicter.",
+            "notes_empty": "Aucune note vocale. Touche l’Orbe Kaolu pour dicter.",
             "settings": "Paramètres",
-            "pair_title": "Kaona ID & Clés API",
+            "pair_title": "Compte Kaolu",
             "sync_iphone": "Synchroniser l’iPhone",
             "iphone_ready": "iPhone connecté",
             "standalone": "Mode autonome",
-            "email_prompt": "E-mail Kaona ID",
+            "email_prompt": "E-mail du Compte Kaolu",
             "send_code": "Code à 6 chiffres",
             "code_prompt": "Code reçu",
             "verify_code": "Jumeler la montre",
             "groq_key": "Clé API Groq (gsk_…)",
             "save": "Enregistrer",
-            "saved": "Enregistré ✓",
+            "saved": "Enregistré",
             "language": "Langue",
-            "auto_lang": "✨ Automatique",
-            "need_key": "Synchronise l’iPhone ou connecte Kaona ID dans Paramètres.",
+            "auto_lang": "Automatique",
+            "need_key": "Ajoute une clé API Groq dans Paramètres pour transcrire.",
+            "cloud_title": "Utiliser l’IA en ligne ?",
+            "cloud_message": "Pour écrire ce que tu dis, cette montre envoie l’audio de tes dictées à Groq (Groq, Inc.) ou Google Gemini (Google LLC), avec ta propre clé API. Ils le traitent selon leur propre politique de confidentialité. Kaolu Voice ne le reçoit pas. Sans cet envoi, cette montre ne peut pas transcrire. Tu peux changer d’avis dans Paramètres.",
+            "cloud_allow": "Autoriser",
+            "cloud_deny": "Pas maintenant",
+            "cloud_switch": "Envoyer l’audio à Groq / Gemini",
+            "cloud_off": "Active « Envoyer l’audio à Groq / Gemini » dans Paramètres pour transcrire.",
+            "groq_key_note": "Enregistrer une clé autorise Kaolu Voice à envoyer l’audio de tes dictées à Groq, ou à Google Gemini si sa clé est sur cette montre.",
             "mic_denied": "Autorise le Micro dans Réglages Watch.",
             "bug_report": "Signaler un bug",
             "bug_desc": "Décris le souci (8+ car.)…",
             "bug_contact": "Contact (optionnel)",
             "bug_send": "Envoyer",
-            "bug_sent": "Envoyé ✓",
+            "bug_sent": "Envoyé",
             "delete": "Supprimer",
-            "sync_cloud": "Sync Cloud"
+            "sync_cloud": "Sync Cloud",
+            "sync_notes_title": "Synchroniser tes notes ?",
+            "sync_notes_message": "Kaolu Voice peut copier les notes de cette montre sur ton Compte Kaolu (%@), et afficher ici celles de tes autres appareils. Tant que tu n’as pas répondu, aucune n’est envoyée. Aucune réponse n’efface quoi que ce soit. Tu peux changer d’avis dans les Paramètres.",
+            "sync_notes_yes": "Les synchroniser",
+            "sync_notes_no": "Les garder ici",
+            "sync_notes_switch": "Synchroniser les notes"
         ],
         .es: [
             "tap_record": "Toca el Orbe para dictar",
@@ -288,7 +312,7 @@ struct WatchNoteItem: Codable, Identifiable, Equatable {
     }
 }
 
-// MARK: - WatchConnectivity Bridge (Syncs Groq/Gemini Keys, Kaona ID Token & Notes with iPhone)
+// MARK: - WatchConnectivity Bridge (Syncs Groq/Gemini Keys, Kaolu Account Token & Notes with iPhone)
 #if canImport(WatchConnectivity)
 private final class WatchSyncBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
     var onPayloadReceived: (@Sendable ([String: Any]) -> Void)?
@@ -382,9 +406,9 @@ private final class WatchSyncBridge: NSObject, WCSessionDelegate, @unchecked Sen
 }
 #endif
 
-// MARK: - Kaona ID token in the Keychain
+// MARK: - Kaolu Account token in the Keychain
 
-/// The Kaona ID session token lives in the Watch's Keychain, not in UserDefaults (a plain file in the
+/// The Kaolu Account session token lives in the Watch's Keychain, not in UserDefaults (a plain file in the
 /// app container, copied into unencrypted backups).
 private enum WatchKeychain {
     private static let service = "fr.lucasmoreau.kaonaspeech.watch"
@@ -460,13 +484,54 @@ final class KaonaWatchStore: ObservableObject {
     @Published var geminiApiKey: String = ""
     @Published var kaonaIdToken: String = ""
     @Published var kaonaEmail: String = ""
+    /// Notes agreed for the Kaolu Account, by its e-mail. No entry: not answered, no note is exchanged.
+    @Published private var notesChoices: [String: Bool] = [:]
     @Published var localePreference: String = "auto"
 
     private let defaults: UserDefaults = UserDefaults(suiteName: "group.fr.lucasmoreau.kaonaspeech") ?? .standard
-    // Kaona ID server and bug-report relay of the build: hosts from the watch app's Info.plist
+    // Kaolu Account server and bug-report relay of the build: hosts from the watch app's Info.plist
     // (KaonaApiHost, KaonaRelayHost, see Config/Kaona.xcconfig). Missing: the feature is off.
     private func kaonaApiURL(_ path: String) -> URL? { KaonaWatchServices.url(infoKey: "KaonaApiHost", path: path) }
     private static let tokenKey = "kaona_id_token"
+    private static let notesChoicesKey = "kaona_id_notes_choices"
+    private static let cloudAIConsentKey = "kaona_cloud_ai_consent_v1"
+    private static let accountKeyRemovedKey = "kaona_account_key_removed_v1"
+
+    /// The answer to "send the audio to Groq / Google Gemini?". nil: not answered, no audio leaves the watch.
+    @Published private(set) var cloudAIConsent: Bool? = nil
+    /// A dictation recorded before the answer: a yes sends it, a no deletes it.
+    private var dictationWaits = false
+    var hasCloudKey: Bool { !(groqApiKey.isEmpty && geminiApiKey.isEmpty) }
+    /// Asked as soon as a key is here. A key typed on this watch is a yes: the screen where it is typed says so.
+    var asksCloudAI: Bool { hasCloudKey && cloudAIConsent == nil && recordingState == .idle }
+
+    func answerCloudAI(_ agree: Bool) {
+        cloudAIConsent = agree
+        defaults.set(agree, forKey: Self.cloudAIConsentKey)
+        guard dictationWaits, recordingState == .idle else { return }
+        dictationWaits = false
+        if agree {
+            Task { await transcribeCapture() }
+        } else {
+            try? FileManager.default.removeItem(at: captureFileURL)
+            statusBanner = WatchL10n.tr("cloud_off", activeLanguage)
+        }
+    }
+
+    var syncsNotes: Bool { !kaonaIdToken.isEmpty && notesChoices[kaonaEmail.lowercased()] == true }
+    var asksNotes: Bool { !kaonaIdToken.isEmpty && notesChoices[kaonaEmail.lowercased()] == nil }
+
+    /// The answer to "sync your notes?" for the account signed in on this watch. A no deletes nothing.
+    func answerNotes(_ agree: Bool) {
+        notesChoices[kaonaEmail.lowercased()] = agree
+        defaults.set(notesChoices, forKey: Self.notesChoicesKey)
+        guard agree else { return }
+        Task {
+            await pullNotes()
+            // Sent with the time they were written: the account keeps its own copy when it is newer.
+            for note in notes where note.engine != "Kaolu Account" && note.engine != "Kaona ID" { await pushNoteToKaonaCloud(note) }
+        }
+    }
 
     /// Keychain only: the UserDefaults copy of older versions is removed once the Keychain has it.
     private func persistKaonaIdToken(_ token: String) {
@@ -504,15 +569,16 @@ final class KaonaWatchStore: ObservableObject {
     init() {
         loadPersistedState()
         setupWatchConnectivity()
-        if !kaonaIdToken.isEmpty {
-            Task {
-                await pullCloudKeysAndNotes()
-            }
-        }
+        Task { await pullNotes() }
     }
 
     private func loadPersistedState() {
         localePreference = defaults.string(forKey: "kaona:locale") ?? "auto"
+        // Once: older versions copied the Gemini key of the Kaolu Account here, where no field shows it.
+        if !defaults.bool(forKey: Self.accountKeyRemovedKey) {
+            defaults.removeObject(forKey: "kaona_gemini_api_key")
+            defaults.set(true, forKey: Self.accountKeyRemovedKey)
+        }
         groqApiKey = defaults.string(forKey: "kaona_groq_api_key") ?? ""
         geminiApiKey = defaults.string(forKey: "kaona_gemini_api_key") ?? ""
         // One-time move of a token saved by an older version from UserDefaults to the Keychain.
@@ -523,6 +589,8 @@ final class KaonaWatchStore: ObservableObject {
         // (The UserDefaults copy is only left if the Keychain refused it: it is retried next launch.)
         kaonaIdToken = WatchKeychain.string(forKey: Self.tokenKey) ?? defaults.string(forKey: Self.tokenKey) ?? ""
         kaonaEmail = defaults.string(forKey: "kaona_id_email") ?? ""
+        notesChoices = (defaults.dictionary(forKey: Self.notesChoicesKey) as? [String: Bool]) ?? [:]
+        cloudAIConsent = defaults.object(forKey: Self.cloudAIConsentKey) as? Bool
 
         if let data = defaults.data(forKey: "kaona_watch_notes_v1"),
            let decoded = try? JSONDecoder().decode([WatchNoteItem].self, from: data) {
@@ -547,6 +615,7 @@ final class KaonaWatchStore: ObservableObject {
         let clean = groq.trimmingCharacters(in: .whitespacesAndNewlines)
         groqApiKey = clean
         defaults.set(clean, forKey: "kaona_groq_api_key")
+        if !clean.isEmpty { answerCloudAI(true) }
         playHaptic(.success)
     }
 
@@ -610,11 +679,7 @@ final class KaonaWatchStore: ObservableObject {
         #if canImport(WatchConnectivity)
         syncBridge.requestSyncFromPhone()
         #endif
-        if !kaonaIdToken.isEmpty {
-            Task {
-                await pullCloudKeysAndNotes()
-            }
-        }
+        Task { await pullNotes() }
         playHaptic(.click)
     }
 
@@ -645,6 +710,12 @@ final class KaonaWatchStore: ObservableObject {
 
     private func startRecording() async {
         statusBanner = ""
+        dictationWaits = false
+        guard cloudAIConsent != false || !hasCloudKey else {
+            statusBanner = WatchL10n.tr("cloud_off", activeLanguage)
+            playHaptic(.failure)
+            return
+        }
         let granted = await AVAudioApplication.requestRecordPermission()
         guard granted else {
             statusBanner = WatchL10n.tr("mic_denied", activeLanguage)
@@ -711,6 +782,10 @@ final class KaonaWatchStore: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(false)
         playHaptic(.stop)
 
+        await transcribeCapture()
+    }
+
+    private func transcribeCapture() async {
         guard let m4aData = try? Data(contentsOf: captureFileURL), m4aData.count > 512 else {
             recordingState = .idle
             return
@@ -719,11 +794,6 @@ final class KaonaWatchStore: ObservableObject {
         recordingState = .transcribing
         let lang = activeLanguage
 
-        // Auto-pull keys from Kaona ID if paired with token but key not cached yet
-        if groqApiKey.isEmpty && geminiApiKey.isEmpty && !kaonaIdToken.isEmpty {
-            await pullCloudKeysAndNotes()
-        }
-
         let gKey = groqApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let gemKey = geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -731,6 +801,13 @@ final class KaonaWatchStore: ObservableObject {
             recordingState = .idle
             statusBanner = WatchL10n.tr("need_key", lang)
             playHaptic(.failure)
+            return
+        }
+
+        // Nothing leaves the watch before a yes: the recording waits here for the answer.
+        guard cloudAIConsent == true else {
+            dictationWaits = cloudAIConsent == nil
+            recordingState = .idle
             return
         }
 
@@ -770,7 +847,7 @@ final class KaonaWatchStore: ObservableObject {
         syncBridge.pushNoteToPhone(newNote)
         #endif
 
-        if !kaonaIdToken.isEmpty {
+        if syncsNotes {
             Task {
                 await pushNoteToKaonaCloud(newNote)
             }
@@ -801,11 +878,11 @@ final class KaonaWatchStore: ObservableObject {
         persistNotes()
     }
 
-    // MARK: - Kaona ID Quick Pairing (6-Digit Code) & Cloud Sync
+    // MARK: - Kaolu Account Quick Pairing (6-Digit Code) & Cloud Sync
     func requestPairingCode(email: String) async throws {
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard let url = kaonaApiURL("/v1/auth/magic-link") else {
-            throw NSError(domain: "KaonaWatch", code: 503, userInfo: [NSLocalizedDescriptionKey: "Kaona ID is not configured in this build"])
+            throw NSError(domain: "KaonaWatch", code: 503, userInfo: [NSLocalizedDescriptionKey: "Kaolu Account is not configured in this build"])
         }
         guard cleanEmail.contains("@") else {
             throw NSError(domain: "KaonaWatch", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid email"])
@@ -833,7 +910,7 @@ final class KaonaWatchStore: ObservableObject {
         req.httpBody = try JSONSerialization.data(withJSONObject: [
             "email": cleanEmail,
             "code": cleanCode,
-            "device": "Kaona Speech · Apple Watch (watchOS)"
+            "device": "Kaolu Voice · Apple Watch (watchOS)"
         ])
 
         let (data, resp) = try await URLSession.shared.data(for: req)
@@ -848,36 +925,17 @@ final class KaonaWatchStore: ObservableObject {
         persistKaonaIdToken(tok)
         defaults.set(cleanEmail, forKey: "kaona_id_email")
 
-        await pullCloudKeysAndNotes()
+        await pullNotes()
         playHaptic(.success)
     }
 
-    func pullCloudKeysAndNotes() async {
-        guard !kaonaIdToken.isEmpty else { return }
+    /// The recent notes of the Kaolu Account, once agreed. No API key comes from the account: the one this
+    /// watch uses is typed in its Settings.
+    func pullNotes() async {
+        guard syncsNotes else { return }
         isSyncingCloud = true
         defer { isSyncingCloud = false }
 
-        // 1. Fetch Groq / Gemini API keys from Kaona ID
-        if let keysURL = kaonaApiURL("/v1/me/speech/keys") {
-            var req = URLRequest(url: keysURL)
-            req.timeoutInterval = 10.0
-            req.setValue("Bearer \(kaonaIdToken)", forHTTPHeaderField: "Authorization")
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               (resp as? HTTPURLResponse)?.statusCode == 200,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let keys = json["keys"] as? [String: Any] {
-                if let g = keys["groq"] as? String, !g.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    groqApiKey = g.trimmingCharacters(in: .whitespacesAndNewlines)
-                    defaults.set(groqApiKey, forKey: "kaona_groq_api_key")
-                }
-                if let gem = keys["gemini"] as? String, !gem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    geminiApiKey = gem.trimmingCharacters(in: .whitespacesAndNewlines)
-                    defaults.set(geminiApiKey, forKey: "kaona_gemini_api_key")
-                }
-            }
-        }
-
-        // 2. Fetch recent notes from Kaona ID
         if let syncURL = kaonaApiURL("/v1/me/speech?since=0") {
             var req = URLRequest(url: syncURL)
             req.timeoutInterval = 12.0
@@ -885,7 +943,7 @@ final class KaonaWatchStore: ObservableObject {
             if let (data, resp) = try? await URLSession.shared.data(for: req),
                (resp as? HTTPURLResponse)?.statusCode == 200,
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let items = json["items"] as? [[String: Any]] {
+               let items = json["items"] as? [[String: Any]], syncsNotes {
                 var pulledNotes: [WatchNoteItem] = []
                 for item in items where (item["kind"] as? String) == "note" {
                     let deleted = (item["deleted"] as? Bool) ?? false
@@ -898,7 +956,7 @@ final class KaonaWatchStore: ObservableObject {
                     let ts: Int64 = (d["timestamp_ms"] as? Int64)
                         ?? Int64((d["timestamp_ms"] as? Int) ?? Int(Date().timeIntervalSince1970 * 1000))
                     pulledNotes.append(
-                        WatchNoteItem(id: id, title: title, content: content, createdAt: created, timestampMs: ts, engine: "Kaona ID")
+                        WatchNoteItem(id: id, title: title, content: content, createdAt: created, timestampMs: ts, engine: "Kaolu Account")
                     )
                 }
                 if !pulledNotes.isEmpty {
@@ -909,7 +967,7 @@ final class KaonaWatchStore: ObservableObject {
     }
 
     private func pushNoteToKaonaCloud(_ note: WatchNoteItem) async {
-        guard !kaonaIdToken.isEmpty,
+        guard syncsNotes,
               let url = kaonaApiURL("/v1/me/speech") else { return }
         let digest = Insecure.SHA1.hash(data: Data(note.id.lowercased().utf8))
         let shaId = digest.map { String(format: "%02x", $0) }.joined()
@@ -960,7 +1018,7 @@ final class KaonaWatchStore: ObservableObject {
         addField("model", "whisper-large-v3-turbo")
         addField("response_format", "json")
         addField("temperature", "0")
-        addField("prompt", "Kaona Flow, Kaona OS, Uppwind, Antigravity, Claude Code")
+        addField("prompt", "Kaolu Voice, Kaolu Suite, Uppwind, Antigravity, Claude Code")
 
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
         body.append("Content-Disposition: form-data; name=\"file\"; filename=\"watch.m4a\"\r\n".data(using: .utf8)!)
@@ -1055,7 +1113,7 @@ final class KaonaWatchStore: ObservableObject {
         return out
     }
 
-    // MARK: - Secure Bug Relay to the Kaona team (no webhook in the binary)
+    // MARK: - Secure Bug Relay to the Kaolu team (no webhook in the binary)
     func submitBugReport(category: String, message: String, contact: String) async throws {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = KaonaWatchServices.url(infoKey: "KaonaRelayHost", path: "/api/kaona-os/bug-report") else {
@@ -1165,6 +1223,26 @@ private struct WatchRootPagerView: View {
             .sheet(item: $selectedNote) { note in
                 WatchNoteDetailSheet(note: note)
             }
+            // Asked once, before any audio is sent to an AI service. It closes only with an answer.
+            .alert(WatchL10n.tr("cloud_title", lang), isPresented: Binding(
+                get: { store.asksCloudAI && !showSettingsSheet && !showBugSheet && selectedNote == nil },
+                set: { _ in }
+            )) {
+                Button(WatchL10n.tr("cloud_allow", lang)) { store.answerCloudAI(true) }
+                Button(WatchL10n.tr("cloud_deny", lang), role: .cancel) { store.answerCloudAI(false) }
+            } message: {
+                Text(WatchL10n.tr("cloud_message", lang))
+            }
+            // Asked once per account. It closes only with an answer; until then no note is sent.
+            .alert(WatchL10n.tr("sync_notes_title", lang), isPresented: Binding(
+                get: { store.asksNotes && !store.asksCloudAI && !showSettingsSheet && !showBugSheet && selectedNote == nil },
+                set: { _ in }
+            )) {
+                Button(WatchL10n.tr("sync_notes_yes", lang)) { store.answerNotes(true) }
+                Button(WatchL10n.tr("sync_notes_no", lang), role: .cancel) { store.answerNotes(false) }
+            } message: {
+                Text(String(format: WatchL10n.tr("sync_notes_message", lang), store.kaonaEmail))
+            }
         }
         .environment(\.layoutDirection, lang.isRTL ? .rightToLeft : .leftToRight)
     }
@@ -1190,12 +1268,12 @@ private struct WatchRootPagerView: View {
                         .font(.system(size: 15, weight: .bold, design: .monospaced))
                         .foregroundColor(kaonaMint)
                 } else {
-                    Text("Kaona Flow")
+                    Text("Kaolu Voice")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundColor(.white)
                 }
 
-                // Pulsing Kaona Mic Orb Button
+                // Pulsing Kaolu Mic Orb Button
                 Button(action: {
                     store.toggleRecording()
                 }) {
@@ -1245,7 +1323,7 @@ private struct WatchRootPagerView: View {
                     .frame(height: 18)
 
                     Button(action: { store.cancelRecording() }) {
-                        Text("✕")
+                        Image(systemName: "xmark")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(Color(white: 0.75))
                     }
@@ -1304,9 +1382,9 @@ private struct WatchRootPagerView: View {
                 HStack {
                     Text(WatchL10n.tr("notes_title", lang))
                     Spacer()
-                    if !store.kaonaIdToken.isEmpty {
+                    if store.syncsNotes {
                         Button(action: {
-                            Task { await store.pullCloudKeysAndNotes() }
+                            Task { await store.pullNotes() }
                         }) {
                             Image(systemName: "arrow.triangle.2.circlepath")
                                 .font(.system(size: 11))
@@ -1364,7 +1442,7 @@ private struct WatchSettingsSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                // 1. Language Selector (Automatic + 15 Official Kaona Languages)
+                // 1. Language Selector (Automatic + 15 Official Kaolu Languages)
                 Picker(
                     WatchL10n.tr("language", lang),
                     selection: Binding(
@@ -1395,7 +1473,7 @@ private struct WatchSettingsSheet: View {
 
                 Divider()
 
-                // 3. Quick Pairing via Kaona ID 6-Digit Code
+                // 3. Quick Pairing via Kaolu Account 6-Digit Code
                 Text(WatchL10n.tr("pair_title", lang))
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(kaonaMint)
@@ -1412,7 +1490,7 @@ private struct WatchSettingsSheet: View {
                             do {
                                 try await store.requestPairingCode(email: emailInput)
                                 codeSent = true
-                                feedback = "✓"
+                                feedback = ""
                             } catch {
                                 feedback = error.localizedDescription
                             }
@@ -1432,7 +1510,6 @@ private struct WatchSettingsSheet: View {
                             defer { busy = false }
                             do {
                                 try await store.verifyPairingCode(email: emailInput, code: codeInput)
-                                groqInput = store.groqApiKey
                                 feedback = WatchL10n.tr("saved", lang)
                             } catch {
                                 feedback = error.localizedDescription
@@ -1445,12 +1522,33 @@ private struct WatchSettingsSheet: View {
                     .disabled(busy || codeInput.count < 4)
                 }
 
+                if !store.kaonaIdToken.isEmpty {
+                    Toggle(
+                        WatchL10n.tr("sync_notes_switch", lang),
+                        isOn: Binding(get: { store.syncsNotes }, set: { store.answerNotes($0) })
+                    )
+                    .font(.system(size: 12))
+                }
+
                 Divider()
 
                 // 4. Direct Groq Key Entry
                 SecureField(WatchL10n.tr("groq_key", lang), text: $groqInput)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
+
+                Text(WatchL10n.tr("groq_key_note", lang))
+                    .font(.system(size: 10))
+                    .foregroundColor(Color(white: 0.68))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if store.hasCloudKey {
+                    Toggle(
+                        WatchL10n.tr("cloud_switch", lang),
+                        isOn: Binding(get: { store.cloudAIConsent == true }, set: { store.answerCloudAI($0) })
+                    )
+                    .font(.system(size: 12))
+                }
 
                 Button(action: {
                     store.saveApiKeys(groq: groqInput)

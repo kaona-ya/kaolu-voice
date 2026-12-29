@@ -26,6 +26,7 @@ import {
   PillSurfaceStyle,
   PillTargetLabelMode,
 } from "../pillTheme";
+import { useI18n, type TranslationKey } from "../i18n/I18nContext";
 
 interface PillAppearanceStudioCardProps {
   settings: any;
@@ -54,6 +55,7 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
   btnSecondary,
   onPatchSettings,
 }) => {
+  const { t } = useI18n();
   const baseCfg = extractPillAppearanceFromSettings(settings);
   const [draftOpacity, setDraftOpacity] = useState<number | null>(null);
   const [draftBlur, setDraftBlur] = useState<number | null>(null);
@@ -144,12 +146,12 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
       {!isMerged && !cfg.pill_show_logo && (
         <span style={visuals.pulseDotStyle} className="w-2 h-2 rounded-full shrink-0" />
       )}
-      <span className="text-[11.5px] leading-snug text-left flex-1 min-w-0">
+      <span className="text-note leading-snug text-left flex-1 min-w-0">
         <span style={{ color: visuals.textPrimaryColor, opacity: 0.94 }}>
-          On déplace les deux bulles ensemble{" "}
+          {t("ps.sample1")}{" "}
         </span>
         <span style={{ color: visuals.partialTextColor }} className="font-medium">
-          avec correction en direct…
+          {t("ps.sample2")}
         </span>
       </span>
       {cfg.live_pill_realtime_correction &&
@@ -157,17 +159,17 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
           <span
             style={{ color: visuals.accent1 }}
             className="shrink-0 inline-flex items-center opacity-90"
-            title="Corrigé"
+            title={t("pill.corrected")}
           >
             <Sparkles className="w-3 h-3" />
           </span>
         ) : (
           <span
             style={visuals.badgeStyle}
-            className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 flex items-center gap-0.5"
+            className="text-note font-semibold px-1.5 py-0.5 rounded-full shrink-0 flex items-center gap-0.5"
           >
             <Sparkles className="w-2.5 h-2.5" />
-            <span>Corrigé</span>
+            <span>{t("pill.corrected")}</span>
           </span>
         ))}
     </>
@@ -180,10 +182,10 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
         <div>
           <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
             <Palette className="w-4 h-4 text-(--kg-tint-ink)" />
-            <span>Studio d’apparence & Position des Bulles de Dictée</span>
+            <span>{t("ps.title")}</span>
           </h3>
           <p className={`text-xs mt-0.5 ${textSecondary}`}>
-            Personnalisez la pilule et sa bulle temps réel : elles se déplacent ensemble au clic-glisser où vous voulez.
+            {t("ps.hint")}
           </p>
         </div>
         <button
@@ -192,7 +194,7 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
           className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer transition ${btnSecondary}`}
         >
           <RotateCcw className="w-3.5 h-3.5 text-(--kg-tint-ink)" />
-          <span className="k-lab">Style par défaut</span>
+          <span className="k-lab">{t("ps.reset")}</span>
         </button>
       </div>
 
@@ -231,8 +233,8 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
             <span className="h-2 w-28 rounded-full bg-(--kg-tint)/40" />
           </div>
         </div>
-        <span className="absolute top-2.5 left-3 text-[10px] font-medium uppercase tracking-wider text-white/55">
-          Aperçu interactif en direct
+        <span className="absolute top-2.5 left-3 text-note font-medium uppercase tracking-wider text-white/55">
+          {t("ps.preview")}
         </span>
 
         <div
@@ -280,17 +282,17 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
                   <img src="./orb-soft.png" alt="" className="w-4 h-4 object-contain shrink-0 block" />
                 )}
                 {cfg.pill_show_app_name && cfg.pill_target_label_mode !== "hidden" && (
-                  <span style={{ color: visuals.textPrimaryColor }} className="text-[11.5px] font-medium">
-                    {cfg.pill_target_label_mode === "style_name" ? "Code & AI Agents" : "Antigravity"}
+                  <span style={{ color: visuals.textPrimaryColor }} className="text-note font-medium">
+                    {cfg.pill_target_label_mode === "style_name" ? t("sty.n.code") : "Antigravity"}
                   </span>
                 )}
                 {cfg.pill_show_app_name && cfg.pill_target_label_mode !== "hidden" && cfg.pill_show_timer && (
-                  <span style={{ color: visuals.textMutedColor }} className="text-[10px]">
+                  <span style={{ color: visuals.textMutedColor }} className="text-note">
                     •
                   </span>
                 )}
                 {cfg.pill_show_timer && (
-                  <span style={{ color: visuals.accent1 }} className="text-[11.5px] font-semibold tabular-nums">
+                  <span style={{ color: visuals.accent1 }} className="text-note font-semibold tabular-nums">
                     0:14
                   </span>
                 )}
@@ -333,18 +335,18 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
         <div className="flex items-center gap-2">
           <Move className="w-3.5 h-3.5 text-(--kg-tint-ink)" />
           <span className={`text-xs font-semibold ${textPrimary}`}>
-            Position à l’écran & Disposition des deux bulles
+            {t("ps.position")}
           </span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
           {(
             [
-              { id: "bottom-center", label: "Bas Centre" },
-              { id: "top-center", label: "Haut Centre" },
-              { id: "bottom-right", label: "Bas Droite" },
-              { id: "bottom-left", label: "Bas Gauche" },
-              { id: "top-right", label: "Haut Droite" },
+              { id: "bottom-center", label: t("ps.posBottom") },
+              { id: "top-center", label: t("ps.posTop") },
+              { id: "bottom-right", label: t("ps.posBottomRight") },
+              { id: "bottom-left", label: t("ps.posBottomLeft") },
+              { id: "top-right", label: t("ps.posTopRight") },
             ] as { id: PillScreenAnchor; label: string }[]
           ).map((anc) => {
             const hasCustomPos =
@@ -367,12 +369,12 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
         </div>
 
         <Segmented<PillCaptionPosition>
-          ariaLabel="Disposition des bulles"
+          ariaLabel={t("ps.layout")}
           value={cfg.pill_caption_position}
           options={[
-            { id: "above", label: "Au-dessus", title: "Bulle live au-dessus : 2 bulles solidaires (texte en haut)" },
-            { id: "below", label: "En dessous", title: "Bulle live en dessous : 2 bulles solidaires (texte en bas)" },
-            { id: "merged", label: "Fusionnée", title: "Bulle unique fusionnée : tout-en-un dans la même capsule" },
+            { id: "above", label: t("ps.above"), title: t("ps.aboveHint") },
+            { id: "below", label: t("ps.below"), title: t("ps.belowHint") },
+            { id: "merged", label: t("ps.merged"), title: t("ps.mergedHint") },
           ]}
           onChange={(id) => onPatchSettings({ pill_caption_position: id })}
         />
@@ -383,18 +385,18 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
         <div className="flex items-center gap-2">
           <Layers className="w-3.5 h-3.5 text-(--kg-tint-ink)" />
           <span className={`text-xs font-semibold ${textPrimary}`}>
-            Matière des bulles, Transparence & Flou (Blur)
+            {t("ps.material")}
           </span>
         </div>
 
         <Segmented<PillSurfaceStyle>
-          ariaLabel="Matière des bulles"
+          ariaLabel={t("ps.material")}
           value={cfg.pill_surface_style}
           options={[
-            { id: "glassmorphism", label: "Glassmorphism", title: "Verre dépoli & reflets" },
-            { id: "translucent", label: "Translucide", title: "Ultra léger & aérien" },
-            { id: "dark_solid", label: "Sombre opaque", title: "Carbone OLED profond" },
-            { id: "frosted_light", label: "Clair givré", title: "Perle lumineuse" },
+            { id: "glassmorphism", label: t("ps.glassName"), title: t("ps.glassHint") },
+            { id: "translucent", label: t("ps.sheer"), title: t("ps.sheerHint") },
+            { id: "dark_solid", label: t("ps.dark"), title: t("ps.darkHint") },
+            { id: "frosted_light", label: t("ps.frosted"), title: t("ps.brightHint") },
           ]}
           onChange={(id) => onPatchSettings({ pill_surface_style: id })}
         />
@@ -402,11 +404,12 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className={`p-3 rounded-xl border space-y-1.5 ${bgSubtle}`}>
             <div className="flex items-center justify-between text-xs">
-              <span className={textPrimary}>Opacité du fond</span>
-              <span className={`font-mono text-[11px] ${textMuted}`}>{Math.round(cfg.pill_opacity * 100)} %</span>
+              <span className={textPrimary}>{t("ps.opacity")}</span>
+              <span className={`font-mono text-note ${textMuted}`}>{Math.round(cfg.pill_opacity * 100)} %</span>
             </div>
             <input
               type="range"
+              aria-label={t("ps.opacity")}
               min={20}
               max={100}
               step={2}
@@ -425,11 +428,12 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
 
           <div className={`p-3 rounded-xl border space-y-1.5 ${bgSubtle}`}>
             <div className="flex items-center justify-between text-xs">
-              <span className={textPrimary}>Flou d’arrière-plan (Blur)</span>
-              <span className={`font-mono text-[11px] ${textMuted}`}>{cfg.pill_blur_px} px</span>
+              <span className={textPrimary}>{t("ps.blur")}</span>
+              <span className={`font-mono text-note ${textMuted}`}>{cfg.pill_blur_px} px</span>
             </div>
             <input
               type="range"
+              aria-label={t("ps.blur")}
               min={0}
               max={32}
               step={2}
@@ -454,7 +458,7 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
           <div className="flex items-center gap-2">
             <Sparkles className="w-3.5 h-3.5 text-(--kg-tint-ink)" />
             <span className={`text-xs font-semibold ${textPrimary}`}>
-              Couleurs d’accent (1 ou 2 couleurs) & Halo lumineux (Glow)
+              {t("ps.colors")}
             </span>
           </div>
           <label className="flex items-center gap-2 text-xs cursor-pointer select-none">
@@ -463,7 +467,7 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
               onChange={(e) => onPatchSettings({ pill_dual_accent_enabled: e.target.checked })}
               className="w-4 h-4 rounded accent-(--kg-tint) cursor-pointer"
             />
-            <span className={textPrimary}>Activer une 2ᵉ couleur d’accent (Dégradé)</span>
+            <span className={textPrimary}>{t("ps.second")}</span>
           </label>
         </div>
 
@@ -498,10 +502,10 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
                       : `0 0 0 2px #ffffff, 0 0 0 3.5px #14151a, 0 4px 14px ${hexToRgba(preset.primary, 0.42)}, inset 0 1px 0 rgba(255,255,255,0.5)`
                     : "inset 0 1px 0 rgba(255,255,255,0.42), 0 2px 6px rgba(0,0,0,0.20)",
                 }}
-                className={`k-liquid k-liquid--sm inline-flex items-center gap-1.5 cursor-pointer ${isMatch ? "opacity-100 scale-[1.02]" : "opacity-85 hover:opacity-100 hover:-translate-y-[0.5px]"}`}
+                className={`k-liquid k-liquid--sm inline-flex items-center gap-1.5 cursor-pointer ${isMatch ? "opacity-100" : "opacity-85 hover:opacity-100"}`}
               >
                 {isMatch && <Check className="w-3 h-3 stroke-[2.75] shrink-0" />}
-                <span className="k-lab">{preset.label}</span>
+                <span className="k-lab">{t(`ps.acc.${preset.id}` as TranslationKey)}</span>
               </button>
             );
           })}
@@ -510,14 +514,14 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
         {/* Custom Color Pickers + Glow Selector */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <label className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer ${bgSubtle}`}>
-            <span className={`text-xs font-medium ${textPrimary}`}>Couleur d’accent 1</span>
+            <span className={`text-xs font-medium ${textPrimary}`}>{t("ps.color1")}</span>
             <span
               style={{
                 background: cfg.pill_accent_primary,
                 color: getReadableInkForAccent(cfg.pill_accent_primary),
                 boxShadow: "inset 0 1px 0 rgba(255,255,255,0.4), 0 2px 6px rgba(0,0,0,0.22)",
               }}
-              className="relative px-3 py-1 rounded-full text-[11px] font-mono font-semibold uppercase inline-flex items-center justify-center shrink-0 transition hover:brightness-105"
+              className="relative px-3 py-1 rounded-full text-note font-mono font-semibold uppercase inline-flex items-center justify-center shrink-0 transition hover:brightness-105"
             >
               <span>{cfg.pill_accent_primary}</span>
               <input
@@ -534,14 +538,14 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
               cfg.pill_dual_accent_enabled ? "cursor-pointer opacity-100" : "opacity-45 pointer-events-none"
             }`}
           >
-            <span className={`text-xs font-medium ${textPrimary}`}>Couleur d’accent 2</span>
+            <span className={`text-xs font-medium ${textPrimary}`}>{t("ps.color2")}</span>
             <span
               style={{
                 background: cfg.pill_accent_secondary,
                 color: getReadableInkForAccent(cfg.pill_accent_secondary),
                 boxShadow: "inset 0 1px 0 rgba(255,255,255,0.4), 0 2px 6px rgba(0,0,0,0.22)",
               }}
-              className="relative px-3 py-1 rounded-full text-[11px] font-mono font-semibold uppercase inline-flex items-center justify-center shrink-0 transition hover:brightness-105"
+              className="relative px-3 py-1 rounded-full text-note font-mono font-semibold uppercase inline-flex items-center justify-center shrink-0 transition hover:brightness-105"
             >
               <span>{cfg.pill_accent_secondary}</span>
               <input
@@ -555,30 +559,18 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
           </label>
 
           <div className={`p-2.5 rounded-xl border flex flex-col justify-center gap-1.5 ${bgSubtle}`}>
-            <div className={`text-xs font-medium ${textPrimary}`}>Halo lumineux (Glow)</div>
-            <div className="grid grid-cols-4 gap-1">
-              {(
-                [
-                  { id: "none", label: "Aucun" },
-                  { id: "subtle", label: "Subtil" },
-                  { id: "medium", label: "Moyen" },
-                  { id: "intense", label: "Intense" },
-                ] as { id: PillGlowIntensity; label: string }[]
-              ).map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => onPatchSettings({ pill_glow_intensity: g.id })}
-                  className={`py-1 rounded-lg text-[10.5px] font-medium cursor-pointer transition ${
-                    cfg.pill_glow_intensity === g.id
-                      ? "bg-(--kg-tint)/25 text-(--kg-tint-ink) border border-(--kg-tint)/50"
-                      : `${textSecondary} hover:bg-white/5`
-                  }`}
-                >
-                  {g.label}
-                </button>
-              ))}
-            </div>
+            <div className={`text-xs font-medium ${textPrimary}`}>{t("ps.glow")}</div>
+            <Segmented<PillGlowIntensity>
+              ariaLabel={t("ps.glow")}
+              value={cfg.pill_glow_intensity}
+              onChange={(id) => onPatchSettings({ pill_glow_intensity: id })}
+              options={[
+                { id: "none", label: t("ps.glowNone") },
+                { id: "subtle", label: t("ps.glowSubtle") },
+                { id: "medium", label: t("ps.glowMedium") },
+                { id: "intense", label: t("ps.glowIntense") },
+              ]}
+            />
           </div>
         </div>
       </div>
@@ -588,32 +580,32 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
         <div className="flex items-center gap-2">
           <Eye className="w-3.5 h-3.5 text-(--kg-tint-ink)" />
           <span className={`text-xs font-semibold ${textPrimary}`}>
-            Éléments affichés ou masqués dans les bulles
+            {t("ps.show")}
           </span>
         </div>
 
         {/* Selector: Target App Name vs Style Profile vs Hidden */}
         <div className={`p-3 rounded-xl border space-y-2 ${bgSubtle}`}>
           <div className={`text-xs font-medium ${textPrimary}`}>
-            Nom du logiciel cible dans la bulle de dictée
+            {t("ps.appLabel")}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             {(
               [
                 {
                   id: "app_name",
-                  label: "Nom du logiciel",
-                  desc: "Ex : Antigravity, Claude Code, Discord",
+                  label: t("ps.appName"),
+                  desc: t("ps.appNameEx"),
                 },
                 {
                   id: "style_name",
-                  label: "Profil de style",
-                  desc: "Ex : Code & AI Agents, Messagerie",
+                  label: t("ps.appStyle"),
+                  desc: t("ps.appStyleEx"),
                 },
                 {
                   id: "hidden",
-                  label: "Masqué",
-                  desc: "Aucun nom de logiciel ni profil",
+                  label: t("ps.appHidden"),
+                  desc: t("ps.appHiddenHint"),
                 },
               ] as { id: PillTargetLabelMode; label: string; desc: string }[]
             ).map((opt) => {
@@ -648,7 +640,7 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
               onChange={(e) => onPatchSettings({ pill_show_logo: e.target.checked })}
               className="w-4 h-4 rounded accent-(--kg-tint) cursor-pointer"
             />
-            <span>Afficher le logo Kaona</span>
+            <span>{t("ps.logo")}</span>
           </label>
 
           <label className={`p-2.5 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}>
@@ -666,7 +658,7 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
               }
               className="w-4 h-4 rounded accent-(--kg-tint) cursor-pointer"
             />
-            <span>Afficher le nom de l’application</span>
+            <span>{t("ps.showApp")}</span>
           </label>
 
           <label className={`p-2.5 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}>
@@ -675,7 +667,7 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
               onChange={(e) => onPatchSettings({ pill_show_timer: e.target.checked })}
               className="w-4 h-4 rounded accent-(--kg-tint) cursor-pointer"
             />
-            <span>Afficher le chronomètre</span>
+            <span>{t("ps.timer")}</span>
           </label>
 
           <label className={`p-2.5 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}>
@@ -684,7 +676,7 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
               onChange={(e) => onPatchSettings({ pill_show_shortcut: e.target.checked })}
               className="w-4 h-4 rounded accent-(--kg-tint) cursor-pointer"
             />
-            <span>Badge raccourci clavier (veille)</span>
+            <span>{t("ps.shortcut")}</span>
           </label>
 
           <label className={`p-2.5 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}>
@@ -693,7 +685,7 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
               onChange={(e) => onPatchSettings({ live_pill_streaming: e.target.checked })}
               className="w-4 h-4 rounded accent-(--kg-tint) cursor-pointer"
             />
-            <span>Bulle de texte en temps réel</span>
+            <span>{t("ps.liveText")}</span>
           </label>
 
           <label className={`p-2.5 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}>
@@ -703,7 +695,7 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
               onChange={(e) => onPatchSettings({ live_pill_realtime_correction: e.target.checked })}
               className="w-4 h-4 rounded accent-(--kg-tint) cursor-pointer"
             />
-            <span>Auto-correction IA en direct</span>
+            <span>{t("ps.liveFix")}</span>
           </label>
         </div>
       </div>

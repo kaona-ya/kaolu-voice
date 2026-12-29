@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Security
+import os
 #if KAONA_MAIN_APP
 import AVFoundation
 #endif
@@ -11,6 +12,20 @@ import WidgetKit
 import UIKit
 import Vision
 #endif
+
+/// Names of the app and of its suite (same values as apps/desktop/electron/brand.json).
+public enum KaonaBrand {
+    public static let name = "Kaolu"
+    public static let app = "Kaolu Voice"
+    public static let suite = "Kaolu Suite"
+    public static let signIn = "Kaolu ID"
+    public static let account = "Kaolu Account"
+    public static let accountFr = "Compte Kaolu"
+
+    public static func accountName(_ lang: KaonaUILanguage) -> String {
+        lang == .fr ? accountFr : account
+    }
+}
 
 public struct KaonaHostAppTarget: Codable, Equatable, Identifiable, Sendable {
     public let id: String
@@ -56,9 +71,17 @@ public struct KaonaHostAppTarget: Codable, Equatable, Identifiable, Sendable {
         KaonaHostAppTarget(id: "twitch", displayName: "Twitch", urlScheme: "twitch", sfSymbol: "video.bubble.fill", aliases: ["tv.twitch"]),
         KaonaHostAppTarget(id: "linkedin", displayName: "LinkedIn", urlScheme: "linkedin", sfSymbol: "briefcase.fill", aliases: ["com.linkedin.linkedin"]),
         KaonaHostAppTarget(id: "tiktok", displayName: "TikTok", urlScheme: "snssdk1233", sfSymbol: "music.note", aliases: ["com.zhiliaoapp.musically"]),
-        KaonaHostAppTarget(id: "snapchat", displayName: "Snapchat", urlScheme: "snapchat", sfSymbol: "camera.viewfinder", aliases: ["snap", "com.toyopagroup.picaboo"]),
+        KaonaHostAppTarget(id: "snapchat", displayName: "Snapchat", urlScheme: "snapchat", sfSymbol: "camera.viewfinder", aliases: ["snap", "com.toyopagroup.picaboo"])
+    ] + adminOnlyCatalog
+
+    // App Store builds leave this entry out.
+    #if KAONA_APP_STORE
+    private static let adminOnlyCatalog: [KaonaHostAppTarget] = []
+    #else
+    private static let adminOnlyCatalog: [KaonaHostAppTarget] = [
         KaonaHostAppTarget(id: "pokemongo", displayName: "Pokémon GO", urlScheme: "pokemongo", sfSymbol: "circle.circle.fill", aliases: ["pokemon go", "pokémon go", "com.nianticlabs.pokemongo"])
     ]
+    #endif
 
     public static func target(for rawInput: String) -> KaonaHostAppTarget? {
         let folded = rawInput
@@ -136,7 +159,7 @@ public struct KaonaNoteEntry: Codable, Identifiable, Equatable {
         self.title = title
         self.content = content
         self.createdAt = createdAt ?? nowIso
-        self.updatedAt = updatedAt ?? nowIso
+        self.updatedAt = updatedAt ?? KaonaSharedConfig.changeDate()
         self.timestampMs = timestampMs ?? nowMs
     }
 }
@@ -199,7 +222,7 @@ public struct KaonaHistoryEntry: Codable, Identifiable, Equatable {
         self.createdAtISO = (try? c.decode(String.self, forKey: .createdAtISO)) ?? ISO8601DateFormatter().string(from: now)
         self.timestampMs = (try? c.decode(Int64.self, forKey: .timestampMs)) ?? Int64(now.timeIntervalSince1970 * 1000.0)
         self.ms = (try? c.decode(Int.self, forKey: .ms)) ?? 0
-        self.engine = (try? c.decode(String.self, forKey: .engine)) ?? "Kaona Speech"
+        self.engine = (try? c.decode(String.self, forKey: .engine)) ?? "Kaolu Voice"
         self.device = (try? c.decode(String.self, forKey: .device)) ?? "iPhone"
         self.syncedToPC = (try? c.decode(Bool.self, forKey: .syncedToPC)) ?? false
         self.syncedToCloud = (try? c.decode(Bool.self, forKey: .syncedToCloud)) ?? false
@@ -252,32 +275,32 @@ public enum KaonaStyleProfile: String, Codable, CaseIterable, Identifiable {
         case .auto:
             return "Auto"
         case .personal:
-            return lang == .fr ? "Perso" : "Chat"
+            return KaonaL10n.tr("style.personal", lang)
         case .workEmail:
-            return lang == .fr ? "Mail Pro" : "Work Mail"
+            return KaonaL10n.tr("style.email", lang)
         case .formalVous:
-            return lang == .fr ? "Vouvoiement" : "Formal"
+            return KaonaL10n.tr("style.formal", lang)
         case .aiPrompt:
-            return lang == .fr ? "Prompt IA" : "AI Prompt"
+            return KaonaL10n.tr("style.prompt", lang)
         case .raw:
-            return lang == .fr ? "Brut" : "Verbatim"
+            return KaonaL10n.tr("style.raw", lang)
         }
     }
 
     public func subtitle(for lang: KaonaUILanguage) -> String {
         switch self {
         case .auto:
-            return lang == .fr ? "S’adapte au champ (Mail, Chat, Prompt)" : "Adapts automatically to Mail, Chat or Prompt"
+            return KaonaL10n.tr("style.auto_hint", lang)
         case .personal:
-            return lang == .fr ? "Naturel, fluide, tutoiement conservé" : "Natural, conversational messaging tone"
+            return KaonaL10n.tr("style.personal_hint", lang)
         case .workEmail:
-            return lang == .fr ? "Structuré en paragraphes pro clairs" : "Structured, polished professional email"
+            return KaonaL10n.tr("style.email_hint", lang)
         case .formalVous:
-            return lang == .fr ? "Poli, soigné, vouvoiement systématique" : "Polite, courteous formal register"
+            return KaonaL10n.tr("style.formal_hint", lang)
         case .aiPrompt:
-            return lang == .fr ? "Concis, technique, prêt pour Claude/GPT" : "Crisp, structured technical AI prompt"
+            return KaonaL10n.tr("style.prompt_hint", lang)
         case .raw:
-            return lang == .fr ? "Mot à mot exact sans reformulation IA" : "Exact spoken words without AI rewrite"
+            return KaonaL10n.tr("style.raw_hint", lang)
         }
     }
 
@@ -554,19 +577,32 @@ public struct KaonaPendingInjection: Codable, Equatable {
     public let timestamp: TimeInterval
     public let isReplaceField: Bool
     public let badgeLabel: String?
+    /// The number of the dictation these words come from.
+    public let dictation: String?
+    /// Said in a password field.
+    public let isPrivate: Bool
+    /// What was heard live: a keyboard that started again since finds its words in the field with it. Never for a
+    /// password field.
+    public let live: String?
 
     public init(
         id: String = UUID().uuidString,
         text: String,
         timestamp: TimeInterval = Date().timeIntervalSince1970,
         isReplaceField: Bool = false,
-        badgeLabel: String? = nil
+        badgeLabel: String? = nil,
+        dictation: String? = nil,
+        isPrivate: Bool = false,
+        live: String? = nil
     ) {
         self.id = id
         self.text = text
         self.timestamp = timestamp
         self.isReplaceField = isReplaceField
         self.badgeLabel = badgeLabel
+        self.dictation = dictation
+        self.isPrivate = isPrivate
+        self.live = isPrivate ? nil : live
     }
 
     public init(from decoder: Decoder) throws {
@@ -576,6 +612,9 @@ public struct KaonaPendingInjection: Codable, Equatable {
         self.timestamp = (try? c.decode(TimeInterval.self, forKey: .timestamp)) ?? Date().timeIntervalSince1970
         self.isReplaceField = (try? c.decode(Bool.self, forKey: .isReplaceField)) ?? false
         self.badgeLabel = try? c.decodeIfPresent(String.self, forKey: .badgeLabel)
+        self.dictation = try? c.decodeIfPresent(String.self, forKey: .dictation)
+        self.isPrivate = (try? c.decode(Bool.self, forKey: .isPrivate)) ?? false
+        self.live = try? c.decodeIfPresent(String.self, forKey: .live)
     }
 }
 
@@ -593,14 +632,18 @@ public enum KaonaBugCategory: String, CaseIterable, Identifiable {
 //
 // Read from the target's Info.plist (KaonaApiHost, KaonaRelayHost), filled at build time from
 // Config/Kaona.xcconfig and the git-ignored Config/Kaona.local.xcconfig. The repository holds none.
-// A missing or invalid host is "": the feature that needs it is off, nothing is sent, nothing pairs.
+// A missing or invalid host is "": the feature that needs it is off, nothing is sent.
 public enum KaonaServices {
-    /// Kaona ID account server (`https://host`), or "".
+    /// Kaolu Account server (`https://host`), or "".
     public static let apiBase = origin(host: Bundle.main.object(forInfoDictionaryKey: "KaonaApiHost") as? String)
-    /// Share relay and bug-report relay (`https://host`), or "".
+    /// Bug-report relay (`https://host`), or "".
     public static let relayBase = origin(host: Bundle.main.object(forInfoDictionaryKey: "KaonaRelayHost") as? String)
-    /// Host of `relayBase`, or "".
-    public static var relayHost: String { relayBase.isEmpty ? "" : String(relayBase.dropFirst("https://".count)) }
+    /// Public site (`https://host`) that serves the privacy policy, or "".
+    public static let siteBase = origin(host: Bundle.main.object(forInfoDictionaryKey: "KaonaSiteHost") as? String)
+    /// Kaolu Voice privacy policy, or nil when the build has no site.
+    public static var privacyPolicyURL: URL? {
+        siteBase.isEmpty ? nil : URL(string: siteBase + "/privacy/kaona-flow")
+    }
 
     /// `https://host` for a plain host name (letters, digits, dots, hyphens, at least one dot), else "".
     public static func origin(host raw: String?) -> String {
@@ -655,9 +698,16 @@ public enum KaonaBugReportClient {
 }
 
 public enum KaonaSharedConfig {
+    /// The date of a change, to the millisecond: it tells which copy of a note or of a meeting is the newer one.
+    public static func changeDate(_ date: Date = Date()) -> String {
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return format.string(from: date)
+    }
+
     public static let appGroupId = "group.fr.lucasmoreau.kaonaspeech"
     public static let keychainService = "fr.lucasmoreau.kaonaspeech.shared"
-    /// Kaona ID account server of the build, or "" (Kaona ID is then off).
+    /// Kaolu Account server of the build, or "" (Kaolu Account is then off).
     public static var kaonaApiBaseURL: String { KaonaServices.apiBase }
 
     public static let darwinToggleRecord    = "fr.lucasmoreau.kaonaspeech.toggleRecording"
@@ -673,6 +723,8 @@ public enum KaonaSharedConfig {
     public static let darwinNotesChanged       = "fr.lucasmoreau.kaonaspeech.notesChanged"
     public static let darwinLivePartialUpdated = "fr.lucasmoreau.kaonaspeech.livePartial"
     public static let darwinTimeMachineCapture = "fr.lucasmoreau.kaonaspeech.captureTimeMachine"
+    public static let darwinKeyboardCloses     = "fr.lucasmoreau.kaonaspeech.keyboardCloses"
+    public static let darwinKeyboardOpens      = "fr.lucasmoreau.kaonaspeech.keyboardOpens"
 
     public static let defaultLanURL        = ""
     public static let fallbackTailscaleURL = ""
@@ -693,8 +745,8 @@ public enum KaonaSharedConfig {
     // Only the Kaona app names and generic terms: each user's own words come from
     // their dictionary (speechContextualVocabulary adds them first).
     public static let builtInContextualVocabulary: [String] = [
-        "Kaona", "Kaonaya", "Kaona Flow", "Kaona Speech", "Kaona Files", "Kaona Frame", "Kaona Studio", "Kaona Sample", "Kaona Player",
-        "Kaona Lens", "Kaona Darkroom", "Kaona Video", "Kaona Capture", "Kaona ID",
+        "Kaolu", "Kaona", "Kaonaya", "Kaolu Voice", "Kaolu Suite", "Kaolu Lab", "Kaolu Cam", "Kaolu Player",
+        "Kaolu Files", "Kaolu Capture", "Kaolu Ring", "Kaolu ID",
         "Dynamic Island", "AZERTY", "QWERTY"
     ]
 
@@ -720,6 +772,14 @@ public enum KaonaSharedConfig {
         ]
         var sharedQuery = baseQuery
         sharedQuery[kSecAttrAccessGroup as String] = sharedKeychainAccessGroup
+        if let data = data, !data.isEmpty {
+            // Changed in place: the other processes never find it missing.
+            let change: [String: Any] = [
+                kSecValueData as String: data,
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+            ]
+            if SecItemUpdate(sharedQuery as CFDictionary, change as CFDictionary) == errSecSuccess { return }
+        }
         SecItemDelete(sharedQuery as CFDictionary)
         SecItemDelete(baseQuery as CFDictionary)
 
@@ -766,6 +826,13 @@ public enum KaonaSharedConfig {
         guard legacyStatus == errSecSuccess, let legacyData = legacyResult as? Data else {
             return nil
         }
+        // An extension reaches items of its own that the app could not clear: those written before go too.
+        if sharedStatus == errSecItemNotFound,
+           let clearedAt = keychainWriteDate(forKey: previousInstallationClearedKey, in: sharedKeychainAccessGroup),
+           let writtenAt = keychainWriteDate(forKey: key), writtenAt < clearedAt {
+            setSharedKeychainData(nil, forKey: key)
+            return nil
+        }
 
         sharedQuery.removeValue(forKey: kSecReturnData as String)
         sharedQuery.removeValue(forKey: kSecMatchLimit as String)
@@ -795,6 +862,66 @@ public enum KaonaSharedConfig {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Same as `getSharedKeychainString`, which doesn't tell an item that isn't there from one that can't be read.
+    public static func readSharedKeychain(forKey key: String) -> KaonaStored {
+        if let text = getSharedKeychainString(forKey: key) { return .value(text) }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: key,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound ? .nothing : .unreadable
+    }
+
+    private static func keychainWriteDate(forKey key: String, in accessGroup: String? = nil) -> Date? {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: key,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        query[kSecAttrAccessGroup as String] = accessGroup
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        return (result as? [String: Any])?[kSecAttrModificationDate as String] as? Date
+    }
+
+    /// Whether the app or one of its extensions wrote in the keychain since `date`; nil when it cannot be read.
+    public static func isKeychainWritten(since date: Date) -> Bool? {
+        let everything: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll
+        ]
+        var result: AnyObject?
+        switch SecItemCopyMatching(everything as CFDictionary, &result) {
+        case errSecItemNotFound:
+            return false
+        case errSecSuccess:
+            guard let items = result as? [[String: Any]] else { return nil }
+            return items.contains { ($0[kSecAttrModificationDate as String] as? Date ?? .distantFuture) >= date }
+        default:
+            return nil
+        }
+    }
+
+    private static let previousInstallationClearedKey = "kaona_previous_installation_cleared"
+
+    /// Forgets all that the app and its extensions keep in the keychain. Called by KaonaInstallMark alone.
+    public static func forgetPreviousInstallation() {
+        let everything: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService
+        ]
+        SecItemDelete(everything as CFDictionary)
+        setSharedKeychainString("1", forKey: previousInstallationClearedKey)
+        postDarwinNotification(darwinSettingsChanged)
+        reloadWidgetsIfAvailable()
+    }
+
     // MARK: - Local Loopback IPC Security Token
     public static let localIpcTokenKeychainKey = "kaona_local_ipc_token_v1"
 
@@ -816,6 +943,16 @@ public enum KaonaSharedConfig {
     public static func configureLocalIPCRequest(_ req: inout URLRequest) {
         let token = getLocalIpcToken() ?? getOrCreateLocalIpcToken()
         req.setValue(token, forHTTPHeaderField: "X-Kaona-IPC-Token")
+    }
+
+    /// The headers are there, and all the body that they announce.
+    public static func isWholeIPCRequest(_ received: Data) -> Bool {
+        guard let end = received.range(of: Data("\r\n\r\n".utf8)) else { return false }
+        let length = String(decoding: received[..<end.lowerBound], as: UTF8.self)
+            .components(separatedBy: "\r\n")
+            .first { $0.lowercased().hasPrefix("content-length:") }
+            .flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
+        return received.distance(from: end.upperBound, to: received.endIndex) >= length
     }
 
     // MARK: - Cross-Process Keyboard Preferences
@@ -919,7 +1056,8 @@ public enum KaonaSharedConfig {
     public static let defaultDictionary: [KaonaDictEntry] = [
         KaonaDictEntry(word: "Kaonaya", replacement: "Kaonaya"),
         KaonaDictEntry(word: "Kaonaia", replacement: "Kaonaya"),
-        KaonaDictEntry(word: "Kona Speech", replacement: "Kaona Speech")
+        KaonaDictEntry(word: "Kona Speech", replacement: "Kaolu Voice"),
+        KaonaDictEntry(word: "Kaona Flow", replacement: "Kaolu Voice")
     ]
 
     private static func encodeBoundedKeychainSlice<T: Encodable>(
@@ -1104,17 +1242,26 @@ public enum KaonaSharedConfig {
 
     // MARK: - Pokémon GO Mode: Kaona administrator only, with a user-chosen PogoSphere profile
     private static let kaonaAdminFlagKey = "kaona_id_is_admin"
+    private static let knownAdminSession = OSAllocatedUnfairLock(initialState: false)
 
-    /// `isAdmin` of kaona-api's GET /v1/auth/me for the signed-in Kaona ID session, mirrored by the app
+    /// `isAdmin` of kaona-api's GET /v1/auth/me for the signed-in Kaolu Account session, mirrored by the app
     /// into the shared keychain and App Group so the keyboard can read it. Cleared on sign-out.
+    /// While the keychain can't be read, the last answer stays.
     public static var isKaonaAdminSession: Bool {
         get {
-            guard let tok = getSharedKeychainString(forKey: "kaona_id_token"),
-                  !tok.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-            if let kc = getSharedKeychainString(forKey: kaonaAdminFlagKey) { return kc == "1" }
-            return sharedDefaults.bool(forKey: kaonaAdminFlagKey)
+            // The keychain alone answers: the copy in the preferences of an extension may be older than a sign-out.
+            let flag = readSharedKeychain(forKey: kaonaAdminFlagKey)
+            let token = readSharedKeychain(forKey: "kaona_id_token")
+            return knownAdminSession.withLock { known in
+                known = KaonaAdminAccess.isAllowed(token: token, flag: flag, known: known)
+                return known
+            }
         }
         set {
+            if !newValue { knownAdminSession.withLock { $0 = false } }
+            // Each sync asks the server again: the keyboard reloads its settings only when the answer changes.
+            let stored = readSharedKeychain(forKey: kaonaAdminFlagKey)
+            if stored == (newValue ? .value("1") : .nothing), sharedDefaults.bool(forKey: kaonaAdminFlagKey) == newValue { return }
             if newValue {
                 setSharedKeychainString("1", forKey: kaonaAdminFlagKey)
                 sharedDefaults.set(true, forKey: kaonaAdminFlagKey)
@@ -1159,7 +1306,7 @@ public enum KaonaSharedConfig {
     }
 
     /// The Pokémon GO mode exists only outside App Store builds (guidelines 2.3.1, 5.2.1),
-    /// and only for a Kaona ID session that kaona-api reports as administrator.
+    /// and only for a Kaolu Account session that kaona-api reports as administrator.
     public static var isPokemonGoAvailableInBuild: Bool {
         #if KAONA_APP_STORE
         return false
@@ -1189,14 +1336,15 @@ public enum KaonaSharedConfig {
         return nil
     }
 
-    /// Kept for existing callers: the mode depends on the administrator session and the chosen profile.
+    /// Kept for existing callers: the mode depends on the administrator session only.
     public static func isPokemonGoAuthorizedEmail(_ rawEmail: String?) -> Bool {
         isPokemonGoAuthorizedUser
     }
 
-    /// True outside App Store builds, for an administrator session, once a PogoSphere profile is chosen.
+    /// True outside App Store builds, for a Kaolu Account session that kaona-api reports as administrator.
+    /// The PogoSphere username is optional: it only adds the live sync of that profile's filters.
     public static var isPokemonGoAuthorizedUser: Bool {
-        isPokemonGoAvailableInBuild && !pogoProfileUsername.isEmpty
+        isPokemonGoAvailableInBuild
     }
 
     // MARK: - Screen Conversation OCR Context Bridge (`KaonaCaptureConversationContextIntent`, 5-minute TTL)
@@ -1369,13 +1517,24 @@ public enum KaonaSharedConfig {
         }
     }
 
+    /// What the App Group keeps when `list` is written: the app holds the whole list, an extension only its latest
+    /// items (`view`, from the shared Keychain).
+    private static func fullList<Item: Codable & Identifiable>(
+        _ list: [Item], view: @autoclosure () -> [Item], storedAs key: String
+    ) -> [Item] where Item.ID == String {
+        #if KAONA_MAIN_APP
+        return list
+        #else
+        guard let data = sharedDefaults.data(forKey: key),
+              let full = try? JSONDecoder().decode([Item].self, from: data) else { return list }
+        return KaonaSyncRules.withOlder(list, view: view(), full: full)
+        #endif
+    }
+
     public static var savedNotes: [KaonaNoteEntry] {
         get {
             #if KAONA_MAIN_APP
-            let pendingExtIds = Set(
-                (getSharedKeychainData(forKey: "kaona_ext_note_ids")
-                    .flatMap { try? JSONDecoder().decode([String].self, from: $0) }) ?? []
-            )
+            let pendingExtIds = Set(extensionAddedNoteIds)
             if let localData = sharedDefaults.data(forKey: "kaona_saved_notes"),
                let localItems = try? JSONDecoder().decode([KaonaNoteEntry].self, from: localData) {
                 if !pendingExtIds.isEmpty,
@@ -1408,11 +1567,11 @@ public enum KaonaSharedConfig {
             #endif
         }
         set {
-            let trimmed = Array(newValue.prefix(150))
-            if let data = try? JSONEncoder().encode(trimmed) {
+            // Never cut here: an older note leaves this list once the account has it (KaonaIdClient.syncNow).
+            if let data = try? JSONEncoder().encode(fullList(newValue, view: savedNotes, storedAs: "kaona_saved_notes")) {
                 sharedDefaults.set(data, forKey: "kaona_saved_notes")
             }
-            if let kcData = encodeBoundedKeychainSlice(trimmed, maxItems: 65) {
+            if let kcData = encodeBoundedKeychainSlice(newValue, maxItems: 65) {
                 setSharedKeychainData(kcData, forKey: "kaona_saved_notes_kc")
             }
             reloadWidgetsIfAvailable()
@@ -1420,28 +1579,22 @@ public enum KaonaSharedConfig {
     }
 
     public static func appendNoteFromExtension(_ note: KaonaNoteEntry) {
-        var current = savedNotes
-        current.removeAll { $0.id == note.id }
-        current.insert(note, at: 0)
         // Queue pending cloud sync id BEFORE writing `savedNotes` so Main App sees the pending ID cleanly
-        var pendingIds = (getSharedKeychainData(forKey: "kaona_ext_note_ids").flatMap { try? JSONDecoder().decode([String].self, from: $0) }) ?? []
-        if !pendingIds.contains(note.id) {
-            pendingIds.append(note.id)
-            if let d = try? JSONEncoder().encode(Array(pendingIds.suffix(40))) {
-                setSharedKeychainData(d, forKey: "kaona_ext_note_ids")
-            }
-        }
-        savedNotes = current
+        KaonaSyncRules.add(note, announce: {
+            guard !extensionAddedNoteIds.contains(note.id) else { return }
+            extensionAddedNoteIds.append(note.id)
+        }, read: { savedNotes }, write: { savedNotes = $0 })
         postDarwinNotification(darwinNotesChanged)
     }
 
-    public static func consumeExtensionAddedNoteIds() -> [String] {
-        guard let d = getSharedKeychainData(forKey: "kaona_ext_note_ids"),
-              let ids = try? JSONDecoder().decode([String].self, from: d), !ids.isEmpty else {
-            return []
+    /// The notes added by an extension that the app has not sent to the account yet.
+    public static var extensionAddedNoteIds: [String] {
+        get {
+            getSharedKeychainData(forKey: "kaona_ext_note_ids").flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
         }
-        setSharedKeychainData(nil, forKey: "kaona_ext_note_ids")
-        return ids
+        set {
+            setSharedKeychainData(newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue), forKey: "kaona_ext_note_ids")
+        }
     }
 
     public static var savedHistory: [KaonaHistoryEntry] {
@@ -1469,11 +1622,11 @@ public enum KaonaSharedConfig {
             #endif
         }
         set {
-            let trimmed = Array(newValue.prefix(100))
-            if let data = try? JSONEncoder().encode(trimmed) {
+            let full = fullList(newValue, view: savedHistory, storedAs: "kaona_saved_history")
+            if let data = try? JSONEncoder().encode(Array(full.prefix(100))) {
                 sharedDefaults.set(data, forKey: "kaona_saved_history")
             }
-            if let kcData = encodeBoundedKeychainSlice(trimmed, maxItems: 50) {
+            if let kcData = encodeBoundedKeychainSlice(newValue, maxItems: 50) {
                 setSharedKeychainData(kcData, forKey: "kaona_saved_history_kc")
             }
             reloadWidgetsIfAvailable()
@@ -1709,9 +1862,12 @@ public enum KaonaSharedConfig {
         }
     }
 
+    /// What the app last said that it is doing. iOS can end it without a word, even while it listens: without a recent
+    /// sign of life, it is doing nothing.
     public static var recordingState: String {
         get {
-            getSharedKeychainString(forKey: "recording_state")
+            guard isFlowDaemonActive else { return "idle" }
+            return getSharedKeychainString(forKey: "recording_state")
                 ?? sharedDefaults.string(forKey: "recording_state")
                 ?? "idle"
         }
@@ -1733,6 +1889,12 @@ public enum KaonaSharedConfig {
     public static var hasRecoverableAudio: Bool {
         get { sharedDefaults.bool(forKey: "has_recoverable_audio") }
         set { sharedDefaults.set(newValue, forKey: "has_recoverable_audio") }
+    }
+
+    /// The recording to recover comes from a cancelled dictation, not from a failed one.
+    public static var recoverableAudioIsCancelled: Bool {
+        get { sharedDefaults.bool(forKey: "recoverable_audio_is_cancelled") }
+        set { sharedDefaults.set(newValue, forKey: "recoverable_audio_is_cancelled") }
     }
 
     public static var pendingHomeRtxUpgrades: [KaonaPendingRtxUpgradeItem] {
@@ -1767,11 +1929,14 @@ public enum KaonaSharedConfig {
         }
     }
 
-    public static var isFlowDaemonActive: Bool {
+    /// The seconds since the last sign of life of the app: one every three seconds while its microphone is open.
+    public static var flowDaemonSilence: TimeInterval {
         let kcTs = Double(getSharedKeychainString(forKey: "daemon_heartbeat_kc") ?? "0") ?? 0
         let lastHb = max(kcTs, sharedDefaults.double(forKey: "daemon_heartbeat_ts"))
-        return (Date().timeIntervalSince1970 - lastHb) < 12.0
+        return Date().timeIntervalSince1970 - lastHb
     }
+
+    public static var isFlowDaemonActive: Bool { flowDaemonSilence < 12.0 }
 
     public static var isStandbyMicWarmShared: Bool {
         get {
@@ -1803,9 +1968,7 @@ public enum KaonaSharedConfig {
     /// because iOS 17–26 forbids upgrading a `.playback` session to `.playAndRecord` microphone capture from background.
     /// Checking `isStandbyMicWarmShared` avoids a failed HTTP `/start` round-trip and triggers the instant Cold-Start Boomerang in 0 ms!
     public static var isFlowDaemonReadyForBackgroundStart: Bool {
-        let kcTs = Double(getSharedKeychainString(forKey: "daemon_heartbeat_kc") ?? "0") ?? 0
-        let lastHb = max(kcTs, sharedDefaults.double(forKey: "daemon_heartbeat_ts"))
-        return isStandbyMicWarmShared && (Date().timeIntervalSince1970 - lastHb) < 86_400.0
+        isStandbyMicWarmShared && isFlowDaemonActive
     }
 
     public static func touchDaemonHeartbeat(micWarm: Bool? = nil, ipcAlive: Bool? = nil) {
@@ -1877,7 +2040,7 @@ public enum KaonaSharedConfig {
 
     /// Set by the keyboard right before a dictation starts, read by the app when the text comes
     /// back: dictations into a password or one-time-code field never reach the history, the memory,
-    /// Kaona ID sync or the clipboard. Fails closed: an unreadable flag counts as sensitive only
+    /// Kaolu Account sync or the clipboard. Fails closed: an unreadable flag counts as sensitive only
     /// when it was written as such, an absent one counts as not sensitive.
     public static var dictationTargetIsSensitiveField: Bool {
         get {
@@ -2036,7 +2199,7 @@ public enum KaonaSharedConfig {
         }
     }
 
-    /// Resolves the active `Kaona ID` synced custom style profile if explicitly selected by the user,
+    /// Resolves the active `Kaolu Account` synced custom style profile if explicitly selected by the user,
     /// OR automatically matched via `appPatterns` against `activeHostStyleHint` when in `.auto` mode.
     public static func resolvedActiveCustomStyle() -> KaonaSyncedStyleProfile? {
         let styles = syncedStyleProfiles
@@ -2069,7 +2232,7 @@ public enum KaonaSharedConfig {
         return nil
     }
 
-    /// Applies deterministic `0 ms` formatting directives from a custom `Kaona ID` style's `tonePrompt`
+    /// Applies deterministic `0 ms` formatting directives from a custom `Kaolu Account` style's `tonePrompt`
     /// (e.g. `sans point` / `no trailing period`, `tout en minuscules` / `all lowercase`, inline `1. ... 2. ...` list splitting).
     public static func applyDeterministicStyleDirectives(
         _ text: String,
@@ -2269,15 +2432,20 @@ public enum KaonaSharedConfig {
         }
 
         let replacements: [(String, String)] = [
-            ("(?i)(?:^|\\b)(?:e+u+h+|h+e+u+|h+u+m+|h+m+m+|u+h+|u+m+|e+r+m+|b+a+h+|b+e+n+)(?:\\b|(?=\\.))[,\\s.…]*", " "),
-            ("(?i)^(?:bon bah|bon ben)[,\\s.…]+", ""),
-            ("(?i),?\\s+\\bquoi(?=\\s*[.!?])", ""),
+            // « ben » et « quoi » sont aussi un prénom et un vrai mot : retirés seulement quand les mots
+            // autour ne laissent aucun doute.
+            ("(?i)(?:^|(?<=[.!?…]\\s))(?-i:[Bb]on (?:ben|bah))(?![\\w'’-])[,.\\s…]+", ""),
+            ("(?i)(?:^|\\b)(?:e+u+h+|h+e+u+|h+u+m+|h+m+m+|u+h+|u+m+|e+r+m+|b+a+h+)(?:\\b|(?=\\.))[,\\s.…]*", " "),
+            ("(?i)(?:^|(?<=[.!?…]\\s))(?-i:[Bb]en)\\s+(?=(?:oui|non|ouais|voilà)(?![\\w-]))", ""),
+            ("(?i)(?:^[ \\t]*|(?<=,\\s))(?-i:ben)\\s+(?=(?:oui|non|ouais|voilà|si|je|j['’]|tu|il|elle|on|nous|ils|elles|c['’]est|ça)(?![\\w-]))", ""),
+            ("(?i)(?<!\\bqui)(?<!\\bquand)(?<!\\boù)(?<!\\bcomment)(?<!\\bpourquoi)(?<!\\bcombien)(?<!\\bquoi),\\s*quoi(?=\\s*(?:\\.(?![.\\w])|$))", ""),
             ("\\.{2,}|…+", " "),
             ("(?i)\\b(dans|sur|vers|avec|pour|chez|sous|depuis)\\s+[^.,;!?\\n]{1,50}?[,\\s.…]+(?:non\\s+attends|attends\\s+non|enfin\\s+non|euh\\s+non|ah\\s+non|non\\s+pardon|euh\\s+pardon)(?:\\s+plutôt(?!\\s+qu(?:e\\b|['’])))?\\s+(?=(?:dans|sur|vers|avec|pour|chez|sous|depuis)\\b)", ""),
             ("(?i)\\bde\\s+du\\b", "du"),
             ("(?i)\\bde\\s+des\\b", "des"),
-            ("(?i)\\ble\\s+la\\b", "la"),
-            ("(?i)\\bla\\s+le\\b", "le"),
+            // « Prends-le la prochaine fois » : un pronom à trait d'union n'est pas une hésitation.
+            ("(?i)(?<![-‑])\\ble\\s+la\\b", "la"),
+            ("(?i)(?<![-‑])\\bla\\s+le\\b", "le"),
             ("(?i)\\bun\\s+une\\b", "une"),
             ("(?i)\\bune\\s+un\\b", "un"),
             ("(?i)\\bsi\\s+il\\b", "s'il"),
@@ -2286,22 +2454,25 @@ public enum KaonaSharedConfig {
             ("(?i)\\bil\\s+y\\s+a\\s+il\\s+y\\s+a\\b", "il y a"),
             ("(?i)\\bc['’]est\\s+c['’]est\\b", "c'est"),
             ("(?i)\\bje\\s+suis\\s+je\\s+suis\\b", "je suis"),
-            ("(?i)\\b(\\w{2,})\\s+\\1\\b", "$1"),
-            ("(?i)\\b((?:\\S+\\s+){2,11}\\S+)(?:[,\\s]+\\1)+\\b", "$1"),
+            // Seuls les articles et prépositions doublés sont fondus : « nous nous » reste entier.
+            ("(?i)(?<![\\w'’-])(le|la(?!\\s+la\\s+la\\b)|les|un|une|des|du|de|à|au|aux|je|tu|il|ils|et|que|qui|dans|avec|pour|sur|ce|cette|ces|mon|ma|mes|mais|certains|certaines|the|an|and|of)(?<!\\boh la)(?<!\\bla la)(?:\\s+\\1)+(?![\\w'’-])", "$1"),
+            ("(?i)\\b((?:\\S+\\s+){2,11}\\S+)(?:[,\\s]+\\1){2,}\\b", "$1"),
             ("(?i)\\b(?:Kaonaya|Kaonaia|Kaonaïa|Kahonaya|Kahonaia|Konaya|Konaia|Caonaya|Caonaia|Kaonayah|(?:Kaona|Kona|Kahona|Chaona)[,\\s-]+(?:ya|ïa|ia|ja))\\b", "Kaonaya"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Speech|Speach|Spitch)\\b", "Kaona Speech"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Flow|Flot)\\b", "Kaona Flow"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Sample|Samples)\\b", "Kaona Sample"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Player)\\b", "Kaona Player"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Lens)\\b", "Kaona Lens"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Files)\\b", "Kaona Files"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Frame)\\b", "Kaona Frame"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Wheel)\\b", "Kaona Wheel"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Studio)\\b", "Kaona Studio"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Darkroom)\\b", "Kaona Darkroom"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Capture)\\b", "Kaona Capture"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Video|Vidéo)\\b", "Kaona Video"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:OS)\\b", "Kaona OS"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Speech|Speach|Spitch)\\b", "Kaolu Voice"),
+            ("(?i)\\b[KC]a[oh]\\s?l(?:u|ou)\\b", "Kaolu"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona|Kaolu|Kao)\\s+(?:Voice|Flow|Flot|Speak)\\b", "Kaolu Voice"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Sample|Samples)\\b", "Kaolu Lab"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Player)\\b", "Kaolu Player"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Lens)\\b", "Kaolu Cam"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Files)\\b", "Kaolu Files"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Frame)\\b", "Kaolu Lab"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona|Kaolu|Kao)\\s+(?:Ring|Wheel)\\b", "Kaolu Ring"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Studio)\\b", "Kaolu Suite"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Darkroom)\\b", "Kaolu Lab"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona|Kaolu|Kao)\\s+(?:Capture|Clip)\\b", "Kaolu Capture"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+Clipboard\\b", "Kaolu Clipboard"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Video|Vidéo)\\b", "Kaolu Player"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:OS)\\b", "Kaolu Suite"),
             ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Trail)\\b", "Kaona Trail"),
             ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Sun)\\b", "Kaona Sun"),
             ("(?i)\\b(?:Kona|Carina|Kahona)\\b", "Kaona"),
@@ -2313,13 +2484,11 @@ public enum KaonaSharedConfig {
             ("(?i)\\b(?:Work\\s+tree|Worktree)\\b", "Worktree"),
             ("(?i)\\b(?:anti-gravité|anti-gravity|anti\\s+gravity)\\b", "Antigravity"),
             ("(?i)\\b(?:Dynamic\\s+Island|Dynamique\\s+Island)\\b", "Dynamic Island"),
-            ("(?i)\\b(?:Pokemon|Pokémon)\\s+Go\\b", "Pokémon GO"),
-            ("(?i)\\bPokemon\\b", "Pokémon"),
-            ("(?i)\\b(?:Pogo\\s*Sphere|Pogosphère)\\b", "Pogosphere"),
             ("(?i)\\bV[-\\s]Jewels\\b", "/visuals"),
             ("(?i)\\b(?:x\\s*code|ex\\s*code)\\b", "Xcode"),
             ("\\s{2,}", " "),
-            ("\\s+([,.])", "$1"),
+            // « fichier .env » : un point collé au mot suivant fait partie du nom.
+            ("\\s+(,|\\.(?!\\w))", "$1"),
         ]
 
         for (pattern, repl) in replacements {
@@ -2377,7 +2546,6 @@ public enum KaonaSharedConfig {
                     let cleanFirstWord = firstWord.trimmingCharacters(in: .punctuationCharacters).lowercased()
                     let properNouns: Set<String> = [
                         "kaona", "kaonaya", "uppwind", "antigravity", "claude",
-                        "pokémon", "pokemon", "pogosphere",
                         "xcode", "iphone", "ipad", "airpods",
                         "macos", "windows", "worktree", "tailscale"
                     ]
@@ -2418,16 +2586,14 @@ public enum KaonaSharedConfig {
 
         let fastLiveReplacements: [(String, String)] = [
             ("(?i)\\b(?:Kaonaya|Kaonaia|Kaonaïa|Kahonaya|Kahonaia|Konaya|Konaia|Caonaya|Caonaia|Kaonayah|(?:Kaona|Kona|Kahona|Chaona)[,\\s-]+(?:ya|ïa|ia|ja))\\b", "Kaonaya"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Speech|Speach|Spitch)\\b", "Kaona Speech"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Flow|Flot)\\b", "Kaona Flow"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:OS)\\b", "Kaona OS"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Speech|Speach|Spitch)\\b", "Kaolu Voice"),
+            ("(?i)\\b[KC]a[oh]\\s?l(?:u|ou)\\b", "Kaolu"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona|Kaolu|Kao)\\s+(?:Voice|Flow|Flot|Speak)\\b", "Kaolu Voice"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:OS)\\b", "Kaolu Suite"),
             ("(?i)\\b(?:Kona|Carina|Kahona)\\b", "Kaona"),
             ("(?i)(?<![/\\._\\-\\w])(?:Upwind|Up\\s+Wind|Eupwind|Opwind|Appwind)(?![.\\-_\\w])", "Uppwind"),
             ("(?i)\\b(?:Cloud\\s+Code|Claude\\s+Code)\\b", "Claude Code"),
             ("(?i)\\b(?:anti-gravité|anti-gravity|anti\\s+gravity)\\b", "Antigravity"),
-            ("(?i)\\b(?:Pokemon|Pokémon)\\s+Go\\b", "Pokémon GO"),
-            ("(?i)\\bPokemon\\b", "Pokémon"),
-            ("(?i)\\b(?:Pogo\\s*Sphere|Pogosphère)\\b", "Pogosphere"),
             ("\\s{2,}", " ")
         ]
 
@@ -2467,7 +2633,6 @@ public enum KaonaSharedConfig {
             let cleanFirstWord = firstTok.trimmingCharacters(in: .punctuationCharacters).lowercased()
             let properNouns: Set<String> = [
                 "kaona", "kaonaya", "uppwind", "antigravity", "claude",
-                "pokémon", "pokemon", "pogosphere",
                 "xcode", "iphone", "ipad", "airpods",
                 "macos", "windows", "worktree", "tailscale"
             ]
@@ -2635,7 +2800,7 @@ public enum KaonaSharedConfig {
         }
         customDictionary = list
 
-        // Queue outgoing Kaona ID mutation in Shared Keychain (and mirror to UserDefaults) so App/Daemon pushes it to PC/Mac on sync
+        // Queue outgoing Kaolu Account mutation in Shared Keychain (and mirror to UserDefaults) so App/Daemon pushes it to PC/Mac on sync
         let normalizedKey = w.lowercased()
         let itemId = Insecure.SHA1.hash(data: Data(normalizedKey.utf8)).map { String(format: "%02x", $0) }.joined()
         let payloadObj: [String: Any] = [
@@ -2667,10 +2832,10 @@ public enum KaonaSharedConfig {
                 itemId: itemId,
                 jsonPayload: payloadJson,
                 deleted: false,
-                atMs: Int64(Date().timeIntervalSince1970 * 1000.0)
+                atMs: nextAccountDate()
             )
         )
-        if let encodedQueue = try? JSONEncoder().encode(Array(queue.suffix(400))) {
+        if let encodedQueue = try? JSONEncoder().encode(queue) {
             sharedDefaults.set(encodedQueue, forKey: "kaona_id_pending_mutations")
             setSharedKeychainData(encodedQueue, forKey: "kaona_id_pending_mutations")
         }
@@ -2813,6 +2978,23 @@ public enum KaonaGatewaySigner {
         request.setValue(nonce, forHTTPHeaderField: "X-Kaona-Nonce")
         request.setValue(sig, forHTTPHeaderField: "X-Kaona-Signature")
         return nonce
+    }
+
+    /// Whether the computer at `base` keeps nothing of a dictation marked `private`, which its signed ping says.
+    /// One that does not know the mark ignores it: a password is then not dictated through it.
+    /// Only a v3 pairing has an encrypted link and an answer that is always signed: without it, no computer does.
+    public static func keepsNothingOfPrivateDictations(base: String) async -> Bool {
+        guard KaonaSharedConfig.hasV3Pairing else { return false }
+        guard !base.isEmpty, let url = URL(string: "\(base)/api/mobile/ping") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 1.5
+        let nonce = sign(&req, path: "/api/mobile/ping")
+        guard let (data, resp) = try? await KaonaNetworkGate.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              verifyResponse(resp, data: data, nonce: nonce),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (json["private_dictation"] as? Bool) == true
     }
 
     /// Vérifie `X-Kaona-Response-Signature` avant d'utiliser le contenu d'une réponse.
@@ -2981,10 +3163,10 @@ public enum KaonaGatewayPairingV3 {
 
     /// Inscription : envoie le code (chiffres seulement) en TLS épinglé sur `link.fingerprint`.
     /// Ne modifie aucun réglage : l'appelant enregistre le résultat avec `apply`.
-    public static func enroll(link: Link, code: String, deviceName: String, isFr: Bool) async throws -> Enrollment {
+    public static func enroll(link: Link, code: String, deviceName: String) async throws -> Enrollment {
         let digits = code.filter { $0.isASCII && $0.isNumber }
         guard !digits.isEmpty else {
-            throw EnrollError(message: isFr ? "Saisis le code affiché sur le PC." : "Enter the code shown on the PC.")
+            throw EnrollError(message: KaonaL10n.tr("pair.type_code"))
         }
         var comps = URLComponents()
         comps.scheme = "https"
@@ -2992,7 +3174,7 @@ public enum KaonaGatewayPairingV3 {
         comps.port = link.port
         comps.path = enrollPath
         guard let url = comps.url else {
-            throw EnrollError(message: isFr ? "Adresse du PC invalide." : "Invalid PC address.")
+            throw EnrollError(message: KaonaL10n.tr("pair.bad_address"))
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -3019,18 +3201,14 @@ public enum KaonaGatewayPairingV3 {
                 || ns.code == NSURLErrorServerCertificateUntrusted
                 || ns.code == NSURLErrorSecureConnectionFailed)
             if pinned {
-                throw EnrollError(message: isFr
-                    ? "Le certificat du PC ne correspond pas au QR Code (empreinte différente). Rescanne le QR Code affiché sur le PC."
-                    : "The PC certificate does not match the QR code (different fingerprint). Scan the QR code shown on the PC again.")
+                throw EnrollError(message: KaonaL10n.tr("pair.bad_certificate"))
             }
-            throw EnrollError(message: isFr
-                ? "PC injoignable (\(ns.code)). Vérifie que le téléphone est sur le même réseau que le PC."
-                : "PC unreachable (\(ns.code)). Check that the phone is on the same network as the PC.")
+            throw EnrollError(message: KaonaL10n.tr("pair.unreachable", with: [ns.code]))
         }
         let (data, resp) = result
 
         guard let http = resp as? HTTPURLResponse else {
-            throw EnrollError(message: isFr ? "Réponse du PC illisible." : "Unreadable reply from the PC.")
+            throw EnrollError(message: KaonaL10n.tr("pair.failed"))
         }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard http.statusCode == 200 else {
@@ -3039,7 +3217,7 @@ public enum KaonaGatewayPairingV3 {
                 throw EnrollError(message: detail)
             }
             let reason = (json["reason"] as? String) ?? "http_\(http.statusCode)"
-            throw EnrollError(message: isFr ? "Appairage refusé par le PC (\(reason))." : "Pairing refused by the PC (\(reason)).")
+            throw EnrollError(message: KaonaL10n.tr("pair.refused_reason", with: [reason]))
         }
 
         let deviceId = ((json["device_id"] as? String) ?? "").lowercased()
@@ -3049,7 +3227,7 @@ public enum KaonaGatewayPairingV3 {
               isValidDeviceId(deviceId),
               secret.count >= 32,
               fp == link.fingerprint else {
-            throw EnrollError(message: isFr ? "Réponse d'appairage invalide." : "Invalid pairing reply.")
+            throw EnrollError(message: KaonaL10n.tr("pair.failed"))
         }
         let port = (json["port"] as? Int).flatMap { (1...65535).contains($0) ? $0 : nil } ?? link.port
         let tsHosts = ((json["tailscale_hosts"] as? [Any]) ?? [])
@@ -3086,383 +3264,4 @@ public enum KaonaGatewayPairingV3 {
         KaonaSharedConfig.useHomePcWhenAvailable = true
         KaonaSharedConfig.postDarwinNotification(KaonaSharedConfig.darwinSettingsChanged)
     }
-}
-
-// MARK: - Kaona Clipboard v1 (relay): pairing key in the shared keychain, upload to the relay
-//
-// Same contract as the desktop (apps/desktop/electron/kaona-clipboard.cjs) and Android
-// (KaonaClipboard.kt). The desktop's Kaona Clipboard shows a QR code for
-// `<relay>/clip#key=<syncKey>` (relay: KaonaServices.relayBase); the phone pairs by sharing (or pasting) that
-// link. What is then shared to Kaona Flow goes to `POST /api/kaona-clipboard/share` with the
-// `X-Kaona-Sync-Key` header, and the desktop imports it from the relay. LAN sending is v2.
-public enum KaonaClipboardRelay {
-    /// The relay's share endpoint, or nil when the build has no relay (nothing is sent).
-    public static var shareEndpoint: URL? {
-        KaonaServices.relayBase.isEmpty ? nil : URL(string: KaonaServices.relayBase + "/api/kaona-clipboard/share")
-    }
-    /// Largest file sent: the relay refuses (413) a file over its MAX_UPLOAD_MB, 20 MB by default,
-    /// counted once decoded, as the desktop's RELAY_MAX_FILE_BYTES. A bigger one is refused here.
-    public static let maxItemBytes = 20 * 1024 * 1024
-    public static let maxItems = 10
-    private static let keychainKey = "kaona_clipboard_sync_key_v1"
-
-    // A whole link on the relay's host on its own: one nested in another URL
-    // (`…?u=https://<relay>/clip#key=`) must not pair the phone with someone else's vault.
-    // Nil when the build has no relay: nothing pairs.
-    private static var pairingPattern: String? {
-        let host = KaonaServices.relayHost
-        guard !host.isEmpty else { return nil }
-        return #"(?:^|\s)https://"# + NSRegularExpression.escapedPattern(for: host)
-            + #"/clip/?(?:\?[^#\s]*)?#key=([A-Za-z0-9%_.~-]+)(?=\s|$)"#
-    }
-    private static let keyPattern = #"^[A-Za-z0-9_-]{12,128}$"#
-
-    public static func parsePairingKey(_ text: String?) -> String? {
-        guard let text = text,
-              let pattern = pairingPattern,
-              let re = try? NSRegularExpression(pattern: pattern),
-              let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let r = Range(m.range(at: 1), in: text),
-              let key = String(text[r]).removingPercentEncoding?.trimmingCharacters(in: .whitespaces),
-              key.range(of: keyPattern, options: .regularExpression) != nil
-        else { return nil }
-        return key
-    }
-
-    public static var syncKey: String? {
-        guard let k = KaonaSharedConfig.getSharedKeychainString(forKey: keychainKey),
-              k.range(of: keyPattern, options: .regularExpression) != nil else { return nil }
-        return k
-    }
-
-    public static var isPaired: Bool { syncKey != nil }
-
-    @discardableResult
-    public static func pair(withKey key: String) -> Bool {
-        guard key.range(of: keyPattern, options: .regularExpression) != nil else { return false }
-        KaonaSharedConfig.setSharedKeychainString(key, forKey: keychainKey)
-        return syncKey == key
-    }
-
-    public static func unpair() {
-        KaonaSharedConfig.setSharedKeychainString(nil, forKey: keychainKey)
-    }
-
-    public static func newSlug() -> String {
-        var bytes = [UInt8](repeating: 0, count: 16)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        return bytes.map { String(format: "%02x", $0) }.joined()
-    }
-
-    public enum Item {
-        case text(String)
-        case file(data: Data, fileName: String, mimeType: String)
-    }
-
-    public static func kind(forMime mime: String) -> String {
-        let m = mime.lowercased()
-        if m.hasPrefix("image/") { return "image" }
-        if m.hasPrefix("video/") { return "video" }
-        return "file"
-    }
-
-    public static func sanitizeFileName(_ raw: String, slug: String) -> String {
-        let last = raw.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
-        let forbidden = Set("<>:\"|?*".unicodeScalars)
-        var cleaned = ""
-        for s in last.unicodeScalars {
-            cleaned.unicodeScalars.append((s.value < 0x20 || forbidden.contains(s)) ? "_" : s)
-        }
-        let capped = String(cleaned.trimmingCharacters(in: .whitespaces).prefix(120))
-        return capped.isEmpty ? "ios-\(slug)" : capped
-    }
-
-    /// JSON body of `POST /api/kaona-clipboard/share`.
-    public static func payload(for item: Item, slug: String, now: Date = Date()) -> [String: String] {
-        let ms = Int64(now.timeIntervalSince1970 * 1000)
-        var body: [String: String] = [
-            "id": "kc_\(String(ms, radix: 36))_\(slug)",
-            "slug": slug,
-            "expiresIn": "7d",
-            // A fixed label: the device's own name never leaves the phone.
-            "deviceName": "iPhone",
-        ]
-        switch item {
-        case .text(let raw):
-            let text = String(raw.prefix(16000))
-            let first = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                .components(separatedBy: .newlines).first ?? ""
-            body["kind"] = "text"
-            body["title"] = first.isEmpty ? "Note iPhone" : String(first.prefix(64))
-            body["text"] = text
-            body["mimeType"] = "text/plain; charset=utf-8"
-        case .file(let data, let fileName, let mimeType):
-            let name = sanitizeFileName(fileName, slug: slug)
-            body["kind"] = kind(forMime: mimeType)
-            body["title"] = name
-            body["fileName"] = name
-            body["mimeType"] = mimeType.isEmpty ? "application/octet-stream" : mimeType
-            body["dataBase64"] = data.base64EncodedString()
-        }
-        return body
-    }
-
-    /// Sends one item; nil on success, otherwise a short error.
-    public static func upload(_ item: Item, syncKey: String) async -> String? {
-        if case .file(let data, _, _) = item, data.count > maxItemBytes { return t("too_big") }
-        // Slashes left as they are: escaped (the default), they add about 2 % to the base64 and a
-        // file just under maxItemBytes would go over the relay's body limit.
-        guard let body = try? JSONSerialization.data(
-            withJSONObject: payload(for: item, slug: newSlug()), options: [.withoutEscapingSlashes]
-        ) else {
-            return "json"
-        }
-        guard let endpoint = shareEndpoint else { return "service not configured" }
-        var req = URLRequest(url: endpoint, timeoutInterval: 30)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(syncKey, forHTTPHeaderField: "X-Kaona-Sync-Key")
-        req.httpBody = body
-        do {
-            let (_, resp) = try await KaonaNetworkGate.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            return (200..<300).contains(code) ? nil : "HTTP \(code)"
-        } catch {
-            return (error as NSError).localizedDescription
-        }
-    }
-
-    // MARK: 15 languages (same texts as Android)
-    public static func t(_ key: String, _ lang: KaonaUILanguage = KaonaL10n.current) -> String {
-        strings[lang.rawValue]?[key] ?? strings["en"]?[key] ?? key
-    }
-
-    public static let stringKeys: [String] = [
-        "desc", "paired", "not_paired", "paste_hint", "pair_btn", "unpair_btn", "pair_ok", "pair_invalid",
-        "pair_confirm", "send_btn", "cancel", "sending", "sent", "failed", "need_pair", "too_big", "nothing",
-    ]
-
-    private static let strings: [String: [String: String]] = [
-        "en": ["desc": "Send what you share from this iPhone to your computers. On the computer, open Kaona Clipboard, turn on the hub and scan the relay QR code with the Camera, then share the link to Kaona Flow (or paste it here).",
-               "paired": "✓ Paired with your computers", "not_paired": "Not paired",
-               "paste_hint": "Pairing link (…/clip#key=…)",
-               "pair_btn": "Pair", "unpair_btn": "Unpair", "pair_ok": "Kaona Clipboard paired",
-               "pair_invalid": "This is not a Kaona Clipboard pairing link",
-               "pair_confirm": "Pair this iPhone with the computer that showed this link? What you send to Kaona Clipboard will then go to it.",
-               "send_btn": "Send to Kaona Clipboard", "cancel": "Cancel", "sending": "Sending…",
-               "sent": "Sent to Kaona Clipboard (%d)", "failed": "Sending failed: %@",
-               "need_pair": "Pair Kaona Clipboard first: Kaona Flow › Settings › Kaona Clipboard.",
-               "too_big": "Too large (max 20 MB)", "nothing": "Nothing to send."],
-        "fr": ["desc": "Envoie vers tes ordinateurs ce que tu partages depuis cet iPhone. Sur l'ordinateur, ouvre Kaona Clipboard, allume le hub et scanne le QR code du relais avec l'Appareil photo, puis partage le lien vers Kaona Flow (ou colle-le ici).",
-               "paired": "✓ Appairé avec tes ordinateurs", "not_paired": "Non appairé",
-               "paste_hint": "Lien d'appairage (…/clip#key=…)",
-               "pair_btn": "Appairer", "unpair_btn": "Désappairer", "pair_ok": "Kaona Clipboard appairé",
-               "pair_invalid": "Ce n'est pas un lien d'appairage Kaona Clipboard",
-               "pair_confirm": "Appairer cet iPhone avec l'ordinateur qui a affiché ce lien ? Ce que tu envoies à Kaona Clipboard ira ensuite vers lui.",
-               "send_btn": "Envoyer à Kaona Clipboard", "cancel": "Annuler", "sending": "Envoi…",
-               "sent": "Envoyé dans Kaona Clipboard (%d)", "failed": "Échec de l'envoi : %@",
-               "need_pair": "Appaire d'abord Kaona Clipboard : Kaona Flow › Réglages › Kaona Clipboard.",
-               "too_big": "Trop lourd (20 Mo max)", "nothing": "Rien à envoyer."],
-        "es": ["desc": "Envía a tus ordenadores lo que compartes desde este iPhone. En el ordenador, abre Kaona Clipboard, activa el hub y escanea el código QR del relé con la Cámara; luego comparte el enlace con Kaona Flow (o pégalo aquí).",
-               "paired": "✓ Vinculado con tus ordenadores", "not_paired": "Sin vincular",
-               "paste_hint": "Enlace de vinculación (…/clip#key=…)",
-               "pair_btn": "Vincular", "unpair_btn": "Desvincular", "pair_ok": "Kaona Clipboard vinculado",
-               "pair_invalid": "No es un enlace de vinculación de Kaona Clipboard",
-               "pair_confirm": "¿Vincular este iPhone con el ordenador que mostró este enlace? Lo que envíes a Kaona Clipboard irá a él.",
-               "send_btn": "Enviar a Kaona Clipboard", "cancel": "Cancelar", "sending": "Enviando…",
-               "sent": "Enviado a Kaona Clipboard (%d)", "failed": "Error al enviar: %@",
-               "need_pair": "Vincula primero Kaona Clipboard: Kaona Flow › Ajustes › Kaona Clipboard.",
-               "too_big": "Demasiado grande (máx. 20 MB)", "nothing": "Nada que enviar."],
-        "de": ["desc": "Sende, was du von diesem iPhone teilst, an deine Computer. Öffne am Computer Kaona Clipboard, schalte den Hub ein und scanne den Relay-QR-Code mit der Kamera; teile den Link dann mit Kaona Flow (oder füge ihn hier ein).",
-               "paired": "✓ Mit deinen Computern gekoppelt", "not_paired": "Nicht gekoppelt",
-               "paste_hint": "Kopplungslink (…/clip#key=…)",
-               "pair_btn": "Koppeln", "unpair_btn": "Entkoppeln", "pair_ok": "Kaona Clipboard gekoppelt",
-               "pair_invalid": "Das ist kein Kaona-Clipboard-Kopplungslink",
-               "pair_confirm": "Dieses iPhone mit dem Computer koppeln, der diesen Link angezeigt hat? Was du an Kaona Clipboard sendest, geht dann dorthin.",
-               "send_btn": "An Kaona Clipboard senden", "cancel": "Abbrechen", "sending": "Wird gesendet…",
-               "sent": "An Kaona Clipboard gesendet (%d)", "failed": "Senden fehlgeschlagen: %@",
-               "need_pair": "Kopple zuerst Kaona Clipboard: Kaona Flow › Einstellungen › Kaona Clipboard.",
-               "too_big": "Zu groß (max. 20 MB)", "nothing": "Nichts zu senden."],
-        "it": ["desc": "Invia ai tuoi computer ciò che condividi da questo iPhone. Sul computer apri Kaona Clipboard, attiva l'hub e scansiona il codice QR del relay con la Fotocamera, poi condividi il link con Kaona Flow (o incollalo qui).",
-               "paired": "✓ Associato ai tuoi computer", "not_paired": "Non associato",
-               "paste_hint": "Link di associazione (…/clip#key=…)",
-               "pair_btn": "Associa", "unpair_btn": "Dissocia", "pair_ok": "Kaona Clipboard associato",
-               "pair_invalid": "Non è un link di associazione di Kaona Clipboard",
-               "pair_confirm": "Associare questo iPhone al computer che ha mostrato questo link? Ciò che invii a Kaona Clipboard andrà lì.",
-               "send_btn": "Invia a Kaona Clipboard", "cancel": "Annulla", "sending": "Invio…",
-               "sent": "Inviato a Kaona Clipboard (%d)", "failed": "Invio non riuscito: %@",
-               "need_pair": "Associa prima Kaona Clipboard: Kaona Flow › Impostazioni › Kaona Clipboard.",
-               "too_big": "Troppo grande (max 20 MB)", "nothing": "Niente da inviare."],
-        "pt": ["desc": "Envia para os teus computadores o que partilhas a partir deste iPhone. No computador, abre o Kaona Clipboard, liga o hub e lê o código QR do relé com a Câmara; depois partilha a ligação com o Kaona Flow (ou cola-a aqui).",
-               "paired": "✓ Emparelhado com os teus computadores", "not_paired": "Não emparelhado",
-               "paste_hint": "Ligação de emparelhamento (…/clip#key=…)",
-               "pair_btn": "Emparelhar", "unpair_btn": "Desemparelhar", "pair_ok": "Kaona Clipboard emparelhado",
-               "pair_invalid": "Não é uma ligação de emparelhamento do Kaona Clipboard",
-               "pair_confirm": "Emparelhar este iPhone com o computador que mostrou esta ligação? O que enviares para o Kaona Clipboard irá para ele.",
-               "send_btn": "Enviar para o Kaona Clipboard", "cancel": "Cancelar", "sending": "A enviar…",
-               "sent": "Enviado para o Kaona Clipboard (%d)", "failed": "Falha no envio: %@",
-               "need_pair": "Emparelha primeiro o Kaona Clipboard: Kaona Flow › Definições › Kaona Clipboard.",
-               "too_big": "Demasiado grande (máx. 20 MB)", "nothing": "Nada para enviar."],
-        "nl": ["desc": "Stuur wat je vanaf deze iPhone deelt naar je computers. Open op de computer Kaona Clipboard, zet de hub aan en scan de relay-QR-code met de Camera; deel de link daarna met Kaona Flow (of plak hem hier).",
-               "paired": "✓ Gekoppeld met je computers", "not_paired": "Niet gekoppeld",
-               "paste_hint": "Koppelingslink (…/clip#key=…)",
-               "pair_btn": "Koppelen", "unpair_btn": "Ontkoppelen", "pair_ok": "Kaona Clipboard gekoppeld",
-               "pair_invalid": "Dit is geen Kaona Clipboard-koppelingslink",
-               "pair_confirm": "Deze iPhone koppelen met de computer die deze link toonde? Wat je naar Kaona Clipboard stuurt, gaat dan daarheen.",
-               "send_btn": "Naar Kaona Clipboard sturen", "cancel": "Annuleren", "sending": "Versturen…",
-               "sent": "Verstuurd naar Kaona Clipboard (%d)", "failed": "Versturen mislukt: %@",
-               "need_pair": "Koppel eerst Kaona Clipboard: Kaona Flow › Instellingen › Kaona Clipboard.",
-               "too_big": "Te groot (max. 20 MB)", "nothing": "Niets te versturen."],
-        "pl": ["desc": "Wysyłaj na swoje komputery to, co udostępniasz z tego iPhone'a. Na komputerze otwórz Kaona Clipboard, włącz hub i zeskanuj Aparatem kod QR przekaźnika, a potem udostępnij link do Kaona Flow (lub wklej go tutaj).",
-               "paired": "✓ Sparowano z twoimi komputerami", "not_paired": "Nie sparowano",
-               "paste_hint": "Link parowania (…/clip#key=…)",
-               "pair_btn": "Sparuj", "unpair_btn": "Rozłącz", "pair_ok": "Kaona Clipboard sparowany",
-               "pair_invalid": "To nie jest link parowania Kaona Clipboard",
-               "pair_confirm": "Sparować tego iPhone'a z komputerem, który pokazał ten link? To, co wyślesz do Kaona Clipboard, trafi do niego.",
-               "send_btn": "Wyślij do Kaona Clipboard", "cancel": "Anuluj", "sending": "Wysyłanie…",
-               "sent": "Wysłano do Kaona Clipboard (%d)", "failed": "Wysyłanie nie powiodło się: %@",
-               "need_pair": "Najpierw sparuj Kaona Clipboard: Kaona Flow › Ustawienia › Kaona Clipboard.",
-               "too_big": "Za duży (maks. 20 MB)", "nothing": "Nic do wysłania."],
-        "tr": ["desc": "Bu iPhone'dan paylaştıklarını bilgisayarlarına gönder. Bilgisayarda Kaona Clipboard'u aç, hub'ı aç ve röle QR kodunu Kamera ile tara; ardından bağlantıyı Kaona Flow ile paylaş (ya da buraya yapıştır).",
-               "paired": "✓ Bilgisayarlarınla eşlendi", "not_paired": "Eşlenmedi",
-               "paste_hint": "Eşleme bağlantısı (…/clip#key=…)",
-               "pair_btn": "Eşle", "unpair_btn": "Eşlemeyi kaldır", "pair_ok": "Kaona Clipboard eşlendi",
-               "pair_invalid": "Bu bir Kaona Clipboard eşleme bağlantısı değil",
-               "pair_confirm": "Bu iPhone, bu bağlantıyı gösteren bilgisayarla eşlensin mi? Kaona Clipboard'a gönderdiklerin oraya gider.",
-               "send_btn": "Kaona Clipboard'a gönder", "cancel": "İptal", "sending": "Gönderiliyor…",
-               "sent": "Kaona Clipboard'a gönderildi (%d)", "failed": "Gönderilemedi: %@",
-               "need_pair": "Önce Kaona Clipboard'u eşle: Kaona Flow › Ayarlar › Kaona Clipboard.",
-               "too_big": "Çok büyük (en fazla 20 MB)", "nothing": "Gönderilecek bir şey yok."],
-        "ru": ["desc": "Отправляйте на свои компьютеры то, чем делитесь с этого iPhone. На компьютере откройте Kaona Clipboard, включите хаб и отсканируйте Камерой QR-код ретранслятора, затем поделитесь ссылкой с Kaona Flow (или вставьте её здесь).",
-               "paired": "✓ Связано с вашими компьютерами", "not_paired": "Не связано",
-               "paste_hint": "Ссылка для связывания (…/clip#key=…)",
-               "pair_btn": "Связать", "unpair_btn": "Отвязать", "pair_ok": "Kaona Clipboard связан",
-               "pair_invalid": "Это не ссылка для связывания Kaona Clipboard",
-               "pair_confirm": "Связать этот iPhone с компьютером, показавшим эту ссылку? То, что вы отправите в Kaona Clipboard, попадёт туда.",
-               "send_btn": "Отправить в Kaona Clipboard", "cancel": "Отмена", "sending": "Отправка…",
-               "sent": "Отправлено в Kaona Clipboard (%d)", "failed": "Не удалось отправить: %@",
-               "need_pair": "Сначала свяжите Kaona Clipboard: Kaona Flow › Настройки › Kaona Clipboard.",
-               "too_big": "Слишком большой (макс. 20 МБ)", "nothing": "Нечего отправлять."],
-        "ar": ["desc": "أرسل إلى حواسيبك ما تشاركه من هذا الـ iPhone. على الحاسوب، افتح Kaona Clipboard وشغّل المحور وامسح رمز QR الخاص بالمرحّل بالكاميرا، ثم شارك الرابط مع Kaona Flow (أو الصقه هنا).",
-               "paired": "✓ مقترن بحواسيبك", "not_paired": "غير مقترن",
-               "paste_hint": "رابط الاقتران (…/clip#key=…)",
-               "pair_btn": "اقتران", "unpair_btn": "إلغاء الاقتران", "pair_ok": "تم اقتران Kaona Clipboard",
-               "pair_invalid": "هذا ليس رابط اقتران Kaona Clipboard",
-               "pair_confirm": "هل تريد اقتران هذا الـ iPhone بالحاسوب الذي عرض هذا الرابط؟ ما ترسله إلى Kaona Clipboard سيذهب إليه.",
-               "send_btn": "إرسال إلى Kaona Clipboard", "cancel": "إلغاء", "sending": "جارٍ الإرسال…",
-               "sent": "أُرسل إلى Kaona Clipboard (%d)", "failed": "فشل الإرسال: %@",
-               "need_pair": "اقرن Kaona Clipboard أولًا: Kaona Flow › الإعدادات › Kaona Clipboard.",
-               "too_big": "كبير جدًا (20 ميغابايت كحد أقصى)", "nothing": "لا شيء للإرسال."],
-        "sv": ["desc": "Skicka det du delar från den här iPhonen till dina datorer. Öppna Kaona Clipboard på datorn, slå på hubben och skanna reläets QR-kod med Kameran; dela sedan länken till Kaona Flow (eller klistra in den här).",
-               "paired": "✓ Kopplad till dina datorer", "not_paired": "Inte kopplad",
-               "paste_hint": "Kopplingslänk (…/clip#key=…)",
-               "pair_btn": "Koppla", "unpair_btn": "Koppla från", "pair_ok": "Kaona Clipboard kopplad",
-               "pair_invalid": "Det här är ingen kopplingslänk för Kaona Clipboard",
-               "pair_confirm": "Koppla den här iPhonen till datorn som visade länken? Det du skickar till Kaona Clipboard hamnar då där.",
-               "send_btn": "Skicka till Kaona Clipboard", "cancel": "Avbryt", "sending": "Skickar…",
-               "sent": "Skickat till Kaona Clipboard (%d)", "failed": "Det gick inte att skicka: %@",
-               "need_pair": "Koppla Kaona Clipboard först: Kaona Flow › Inställningar › Kaona Clipboard.",
-               "too_big": "För stor (max 20 MB)", "nothing": "Inget att skicka."],
-        "ja": ["desc": "この iPhone から共有したものをパソコンに送ります。パソコンで Kaona Clipboard を開いてハブをオンにし、リレーの QR コードをカメラで読み取ってから、そのリンクを Kaona Flow に共有します（またはここに貼り付けます）。",
-               "paired": "✓ パソコンとペアリング済み", "not_paired": "未ペアリング",
-               "paste_hint": "ペアリングリンク (…/clip#key=…)",
-               "pair_btn": "ペアリング", "unpair_btn": "ペアリング解除", "pair_ok": "Kaona Clipboard をペアリングしました",
-               "pair_invalid": "Kaona Clipboard のペアリングリンクではありません",
-               "pair_confirm": "このリンクを表示したパソコンとこの iPhone をペアリングしますか？Kaona Clipboard に送ったものはそのパソコンに届きます。",
-               "send_btn": "Kaona Clipboard に送信", "cancel": "キャンセル", "sending": "送信中…",
-               "sent": "Kaona Clipboard に送信しました (%d)", "failed": "送信に失敗しました: %@",
-               "need_pair": "先に Kaona Clipboard をペアリングしてください: Kaona Flow › 設定 › Kaona Clipboard。",
-               "too_big": "大きすぎます (最大 20 MB)", "nothing": "送信するものがありません。"],
-        "ko": ["desc": "이 iPhone에서 공유한 항목을 컴퓨터로 보냅니다. 컴퓨터에서 Kaona Clipboard를 열고 허브를 켠 뒤 카메라로 릴레이 QR 코드를 스캔하고, 그 링크를 Kaona Flow로 공유하세요(또는 여기에 붙여넣기).",
-               "paired": "✓ 컴퓨터와 페어링됨", "not_paired": "페어링되지 않음",
-               "paste_hint": "페어링 링크 (…/clip#key=…)",
-               "pair_btn": "페어링", "unpair_btn": "페어링 해제", "pair_ok": "Kaona Clipboard 페어링됨",
-               "pair_invalid": "Kaona Clipboard 페어링 링크가 아닙니다",
-               "pair_confirm": "이 링크를 표시한 컴퓨터와 이 iPhone을 페어링할까요? Kaona Clipboard로 보낸 항목은 그 컴퓨터로 전송됩니다.",
-               "send_btn": "Kaona Clipboard로 보내기", "cancel": "취소", "sending": "보내는 중…",
-               "sent": "Kaona Clipboard로 보냄 (%d)", "failed": "전송 실패: %@",
-               "need_pair": "먼저 Kaona Clipboard를 페어링하세요: Kaona Flow › 설정 › Kaona Clipboard.",
-               "too_big": "너무 큼 (최대 20MB)", "nothing": "보낼 항목이 없습니다."],
-        "zh": ["desc": "把你从这部 iPhone 分享的内容发送到你的电脑。在电脑上打开 Kaona Clipboard，开启中心，用相机扫描中继二维码，然后把链接分享给 Kaona Flow（或粘贴到这里）。",
-               "paired": "✓ 已与你的电脑配对", "not_paired": "未配对",
-               "paste_hint": "配对链接 (…/clip#key=…)",
-               "pair_btn": "配对", "unpair_btn": "取消配对", "pair_ok": "Kaona Clipboard 已配对",
-               "pair_invalid": "这不是 Kaona Clipboard 配对链接",
-               "pair_confirm": "要将这部 iPhone 与显示此链接的电脑配对吗？之后你发送到 Kaona Clipboard 的内容会进入那台电脑。",
-               "send_btn": "发送到 Kaona Clipboard", "cancel": "取消", "sending": "正在发送…",
-               "sent": "已发送到 Kaona Clipboard (%d)", "failed": "发送失败：%@",
-               "need_pair": "请先配对 Kaona Clipboard：Kaona Flow › 设置 › Kaona Clipboard。",
-               "too_big": "太大（最大 20 MB）", "nothing": "没有可发送的内容。"],
-    ]
-
-    /// True when every language carries every key (checked by the compile test on the Mac).
-    public static var allLanguagesComplete: Bool {
-        KaonaUILanguage.allCases.allSatisfy { lang in
-            stringKeys.allSatisfy { strings[lang.rawValue]?[$0] != nil }
-        }
-    }
-}
-
-// MARK: - Un nouvel appairage nomme l'ancienne et la nouvelle clé
-//
-// Empreinte courte d'une clé : les 8 premiers caractères hexadécimaux de son SHA-256, « ABCD-1234 ».
-// L'ordinateur (clipboard-hub.cjs, syncKeyFingerprint) et Android (KaonaClipboardPairingPrompt.kt)
-// affichent la même, jamais la clé elle-même. Vecteur : "0123456789abcdef0123456789abcdef" → "3EB1-BD43".
-extension KaonaClipboardRelay {
-    public static func fingerprint(of key: String) -> String {
-        let hex = SHA256.hash(data: Data(key.utf8)).prefix(4).map { String(format: "%02X", $0) }.joined()
-        return "\(hex.prefix(4))-\(hex.suffix(4))"
-    }
-
-    /// Texte de confirmation avant d'enregistrer `newKey`, que le lien soit partagé ou collé.
-    public static func pairingConfirmText(forNewKey newKey: String, _ lang: KaonaUILanguage = KaonaL10n.current) -> String {
-        let table = pairingStrings[lang.rawValue] ?? pairingStrings["en"] ?? [:]
-        let newFp = fingerprint(of: newKey)
-        if let oldKey = syncKey, oldKey != newKey {
-            return (table["replace"] ?? "")
-                .replacingOccurrences(of: "{old}", with: fingerprint(of: oldKey))
-                .replacingOccurrences(of: "{new}", with: newFp)
-        }
-        return t("pair_confirm", lang) + "\n\n" + (table["key"] ?? "").replacingOccurrences(of: "{new}", with: newFp)
-    }
-
-    /// True when every language carries both keys (to check with `allLanguagesComplete` on the Mac).
-    public static var pairingStringsComplete: Bool {
-        KaonaUILanguage.allCases.allSatisfy { lang in
-            ["replace", "key"].allSatisfy { pairingStrings[lang.rawValue]?[$0] != nil }
-        }
-    }
-
-    private static let pairingStrings: [String: [String: String]] = [
-        "en": ["replace": "Already paired with key {old}. Replace it with key {new}? The computer that showed the old key will no longer receive what you share.",
-               "key": "Key {new} (check that the computer shows the same fingerprint)."],
-        "fr": ["replace": "Déjà appairé avec la clé {old}. La remplacer par la clé {new} ? L'ordinateur de l'ancienne clé ne recevra plus ce que tu partages.",
-               "key": "Clé {new} (vérifie que l'ordinateur affiche la même empreinte)."],
-        "es": ["replace": "Ya vinculado con la clave {old}. ¿Sustituirla por la clave {new}? El ordenador de la clave anterior dejará de recibir lo que compartas.",
-               "key": "Clave {new} (comprueba que el ordenador muestre la misma huella)."],
-        "de": ["replace": "Bereits mit Schlüssel {old} gekoppelt. Durch Schlüssel {new} ersetzen? Der Computer mit dem alten Schlüssel erhält dann nicht mehr, was du teilst.",
-               "key": "Schlüssel {new} (prüfe, ob der Computer denselben Fingerabdruck zeigt)."],
-        "it": ["replace": "Già associato alla chiave {old}. Sostituirla con la chiave {new}? Il computer della vecchia chiave non riceverà più ciò che condividi.",
-               "key": "Chiave {new} (verifica che il computer mostri la stessa impronta)."],
-        "pt": ["replace": "Já emparelhado com a chave {old}. Substituí-la pela chave {new}? O computador da chave antiga deixará de receber o que partilhas.",
-               "key": "Chave {new} (confirma que o computador mostra a mesma impressão digital)."],
-        "nl": ["replace": "Al gekoppeld met sleutel {old}. Vervangen door sleutel {new}? De computer van de oude sleutel ontvangt dan niet meer wat je deelt.",
-               "key": "Sleutel {new} (controleer of de computer dezelfde vingerafdruk toont)."],
-        "pl": ["replace": "Już sparowano z kluczem {old}. Zastąpić go kluczem {new}? Komputer ze starym kluczem nie będzie już otrzymywał tego, co udostępniasz.",
-               "key": "Klucz {new} (sprawdź, czy komputer pokazuje ten sam odcisk)."],
-        "tr": ["replace": "Zaten {old} anahtarıyla eşlendi. {new} anahtarıyla değiştirilsin mi? Eski anahtarın bilgisayarı paylaştıklarını artık almaz.",
-               "key": "Anahtar {new} (bilgisayarın aynı parmak izini gösterdiğini kontrol et)."],
-        "ru": ["replace": "Уже связано с ключом {old}. Заменить его ключом {new}? Компьютер со старым ключом больше не будет получать то, чем вы делитесь.",
-               "key": "Ключ {new} (проверьте, что компьютер показывает тот же отпечаток)."],
-        "ar": ["replace": "مقترن بالفعل بالمفتاح {old}. هل تريد استبداله بالمفتاح {new}؟ لن يتلقى الحاسوب صاحب المفتاح القديم ما تشاركه بعد الآن.",
-               "key": "المفتاح {new} (تحقّق من أن الحاسوب يعرض البصمة نفسها)."],
-        "sv": ["replace": "Redan parkopplad med nyckeln {old}. Ersätta den med nyckeln {new}? Datorn med den gamla nyckeln får inte längre det du delar.",
-               "key": "Nyckel {new} (kontrollera att datorn visar samma fingeravtryck)."],
-        "ja": ["replace": "すでにキー {old} とペアリングされています。キー {new} に置き換えますか？古いキーのコンピューターは、共有したものを受け取らなくなります。",
-               "key": "キー {new}（コンピューターに同じフィンガープリントが表示されているか確認してください）"],
-        "ko": ["replace": "이미 키 {old}(으)로 페어링되어 있습니다. 키 {new}(으)로 바꿀까요? 이전 키의 컴퓨터는 더 이상 공유한 항목을 받지 않습니다.",
-               "key": "키 {new} (컴퓨터에 같은 지문이 표시되는지 확인하세요)."],
-        "zh": ["replace": "已与密钥 {old} 配对。要替换为密钥 {new} 吗？旧密钥对应的电脑将不再收到你分享的内容。",
-               "key": "密钥 {new}（请确认电脑显示的指纹相同）。"],
-    ]
 }

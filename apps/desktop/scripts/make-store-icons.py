@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Microsoft Store (MSIX / appx) tile and logo assets for Kaona Flow.
+"""Microsoft Store (MSIX / appx) tile and logo assets for Kaolu Voice.
 
-Writes build/appx/*.png from the Kaona Flow orb (electron/icon.png, 512 x 512).
+Writes build/appx/*.png from the Kaolu Voice orb (electron/icon.png, 512 x 512).
 electron-builder copies every file of build/appx into the package's assets folder; the
 .scale-200 variants are picked by Windows on high-DPI screens (MRT naming).
 
@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-MASTER = ROOT / "electron" / "icon.png"  # the 512 x 512 Kaona Flow orb
+MASTER = ROOT / "electron" / "icon.png"  # the 512 x 512 Kaolu Voice orb
 OUT = ROOT / "build" / "appx"
 
 ASSETS = {

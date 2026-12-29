@@ -36,12 +36,15 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import fr.lucasmoreau.kaonaspeech.KaonaDictationRule.Next
+import fr.lucasmoreau.kaonaspeech.KaonaDictationRule.State
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Kaona Flow Draggable Floating Overlay Dictation Bubble (Kaona Flow).
+ * Kaolu Voice Draggable Floating Overlay Dictation Bubble (Kaolu Voice).
  *
  * Uses TYPE_APPLICATION_OVERLAY with FLAG_NOT_FOCUSABLE so tapping the floating Orb NEVER
  * closes the user's software keyboard or steals focus from WhatsApp, Slack, Discord, Messages, or Chrome.
@@ -85,6 +88,20 @@ class KaonaOverlayBubbleService : Service() {
             }
         }
 
+        /** The focus moved in the app in front. */
+        fun onFocusMoved() {
+            activeInstance?.mainHandler?.post {
+                activeInstance?.stopInPasswordField()
+            }
+        }
+
+        /** The keyboard left its field during a dictation: what was said before waits. */
+        fun onDictationKept() {
+            activeInstance?.mainHandler?.post {
+                activeInstance?.let { if (it.mode == BubbleMode.EXPANDED_LISTENING) it.showStoppedByKeyboard() }
+            }
+        }
+
         fun showAutoLearnSuggestion(orig: String, corr: String) {
             activeInstance?.mainHandler?.post {
                 activeInstance?.presentAutoLearnToast(orig, corr)
@@ -113,13 +130,13 @@ class KaonaOverlayBubbleService : Service() {
     private lateinit var timerLabel: TextView
     private lateinit var waveformView: WaveformBarsView
     private lateinit var statusText: TextView
-    private lateinit var stopInjectBtn: TextView
-    private lateinit var cancelDictBtn: TextView
+    private lateinit var stopInjectBtn: KaonaUi.IconLabelButton
+    private lateinit var cancelDictBtn: FrameLayout
 
     private lateinit var autoLearnBar: LinearLayout
     private lateinit var autoLearnText: TextView
     private lateinit var autoLearnAddBtn: TextView
-    private lateinit var autoLearnDismissBtn: TextView
+    private lateinit var autoLearnDismissBtn: FrameLayout
 
     private var mode: BubbleMode = BubbleMode.COLLAPSED_IDLE
     private var snapRight: Boolean = true
@@ -162,6 +179,11 @@ class KaonaOverlayBubbleService : Service() {
         }
     }
 
+    /** The keyboard sent again, or took away, the dictation offered here. */
+    private val keptListener: () -> Unit = {
+        if (offersAgain() && !KaonaSpeechEngine.hasKeptDictation) transitionToMode(BubbleMode.COLLAPSED_IDLE)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -183,6 +205,7 @@ class KaonaOverlayBubbleService : Service() {
 
         KaonaConfigStore.registerConfigListener(configListener)
         KaonaI18n.registerListener(localeListener)
+        KaonaSpeechEngine.registerKeptListener(keptListener)
         KaonaConfigStore.notifyListeners()
     }
 
@@ -213,6 +236,7 @@ class KaonaOverlayBubbleService : Service() {
         KaonaSpeechEngine.cancelRecording()
         KaonaConfigStore.unregisterConfigListener(configListener)
         KaonaI18n.unregisterListener(localeListener)
+        KaonaSpeechEngine.unregisterKeptListener(keptListener)
         rootOverlayContainer?.let { view ->
             try {
                 windowManager?.removeView(view)
@@ -268,13 +292,12 @@ class KaonaOverlayBubbleService : Service() {
         attachDragAndTapGesture(collapsedOrbCard)
         wrapper.addView(collapsedOrbCard)
 
-        // 2. Expanded Live Dictation Capsule (Kaona Flow)
+        // 2. Expanded Live Dictation Capsule (Kaolu Voice)
         expandedCapsule = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding(dp(14), dp(11), dp(14), dp(11))
             elevation = dp(12).toFloat()
-            minimumWidth = dp(288)
         }
 
         // Top header inside Expanded Capsule: Orb + Target App Chip + Timer
@@ -291,7 +314,7 @@ class KaonaOverlayBubbleService : Service() {
 
         targetAppChip = TextView(this).apply {
             text = KaonaAccessibilityInjectorService.currentTargetAppLabel
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             setPadding(dp(8), dp(2), dp(8), dp(2))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -308,13 +331,13 @@ class KaonaOverlayBubbleService : Service() {
 
         timerLabel = TextView(this).apply {
             text = "0:00"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             paint.isFakeBoldText = true
         }
         topBar.addView(timerLabel)
         expandedCapsule.addView(topBar)
 
-        // Middle: Live 16-Bar Waveform + Status + Tactile Stop (■) & Cancel (✕)
+        // Middle: Live 16-Bar Waveform + Status + Tactile Stop & Cancel
         val liveRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -331,60 +354,56 @@ class KaonaOverlayBubbleService : Service() {
             }
         )
 
-        stopInjectBtn = TextView(this).apply {
-            text = "■"
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            paint.isFakeBoldText = true
+        stopInjectBtn = KaonaUi.IconLabelButton(this).apply {
+            show(R.drawable.ic_stop_subtle, null, KaonaI18n.t(this@KaonaOverlayBubbleService, "test_stop_btn"))
             setOnClickListener {
                 performTactileTick(it)
-                finishAndInjectDictation()
+                if (mode == BubbleMode.EXPANDED_RESULT) sendDictationAgain() else finishAndInjectDictation()
             }
         }
-        liveRow.addView(stopInjectBtn, LinearLayout.LayoutParams(dp(36), dp(34)).apply {
-            marginEnd = dp(6)
+        liveRow.addView(stopInjectBtn, LinearLayout.LayoutParams(dp(KaonaUi.CHIP), dp(KaonaUi.CHIP)).apply {
+            marginEnd = dp(8)
         })
 
-        cancelDictBtn = TextView(this).apply {
-            text = "✕"
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setOnClickListener {
-                performTactileTick(it)
-                abortLiveDictation()
-            }
+        cancelDictBtn = KaonaUi.iconButton(
+            this, R.drawable.ic_close_subtle, KaonaUi.SOFT, KaonaI18n.t(this, "common_cancel"), 18
+        ) {
+            performTactileTick(it)
+            abortLiveDictation()
         }
-        liveRow.addView(cancelDictBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
+        liveRow.addView(cancelDictBtn, LinearLayout.LayoutParams(dp(KaonaUi.CHIP), dp(KaonaUi.CHIP)))
         expandedCapsule.addView(liveRow)
 
         statusText = TextView(this).apply {
             text = KaonaI18n.t(this@KaonaOverlayBubbleService, "listening")
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            maxLines = 2
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
+            maxLines = 5
             ellipsize = TextUtils.TruncateAt.END
         }
         expandedCapsule.addView(statusText)
         attachCapsuleDragGesture(topBar)
-        wrapper.addView(expandedCapsule)
+        wrapper.addView(expandedCapsule, LinearLayout.LayoutParams(capsuleWidth(), LinearLayout.LayoutParams.WRAP_CONTENT))
 
         // 3. Post-Dictation Auto-Learn Toast Pill (12s)
         autoLearnBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            setPadding(dp(12), dp(8), dp(10), dp(8))
+            setPadding(dp(14), dp(6), dp(6), dp(6))
             elevation = dp(10).toFloat()
         }
         autoLearnText = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.MIDDLE
         }
         autoLearnAddBtn = TextView(this).apply {
             text = KaonaI18n.t(this@KaonaOverlayBubbleService, "add_dict_short")
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, KaonaUi.SMALL)
             paint.isFakeBoldText = true
-            setPadding(dp(10), dp(5), dp(10), dp(5))
+            gravity = Gravity.CENTER
+            minHeight = dp(KaonaUi.CHIP)
+            setPadding(dp(14), 0, dp(14), 0)
             setOnClickListener {
                 performTactileTick(it)
                 val cand = pendingAutoLearn ?: return@setOnClickListener
@@ -395,20 +414,17 @@ class KaonaOverlayBubbleService : Service() {
                     cand.first,
                     cand.second
                 )
-                autoLearnText.text = "✓ ${cand.second}"
+                autoLearnText.text = KaonaI18n.t(this@KaonaOverlayBubbleService, "word_added").replace("%s", cand.second)
                 autoLearnAddBtn.visibility = View.GONE
                 mainHandler.postDelayed(hideAutoLearnRunnable, 1400L)
             }
         }
-        autoLearnDismissBtn = TextView(this).apply {
-            text = "✕"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(8), dp(4), dp(6), dp(4))
-            setOnClickListener {
-                pendingAutoLearn?.let { KaonaSpeechEngine.dismissAutoLearnCandidate(it.first) }
-                mainHandler.removeCallbacks(hideAutoLearnRunnable)
-                hideAutoLearnRunnable.run()
-            }
+        autoLearnDismissBtn = KaonaUi.iconButton(
+            this, R.drawable.ic_close_subtle, KaonaUi.SOFT, KaonaI18n.t(this, "common_ignore")
+        ) {
+            pendingAutoLearn?.let { KaonaSpeechEngine.dismissAutoLearnCandidate(it.first) }
+            mainHandler.removeCallbacks(hideAutoLearnRunnable)
+            hideAutoLearnRunnable.run()
         }
         autoLearnBar.addView(autoLearnText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginEnd = dp(8)
@@ -417,11 +433,11 @@ class KaonaOverlayBubbleService : Service() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { marginEnd = dp(4) })
-        autoLearnBar.addView(autoLearnDismissBtn)
+        autoLearnBar.addView(autoLearnDismissBtn, LinearLayout.LayoutParams(dp(KaonaUi.CHIP), dp(KaonaUi.CHIP)))
 
         wrapper.addView(
             autoLearnBar,
-            LinearLayout.LayoutParams(dp(276), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            LinearLayout.LayoutParams(capsuleWidth(), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(6)
             }
         )
@@ -559,12 +575,23 @@ class KaonaOverlayBubbleService : Service() {
     }
 
     private fun beginLiveDictation() {
+        if (KaonaAccessibilityInjectorService.isFocusedFieldPassword()) {
+            timerLabel.text = "0:00"
+            showPasswordField()
+            return
+        }
+        if (!mayListen()) {
+            timerLabel.text = "0:00"
+            showNeedsAccessibility()
+            return
+        }
         mainHandler.removeCallbacks(collapseAfterResultRunnable)
         val targetLabel = KaonaAccessibilityInjectorService.currentTargetAppLabel
         updateTargetAppLabel(targetLabel)
         recordingStartEpochMs = System.currentTimeMillis()
         timerLabel.text = "0:00"
         statusText.text = KaonaI18n.t(this, "listening")
+        labelMainButton(sendAgain = false)
         stopInjectBtn.visibility = View.VISIBLE
         cancelDictBtn.visibility = View.VISIBLE
         waveformView.setProcessingState(false)
@@ -581,10 +608,8 @@ class KaonaOverlayBubbleService : Service() {
                 }
             },
             onError = { errMsg ->
-                statusText.text = errMsg
-                stopInjectBtn.visibility = View.GONE
-                transitionToMode(BubbleMode.EXPANDED_RESULT)
-                mainHandler.postDelayed(collapseAfterResultRunnable, 2400L)
+                showNotListening(errMsg)
+                cancelDictBtn.visibility = View.VISIBLE
             }
         )
 
@@ -594,54 +619,171 @@ class KaonaOverlayBubbleService : Service() {
         }
     }
 
-    private fun finishAndInjectDictation() {
-        if (mode != BubbleMode.EXPANDED_LISTENING) return
-        mainHandler.removeCallbacks(timerRunnable)
+    /** The main button stops the dictation, or sends again the one no engine received. */
+    private fun labelMainButton(sendAgain: Boolean) {
+        stopInjectBtn.show(
+            iconRes = if (sendAgain) null else R.drawable.ic_stop_subtle,
+            text = if (sendAgain) KaonaI18n.t(this, "send_again") else null,
+            description = KaonaI18n.t(this, if (sendAgain) "send_again" else "test_stop_btn")
+        )
+        stopInjectBtn.setPadding(if (sendAgain) dp(14) else 0, 0, if (sendAgain) dp(14) else 0, 0)
+        stopInjectBtn.layoutParams = stopInjectBtn.layoutParams.apply {
+            width = if (sendAgain) LinearLayout.LayoutParams.WRAP_CONTENT else dp(KaonaUi.CHIP)
+        }
+    }
+
+    private fun showTranscribing() {
+        mainHandler.removeCallbacks(collapseAfterResultRunnable)
         transitionToMode(BubbleMode.EXPANDED_TRANSCRIBING)
         statusText.text = KaonaI18n.t(this, "transcribing")
         stopInjectBtn.visibility = View.GONE
         waveformView.setProcessingState(true)
+    }
+
+    /** The bubble dictates for whatever field is in front, never for a password field. */
+    private fun next(state: State): Next = KaonaDictationRule.next(
+        state, madeInPassword = false, sameField = true,
+        inPassword = KaonaAccessibilityInjectorService.isFocusedFieldPassword()
+    )
+
+    private fun sendDictationAgain() {
+        if (!KaonaSpeechEngine.hasKeptDictation) return
+        if (next(State.KEPT) != Next.WRITE) {
+            showPasswordField()
+            return
+        }
+        showTranscribing()
+        cancelDictBtn.visibility = View.GONE
+        KaonaSpeechEngine.sendAgain(this) { outcome -> showOutcome(outcome, State.KEPT) }
+    }
+
+    /** The bubble neither listens nor writes in a password field: the keyboard does. */
+    private fun showPasswordField() = showNotListening(KaonaI18n.t(this, "bubble_password"))
+
+    private fun mayListen(): Boolean = KaonaDictationRule.bubbleListens(
+        seesFields = KaonaAccessibilityInjectorService.seesFields,
+        onlineAi = KaonaSpeechEngine.mayUseOnlineAi(this)
+    )
+
+    private fun showNeedsAccessibility() = showNotListening(KaonaI18n.t(this, "bubble_needs_a11y"))
+
+    private fun showStoppedByKeyboard() {
+        when {
+            KaonaAccessibilityInjectorService.isFocusedFieldPassword() -> showPasswordField()
+            KaonaSpeechEngine.hasKeptDictation -> showNotListening(KaonaI18n.t(this, "dictation_kept"))
+            else -> transitionToMode(BubbleMode.COLLAPSED_IDLE)
+        }
+    }
+
+    private fun offersAgain(): Boolean =
+        mode == BubbleMode.EXPANDED_RESULT && stopInjectBtn.visibility == View.VISIBLE
+
+    /** Why the bubble does not listen. A dictation that waits is offered with it. */
+    private fun showNotListening(reason: String) {
+        mainHandler.removeCallbacks(timerRunnable)
+        mainHandler.removeCallbacks(collapseAfterResultRunnable)
+        waveformView.setProcessingState(false)
+        waveformView.resetIdle()
+        transitionToMode(BubbleMode.EXPANDED_RESULT)
+        val kept = KaonaSpeechEngine.hasKeptDictation
+        explain(reason, kept)
+        if (!kept) mainHandler.postDelayed(collapseAfterResultRunnable, 6000L)
+    }
+
+    /** The focus went to a password field during a dictation: what was said before waits. */
+    private fun stopInPasswordField() {
+        if (mode != BubbleMode.EXPANDED_LISTENING || next(State.UNDER_WAY) != Next.KEEP) return
+        KaonaSpeechEngine.keepRecording(this) {
+            if (mode == BubbleMode.EXPANDED_RESULT && KaonaSpeechEngine.hasKeptDictation) showPasswordField()
+        }
+        showPasswordField()
+    }
+
+    /** [kept]: the dictation waits, with « Send again ». */
+    private fun explain(reason: String, kept: Boolean) {
+        val waits = KaonaI18n.t(this, "dictation_kept")
+        statusText.text = if (kept && reason != waits) "$reason $waits" else reason
+        labelMainButton(sendAgain = kept)
+        stopInjectBtn.visibility = if (kept) View.VISIBLE else View.GONE
+        cancelDictBtn.visibility = if (kept) View.VISIBLE else View.GONE
+    }
+
+    private fun finishAndInjectDictation() {
+        if (mode != BubbleMode.EXPANDED_LISTENING) return
+        val inPassword = KaonaAccessibilityInjectorService.isFocusedFieldPassword()
+        // A password field that the bubble did not see open: what was said since may be the password.
+        if (KaonaDictationRule.next(State.UNDER_WAY, inPassword, sameField = !inPassword, inPassword) == Next.FORGET) {
+            KaonaSpeechEngine.cancelRecording()
+            showPasswordField()
+            return
+        }
+        // The service stopped during the dictation: a password field may have opened since.
+        if (!mayListen()) {
+            KaonaSpeechEngine.cancelRecording()
+            showNeedsAccessibility()
+            return
+        }
+        mainHandler.removeCallbacks(timerRunnable)
+        showTranscribing()
 
         val targetApp = KaonaAccessibilityInjectorService.currentTargetAppLabel
         KaonaSpeechEngine.stopAndTranscribe(
             context = this,
-            targetApp = targetApp,
-            saveToHistory = true
-        ) { outcome ->
-            waveformView.setProcessingState(false)
-            transitionToMode(BubbleMode.EXPANDED_RESULT)
-            cancelDictBtn.visibility = View.GONE
+            targetApp = targetApp
+        ) { outcome -> showOutcome(outcome, State.STOPPED) }
+    }
 
-            if (outcome.deliveredToPc) {
-                statusText.text = KaonaI18n.t(this, "sent_to_pc")
-                performTactileTick(expandedCapsule)
-                mainHandler.postDelayed(collapseAfterResultRunnable, 1300L)
-                return@stopAndTranscribe
-            }
+    private fun showOutcome(outcome: KaonaSpeechEngine.TranscriptionOutcome, state: State) {
+        waveformView.setProcessingState(false)
+        transitionToMode(BubbleMode.EXPANDED_RESULT)
+        cancelDictBtn.visibility = View.GONE
 
-            if (outcome.ok && outcome.text.isNotBlank()) {
-                val injectRes = KaonaAccessibilityInjectorService.injectText(this, outcome.text)
-                statusText.text = when (injectRes) {
-                    KaonaAccessibilityInjectorService.InjectResult.INJECTED_DIRECT,
-                    KaonaAccessibilityInjectorService.InjectResult.INJECTED_PASTE ->
-                        "${KaonaI18n.t(this, "injected_ok")} (${outcome.latencyMs} ms)"
-                    KaonaAccessibilityInjectorService.InjectResult.COPIED_CLIPBOARD ->
-                        KaonaI18n.t(this, "copied_clipboard")
-                }
-                performTactileTick(expandedCapsule)
-                mainHandler.postDelayed(collapseAfterResultRunnable, 1350L)
+        if (outcome.deliveredToPc) {
+            statusText.text = KaonaI18n.t(this, "sent_to_pc")
+            performTactileTick(expandedCapsule)
+            mainHandler.postDelayed(collapseAfterResultRunnable, 1300L)
+            return
+        }
+
+        if (outcome.ok && outcome.text.isNotBlank()) {
+            val injectRes = if (next(state) == Next.WRITE) {
+                KaonaAccessibilityInjectorService.injectText(this, outcome.text)
             } else {
-                statusText.text = outcome.errorMessage.ifBlank {
-                    KaonaI18n.t(this, "no_speech")
-                }
-                mainHandler.postDelayed(collapseAfterResultRunnable, 2000L)
+                KaonaAccessibilityInjectorService.InjectResult.PASSWORD_FIELD
             }
+            if (injectRes == KaonaAccessibilityInjectorService.InjectResult.PASSWORD_FIELD) {
+                KaonaSpeechEngine.keepWords(outcome, KaonaAccessibilityInjectorService.currentTargetAppLabel)
+                showPasswordField()
+                return
+            }
+            statusText.text = when (injectRes) {
+                KaonaAccessibilityInjectorService.InjectResult.INJECTED_DIRECT,
+                KaonaAccessibilityInjectorService.InjectResult.INJECTED_PASTE ->
+                    KaonaI18n.t(this, "injected_ok")
+                else -> KaonaI18n.t(this, "copied_clipboard")
+            }
+            performTactileTick(expandedCapsule)
+            mainHandler.postDelayed(collapseAfterResultRunnable, 1350L)
+            return
+        }
+
+        explain(outcome.errorMessage.ifBlank { KaonaI18n.t(this, "no_speech") }, outcome.kept)
+        if (outcome.kept) {
+            // Stays open: the person sends it again, or closes it.
+            waveformView.resetIdle()
+        } else {
+            mainHandler.postDelayed(collapseAfterResultRunnable, 4000L)
         }
     }
 
     private fun abortLiveDictation() {
         mainHandler.removeCallbacks(timerRunnable)
-        KaonaSpeechEngine.cancelRecording()
+        // The cross takes away what the bubble shows: the dictation that waits, or the one under way.
+        if (mode == BubbleMode.EXPANDED_RESULT) {
+            if (offersAgain()) KaonaSpeechEngine.forgetKeptDictation()
+        } else {
+            KaonaSpeechEngine.cancelRecording()
+        }
         waveformView.resetIdle()
         transitionToMode(BubbleMode.COLLAPSED_IDLE)
     }
@@ -664,6 +806,9 @@ class KaonaOverlayBubbleService : Service() {
         refreshWindowPositionForCurrentMode()
     }
 
+    /** The same width whatever the message: a long one goes to the next line. */
+    private fun capsuleWidth(): Int = min(dp(320), resources.displayMetrics.widthPixels - 2 * dp(10))
+
     private fun refreshWindowPositionForCurrentMode() {
         val lp = windowParams ?: return
         val dm = resources.displayMetrics
@@ -672,15 +817,16 @@ class KaonaOverlayBubbleService : Service() {
             val bubbleW = dp(54)
             lp.x = if (snapRight) dm.widthPixels - bubbleW - margin else margin
         } else {
-            val capsuleW = dp(296)
-            lp.x = ((dm.widthPixels - capsuleW) / 2).coerceAtLeast(margin)
+            // The screen may have turned since the last dictation.
+            expandedCapsule.layoutParams = expandedCapsule.layoutParams.apply { width = capsuleWidth() }
+            lp.x = (dm.widthPixels - capsuleWidth()) / 2
         }
         safeUpdateViewLayout()
     }
 
     private fun presentAutoLearnToast(orig: String, corr: String) {
         pendingAutoLearn = orig to corr
-        autoLearnText.text = "📖 $orig → $corr"
+        autoLearnText.text = "$orig → $corr"
         autoLearnAddBtn.text = KaonaI18n.t(this, "add_dict_short")
         autoLearnAddBtn.visibility = View.VISIBLE
         autoLearnBar.visibility = View.VISIBLE
@@ -727,30 +873,30 @@ class KaonaOverlayBubbleService : Service() {
         timerLabel.setTextColor(app.secondaryColorInt)
         statusText.setTextColor(app.textColorSecondary)
 
-        stopInjectBtn.setTextColor(0xFF0B0C10.toInt())
+        stopInjectBtn.setColor(KaonaUi.ON_ACCENT)
         stopInjectBtn.background = GradientDrawable().apply {
-            cornerRadius = dp(17).toFloat()
+            cornerRadius = dp(20).toFloat()
             setColor(app.secondaryColorInt)
         }
 
-        cancelDictBtn.setTextColor(app.textColorPrimary)
+        KaonaUi.tint(cancelDictBtn, app.textColorPrimary)
         cancelDictBtn.background = GradientDrawable().apply {
-            cornerRadius = dp(17).toFloat()
+            cornerRadius = dp(20).toFloat()
             setColor(KaonaConfigStore.withAlpha(app.textColorSecondary, 0.20f))
         }
 
         autoLearnBar.background = KaonaConfigStore.buildBubbleBackground(
             appearance = app,
-            cornerRadiusPx = dp(18).toFloat(),
+            cornerRadiusPx = dp(24).toFloat(),
             isRecording = false
         )
         autoLearnText.setTextColor(app.textColorPrimary)
         autoLearnAddBtn.setTextColor(0xFF0B0C10.toInt())
         autoLearnAddBtn.background = GradientDrawable().apply {
-            cornerRadius = dp(12).toFloat()
+            cornerRadius = dp(20).toFloat()
             setColor(app.secondaryColorInt)
         }
-        autoLearnDismissBtn.setTextColor(app.textColorSecondary)
+        KaonaUi.tint(autoLearnDismissBtn, app.textColorSecondary)
     }
 
     private fun refreshLocalizedStrings() {
@@ -840,9 +986,9 @@ class KaonaOverlayBubbleService : Service() {
         ).build()
 
         val title = if (KaonaConfigStore.isStrictLocalOnly(this)) {
-            "Kaona Flow · ${KaonaI18n.t(this, "strict_local_badge")}"
+            "Kaolu Voice · ${KaonaI18n.t(this, "strict_local_badge")}"
         } else {
-            "Kaona Flow"
+            "Kaolu Voice"
         }
 
         return builder
@@ -957,7 +1103,7 @@ class KaonaOverlayBubbleService : Service() {
                 return
             }
 
-            // 5-bar Kaona Flow emblem inside the idle Orb
+            // 5-bar Kaolu Voice emblem inside the idle Orb
             val span = r * 0.72f
             val step = span / 4f
             val startX = cx - span / 2f

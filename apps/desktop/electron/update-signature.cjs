@@ -1,13 +1,13 @@
-// Ed25519 signature of Kaona Flow updates (macOS, mac-updater.cjs), on top of the SHA-256 of
+// Ed25519 signature of Kaolu Voice updates (macOS, mac-updater.cjs), on top of the SHA-256 of
 // the manifest. Adapted from kaona-wheel/electron/update-signature.cjs; the engine checks the
 // same format in engine/update_signature.py for Windows and Linux.
 //
 // Why: the manifest (version, URL, SHA-256) comes from kaona-api, relayed by
-// Kaona Studio. Whoever controls either server could point every Flow at a
+// Kaolu Suite. Whoever controls either server could point every Flow at a
 // file of their choice with its matching SHA-256. A signature made offline with
 // a private key that never sits on those servers closes that gap.
 //
-// Format (same scheme as Kaona Frame's v2 signatures, scripts/sign-update.mjs):
+// Format (same scheme as Kaolu Lab's v2 signatures, scripts/sign-update.mjs):
 //   <installer>.sig, next to the installer in kaona-api: one line, 128 hex chars,
 //   the Ed25519 signature of
 //     kaona-flow-update:v2:version:<x.y.z>:sha256:<sha-256 hex of the installer>

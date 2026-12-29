@@ -1,8 +1,8 @@
 #!/bin/bash
-# Builds the full Kaona Speech for macOS (Apple Silicon), on a Mac, from a copy of kaona-flow.
+# Builds the full Kaolu Voice for macOS (Apple Silicon), on a Mac, from a copy of kaona-flow.
 # The app carries everything: the dashboard + pill (apps/desktop, Electron), the engine
 # (engine/, run through engine/macos/) and uv. At launch the app installs a new engine build
-# into ~/Library/Application Support/KaonaSpeech/runtime, with its own Python 3.12 and
+# into ~/Library/Application Support/KaoluVoice/runtime, with its own Python 3.12 and
 # Whisper on the Apple GPU (MLX) — so an app update (mac-updater.cjs) updates the engine too.
 #
 #   bash apps/macos/build_full_app.sh             build, install in /Applications, open
@@ -34,7 +34,7 @@ DESK="$ROOT/apps/desktop"
 [ -d "$DESK/node_modules/electron/dist/Electron.app" ] || (cd "$DESK" && node node_modules/electron/install.js)
 
 OUT="$ROOT/apps/macos/build"
-APP="$OUT/Kaona Speech.app"
+APP="$OUT/Kaolu Voice.app"
 rm -rf "$APP"
 mkdir -p "$OUT"
 cp -R "$DESK/node_modules/electron/dist/Electron.app" "$APP"
@@ -95,16 +95,32 @@ else
 fi
 
 PL="$APP/Contents/Info.plist"
-plutil -replace CFBundleName -string "Kaona Speech" "$PL"
-plutil -replace CFBundleDisplayName -string "Kaona Flow" "$PL"
+# The app carries its name (Activity Monitor, permissions). Its four helpers keep the names Electron
+# gives them, in this version and the next ones: a running app starts its relauncher from the
+# "Electron Helper.app" found at its path once the update is in place. Electron derives the names of
+# all four from the first one it finds: never rename only some of them.
+mv "$APP/Contents/MacOS/Electron" "$APP/Contents/MacOS/Kaolu Voice"
+plutil -replace CFBundleExecutable -string "Kaolu Voice" "$PL"
+for KIND in "" " (GPU)" " (Plugin)" " (Renderer)"; do
+  NEW="Electron Helper$KIND"
+  HELPER="$APP/Contents/Frameworks/$NEW.app"
+  [ -x "$HELPER/Contents/MacOS/$NEW" ] || { echo "$NEW absent : build arrêté"; exit 1; }
+  SUFFIX="$(printf '%s' "$KIND" | tr -d ' ()')"
+  plutil -replace CFBundleExecutable -string "$NEW" "$HELPER/Contents/Info.plist"
+  plutil -replace CFBundleName -string "$NEW" "$HELPER/Contents/Info.plist"
+  plutil -replace CFBundleDisplayName -string "$NEW" "$HELPER/Contents/Info.plist"
+  plutil -replace CFBundleIdentifier -string "fr.lucasmoreau.kaonaspeech.mac.helper${SUFFIX:+.$SUFFIX}" "$HELPER/Contents/Info.plist"
+done
+plutil -replace CFBundleName -string "Kaolu Voice" "$PL"
+plutil -replace CFBundleDisplayName -string "Kaolu Voice" "$PL"
 plutil -replace NSHumanReadableCopyright -string "Copyright © 2026 Lucas Moreau (Kaonaya)" "$PL"
 plutil -replace CFBundleIdentifier -string "fr.lucasmoreau.kaonaspeech.mac" "$PL"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$PL"
 plutil -replace CFBundleVersion -string "$VERSION" "$PL"
-plutil -replace NSMicrophoneUsageDescription -string "Kaona Flow utilise le micro pour la dictée vocale, transcrite sur ce Mac." "$PL"
-plutil -replace NSAudioCaptureUsageDescription -string "Kaona Flow peut capter le son système du Mac lors du Mode Conférence afin de transcrire vos interlocuteurs." "$PL"
-plutil -replace NSScreenCaptureUsageDescription -string "Kaona Flow utilise la capture d'écran uniquement pour le mode Vision-Aware (Alt+!) et l'audio système du Mode Conférence." "$PL"
-plutil -replace NSAppleEventsUsageDescription -string "Kaona Flow demande à Événements Système de retirer l'ancien élément d'ouverture « Kaona Speech »." "$PL"
+plutil -replace NSMicrophoneUsageDescription -string "Kaolu Voice utilise le micro pour la dictée vocale, transcrite sur ce Mac." "$PL"
+plutil -replace NSAudioCaptureUsageDescription -string "Kaolu Voice peut capter le son système du Mac lors du Mode Conférence afin de transcrire vos interlocuteurs." "$PL"
+plutil -replace NSScreenCaptureUsageDescription -string "Kaolu Voice utilise la capture d'écran uniquement pour le mode Vision-Aware (Alt+!) et l'audio système du Mode Conférence." "$PL"
+plutil -replace NSAppleEventsUsageDescription -string "Kaolu Voice demande à Événements Système de retirer l'ancien élément d'ouverture de l'app." "$PL"
 
 # Resources/app -> Resources/app.asar, then the Electron fuses (same as Windows and Linux,
 # apps/desktop/scripts/pack-app.mjs) and, on the Mac only, the asar integrity hash in
@@ -131,10 +147,11 @@ stop() {
   sleep 2
   for p in $(pgrep -f "$1"); do kill -9 "$p" 2>/dev/null || true; done
 }
-stop "KaonaSpeechMac"
-stop "Kaona Speech.app/Contents/MacOS/Electron"
+stop "KaoluVoiceMac"
+stop "Kaolu Voice.app/Contents/MacOS/"
+stop "Kaona Speech.app/Contents/MacOS/"
 stop "engine.macos.run"
-rm -rf "/Applications/Kaona Speech.app"
-cp -R "$APP" "/Applications/Kaona Speech.app"
-open "/Applications/Kaona Speech.app"
-echo "✅ /Applications/Kaona Speech.app"
+rm -rf "/Applications/Kaolu Voice.app"
+cp -R "$APP" "/Applications/Kaolu Voice.app"
+open "/Applications/Kaolu Voice.app"
+echo "✅ /Applications/Kaolu Voice.app"

@@ -1,9 +1,8 @@
 'use strict';
 
 // What a share link may carry, checked on the device that sends it and the one that receives it.
-// A port of the share service's own rules (share-worker/src/sniff.ts), so a file refused there is
-// refused here too, whichever way it travels: programs, scripts, web pages, disk images and the
-// other files a double-click runs. scripts/check-share-policy.mjs compares the two lists.
+// Refused, whichever way the file travels: programs, scripts, web pages, disk images and the other
+// files a double-click runs.
 // The check reads the start of the file (its real type), the name, because a script has no magic
 // bytes, and the names inside a zip archive.
 

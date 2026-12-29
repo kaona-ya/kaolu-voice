@@ -11,7 +11,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Kaona ID token at rest, encrypted with an AES-256-GCM key that never leaves the
+ * Kaolu Account token at rest, encrypted with an AES-256-GCM key that never leaves the
  * Android Keystore (the token used to sit in plain SharedPreferences).
  *
  * Stored value: "v1:<base64 iv>:<base64 ciphertext+tag>" in its own prefs file.
@@ -97,6 +97,17 @@ object KaonaSecretStore {
             // commit(): the plain copy is removed only once the sealed one is on disk.
             override fun put(key: String, value: String) { p.edit().putString(key, value).commit() }
             override fun remove(key: String) { p.edit().remove(key).commit() }
+        }
+    }
+
+    /** Deletes the secret of a feature this version no longer has: its preferences, then its Keystore key. */
+    fun forget(context: Context, prefsName: String, keystoreAlias: String) {
+        val app = context.applicationContext
+        if (app.getSharedPreferences(prefsName, Context.MODE_PRIVATE).all.isEmpty()) return
+        app.deleteSharedPreferences(prefsName)
+        try {
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keystoreAlias)
+        } catch (_: Exception) {
         }
     }
 

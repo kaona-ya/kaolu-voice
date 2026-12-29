@@ -56,18 +56,17 @@ export const DEFAULT_PILL_APPEARANCE: PillAppearanceConfig = {
 
 export const PILL_ACCENT_PRESETS: {
   id: string;
-  label: string;
   primary: string;
   secondary: string;
   dual: boolean;
 }[] = [
-  { id: "kaona", label: "Kaona Aurore", primary: "#c4a8ff", secondary: "#8fd3ff", dual: true },
-  { id: "cyber", label: "Néon Cyan & Émeraude", primary: "#38bdf8", secondary: "#34d399", dual: true },
-  { id: "sunset", label: "Ambre & Corail", primary: "#fbbf24", secondary: "#fb7185", dual: true },
-  { id: "orchid", label: "Fuchsia & Violet", primary: "#f472b6", secondary: "#a78bfa", dual: true },
-  { id: "mono_violet", label: "Lavande Pure", primary: "#c4a8ff", secondary: "#c4a8ff", dual: false },
-  { id: "mono_ice", label: "Blanc Cristal", primary: "#e2e8f0", secondary: "#e2e8f0", dual: false },
-  { id: "mono_mint", label: "Menthe Studio", primary: "#68bdb0", secondary: "#68bdb0", dual: false },
+  { id: "kaona", primary: "#c4a8ff", secondary: "#8fd3ff", dual: true },
+  { id: "cyber", primary: "#38bdf8", secondary: "#34d399", dual: true },
+  { id: "sunset", primary: "#fbbf24", secondary: "#fb7185", dual: true },
+  { id: "orchid", primary: "#f472b6", secondary: "#a78bfa", dual: true },
+  { id: "mono_violet", primary: "#c4a8ff", secondary: "#c4a8ff", dual: false },
+  { id: "mono_ice", primary: "#e2e8f0", secondary: "#e2e8f0", dual: false },
+  { id: "mono_mint", primary: "#68bdb0", secondary: "#68bdb0", dual: false },
 ];
 
 export function normalizeHexColor(raw: string | undefined | null, fallback: string): string {

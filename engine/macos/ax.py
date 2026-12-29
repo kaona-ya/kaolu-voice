@@ -1,5 +1,6 @@
 """Frontmost app, focused text field and selection through the macOS Accessibility API."""
 
+import ctypes
 from typing import Any, Dict, List, Optional
 
 from AppKit import NSWorkspace
@@ -87,6 +88,38 @@ def focused_role() -> str:
     return str(_attr(focused_element(), "AXRole") or "")
 
 
+def _is_secure(element: Any) -> bool:
+    return "AXSecureTextField" in (_attr(element, "AXSubrole"), _attr(element, "AXRole"))
+
+
+def secure_input_is_on() -> bool:
+    """macOS turns this on while a password is typed, in browsers too."""
+    try:
+        carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+        carbon.IsSecureEventInputEnabled.restype = ctypes.c_ubyte
+        return bool(carbon.IsSecureEventInputEnabled())
+    except Exception:
+        return False
+
+
+def secure_input_pid() -> int:
+    """The process that turned it on; 0 when macOS does not say."""
+    try:
+        import Quartz
+
+        return int((Quartz.CGSessionCopyCurrentDictionary() or {}).get("kCGSSessionSecureInputPID") or 0)
+    except Exception:
+        return 0
+
+
+def focused_field_is_password() -> bool:
+    """The field says it is secure, or the app in front holds the secure keyboard input.
+    Another app may hold it for hours: that says nothing about the field in front."""
+    if _is_secure(focused_element()):
+        return True
+    return secure_input_is_on() and secure_input_pid() in (0, frontmost_app()["pid"])
+
+
 def _utf16_to_py_index(text: str, utf16_offset: int) -> int:
     """Converts a macOS CFRange UTF-16 code-unit offset into a Python Unicode codepoint index,
     handling emojis and supplementary-plane surrogate pairs accurately."""
@@ -112,9 +145,7 @@ def selection_and_context(max_chars: int = 800) -> Dict[str, Optional[str]]:
     if el is None:
         return out
     # Exclure immédiatement les champs sécurisés / mots de passe (AXSecureTextField)
-    subrole = _attr(el, "AXSubrole")
-    role = _attr(el, "AXRole")
-    if subrole == "AXSecureTextField" or role == "AXSecureTextField":
+    if _is_secure(el):
         return out
     selected = _attr(el, "AXSelectedText")
     if isinstance(selected, str) and selected:
@@ -148,9 +179,7 @@ def visible_texts(pid: int, limit: int = 12) -> List[str]:
     while stack and len(out) < limit and seen < 400:
         el = stack.pop()
         seen += 1
-        subrole = _attr(el, "AXSubrole")
-        role = _attr(el, "AXRole")
-        if subrole == "AXSecureTextField" or role == "AXSecureTextField":
+        if _is_secure(el):
             continue
         for key in ("AXTitle", "AXValue", "AXDescription"):
             v = _attr(el, key)

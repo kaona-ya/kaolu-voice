@@ -53,6 +53,30 @@ def discover_project_roots(extra_roots: Optional[List[str]] = None) -> List[Path
     return out
 
 
+def add_project_names(db: Any, extra_roots: Optional[List[str]] = None) -> int:
+    """Adds to the dictionary the names of the folders found in the project roots. Returns how many were added."""
+    added = 0
+    known = {d["word"].lower() for d in db.list_dictionary()}
+    for root_dir in discover_project_roots(extra_roots)[:4]:
+        try:
+            for sub in root_dir.iterdir():
+                name = sub.name.strip()
+                low = name.lower()
+                if name.startswith((".", "_")) or len(name) < 3 or low in known or not sub.is_dir():
+                    continue
+                db.upsert_dictionary_word(
+                    word=name,
+                    replacement=None,
+                    category="kaona" if "kaona" in low else ("uppwind" if "uppwind" in low else "tech"),
+                    source="workspace_sync",
+                )
+                known.add(low)
+                added += 1
+        except Exception:
+            pass
+    return added
+
+
 SKIP_SCAN_DIRS: Set[str] = {
     "node_modules", ".venv", "venv", ".git", "dist", "build", ".next",
     "__pycache__", "target", ".turbo", ".cache", "coverage", "release",

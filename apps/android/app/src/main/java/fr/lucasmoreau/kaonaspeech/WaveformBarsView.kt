@@ -10,7 +10,7 @@ import kotlin.math.max
 import kotlin.math.sin
 
 /**
- * Real-time 16-bar voice spectrum visualizer for the Kaona Flow Floating Bubble,
+ * Real-time 16-bar voice spectrum visualizer for the Kaolu Voice Floating Bubble,
  * Companion App sandbox, and Voice IME Keyboard.
  */
 class WaveformBarsView(context: Context) : View(context) {

@@ -2,12 +2,15 @@ package fr.lucasmoreau.kaonaspeech
 
 import android.accessibilityservice.AccessibilityService
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -19,13 +22,20 @@ import kotlin.math.min
  * Universal Cursor Text Injector & Post-Dictation Auto-Learn Monitor.
  * Injects dictated text directly into the active input cursor of any Android app
  * (WhatsApp, Discord, Slack, Messages, Chrome, Notes) without switching keyboards.
+ *
+ * What it reads: the name of the app in front, the text of the field dictated into (to insert at
+ * the cursor), and for 45 seconds the changes made in that same field. A field that Android marks
+ * as a password field is neither read nor filled in ([KaonaSensitiveField]).
  */
 class KaonaAccessibilityInjectorService : AccessibilityService() {
 
     enum class InjectResult {
         INJECTED_DIRECT,
         INJECTED_PASTE,
-        COPIED_CLIPBOARD
+        COPIED_CLIPBOARD,
+
+        /** A password field: nothing was written nor copied. */
+        PASSWORD_FIELD
     }
 
     companion object {
@@ -58,6 +68,16 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
             }
         }
 
+        /** Whether the field that would receive a dictation now is a password field. */
+        /** Whether password fields are recognized now. Turned on in the settings is not enough: it must run. */
+        val seesFields: Boolean
+            get() = instance != null
+
+        fun isFocusedFieldPassword(): Boolean {
+            val svc = instance ?: return false
+            return svc.findFocusedEditableNode()?.let { svc.isPasswordField(it) } ?: false
+        }
+
         fun injectText(context: Context, text: String): InjectResult {
             val svc = instance
             if (svc != null) {
@@ -67,12 +87,24 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
             return InjectResult.COPIED_CLIPBOARD
         }
 
+        /** No field is known: the person pastes the text where they want. */
         private fun copyToClipboardOnly(context: Context, text: String) {
             try {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("Kaona Flow", text))
+                cm?.setPrimaryClip(clipOf(text, sensitive = true))
             } catch (_: Exception) {
             }
+        }
+
+        /** [sensitive]: Android 13 and later then hide the text in the clipboard preview; earlier versions have no such mark. */
+        private fun clipOf(text: String, sensitive: Boolean): ClipData {
+            val clip = ClipData.newPlainText("Kaolu Voice", text)
+            if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            return clip
         }
     }
 
@@ -83,6 +115,9 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
     private var lastDictatedText: String = ""
     private var lastDictationTs: Long = 0L
     private var latestObservedFullText: String = ""
+
+    /** The field that received the last dictation: the only one read afterwards. */
+    private var dictatedNode: AccessibilityNodeInfo? = null
 
     private val evalAutoLearnRunnable = Runnable {
         evaluatePostDictationCorrection()
@@ -123,16 +158,20 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
                         KaonaOverlayBubbleService.onTargetAppChanged(currentTargetAppLabel)
                     }
                 }
+                KaonaOverlayBubbleService.onFocusMoved()
             }
 
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
                 if (lastDictatedText.isNotBlank() &&
                     System.currentTimeMillis() - lastDictationTs <= 45_000L &&
-                    pkg != packageName &&
-                    event.isPassword.not() && event.source?.isPassword != true  // jamais un champ mot de passe
+                    pkg != packageName
                 ) {
-                    val srcText = readNodeActualText(event.source)
-                        .ifBlank { event.text?.joinToString(" ").orEmpty() }
+                    val source = event.source
+                    val srcText = if (source != null && source == dictatedNode && !isPasswordField(source)) {
+                        readNodeActualText(source)
+                    } else {
+                        ""
+                    }
                     if (srcText.isNotBlank()) {
                         latestObservedFullText = srcText
                         mainHandler.removeCallbacks(evalAutoLearnRunnable)
@@ -142,6 +181,9 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
             }
         }
     }
+
+    private fun isPasswordField(node: AccessibilityNodeInfo): Boolean =
+        KaonaSensitiveField.isPassword(node.isPassword, node.inputType)
 
     private fun shouldIgnorePackageForTargetBadge(pkg: String): Boolean {
         if (pkg == packageName) return true
@@ -177,6 +219,7 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
 
     /**
      * Injects dictated text into the currently focused input field across interactive windows.
+     * A password field is left as it is, and the clipboard too.
      */
     fun injectTextIntoFocusedField(rawDictation: String): InjectResult {
         val clean = rawDictation.trim()
@@ -188,8 +231,9 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
             return InjectResult.COPIED_CLIPBOARD
         }
 
-        val isPasswordNode = targetNode.isPassword
-        val existing = if (isPasswordNode) "" else readNodeActualText(targetNode)
+        if (isPasswordField(targetNode)) return InjectResult.PASSWORD_FIELD
+
+        val existing = readNodeActualText(targetNode)
         val rawStart = targetNode.textSelectionStart
         val rawEnd = targetNode.textSelectionEnd
         val insertStart: Int
@@ -242,9 +286,7 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
                 targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
             } catch (_: Exception) {
             }
-            if (!isPasswordNode) {
-                armAutoLearnWindow(before.length + (if (needsLeadingSpace) 1 else 0), clean)
-            }
+            armAutoLearnWindow(targetNode, before.length + (if (needsLeadingSpace) 1 else 0), clean)
             return InjectResult.INJECTED_DIRECT
         }
 
@@ -257,7 +299,7 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
         }
 
         try {
-            cm?.setPrimaryClip(ClipData.newPlainText("Kaona Flow", piece))
+            cm?.setPrimaryClip(clipOf(piece, sensitive = false))
         } catch (_: Exception) {
         }
 
@@ -268,7 +310,7 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
         }
 
         if (pasteOk) {
-            armAutoLearnWindow(before.length + (if (needsLeadingSpace) 1 else 0), clean)
+            armAutoLearnWindow(targetNode, before.length + (if (needsLeadingSpace) 1 else 0), clean)
             if (previousClip != null && cm != null) {
                 mainHandler.postDelayed({
                     try {
@@ -282,21 +324,25 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
 
         // Strategy 3: Leave clean text on clipboard so user can paste anywhere
         try {
-            cm?.setPrimaryClip(ClipData.newPlainText("Kaona Flow", clean))
+            cm?.setPrimaryClip(clipOf(clean, sensitive = false))
         } catch (_: Exception) {
         }
         return InjectResult.COPIED_CLIPBOARD
     }
 
+    private val focusedField = KaonaFocusedField<AccessibilityNodeInfo>(
+        children = { node -> (0 until node.childCount).asSequence().mapNotNull { node.getChild(it) } },
+        isEditable = { it.isEditable },
+        isFocused = { it.isFocused },
+        isPassword = { isPasswordField(it) }
+    )
+
+    private fun focusedFieldIn(root: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        focusedField.find(root, root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT))
+
     private fun findFocusedEditableNode(): AccessibilityNodeInfo? {
         // 1. Check active window input focus first
-        rootInActiveWindow?.let { root ->
-            root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focused ->
-                if (focused.isEditable) return focused
-                findEditableDescendant(focused)?.let { return it }
-            }
-            findFocusedEditableInTree(root)?.let { return it }
-        }
+        rootInActiveWindow?.let { root -> focusedFieldIn(root)?.let { return it } }
 
         // 2. Search across interactive windows (e.g. split-screen, floating sheets, dialogs)
         try {
@@ -306,37 +352,11 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
                     // Allow injecting into MainActivity's sandbox EditText when MainActivity is foreground!
                     if (currentForegroundPackage != packageName) continue
                 }
-                root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focused ->
-                    if (focused.isEditable) return focused
-                    findEditableDescendant(focused)?.let { return it }
-                }
-                findFocusedEditableInTree(root)?.let { return it }
+                focusedFieldIn(root)?.let { return it }
             }
         } catch (_: Exception) {
         }
 
-        return null
-    }
-
-    private fun findFocusedEditableInTree(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-        if (node == null) return null
-        if (node.isEditable && node.isFocused) return node
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            val found = findFocusedEditableInTree(child)
-            if (found != null) return found
-        }
-        return null
-    }
-
-    private fun findEditableDescendant(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-        if (node == null) return null
-        if (node.isEditable) return node
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            val found = findEditableDescendant(child)
-            if (found != null) return found
-        }
         return null
     }
 
@@ -356,7 +376,8 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
         }
     }
 
-    private fun armAutoLearnWindow(prefixIndex: Int, dictatedText: String) {
+    private fun armAutoLearnWindow(node: AccessibilityNodeInfo, prefixIndex: Int, dictatedText: String) {
+        dictatedNode = node
         preDictationPrefixLen = prefixIndex.coerceAtLeast(0)
         lastDictatedText = dictatedText
         lastDictationTs = System.currentTimeMillis()
@@ -367,9 +388,7 @@ class KaonaAccessibilityInjectorService : AccessibilityService() {
         if (lastDictatedText.isBlank() || System.currentTimeMillis() - lastDictationTs > 45_000L) {
             return
         }
-        val full = latestObservedFullText.ifBlank {
-            readNodeActualText(findFocusedEditableNode())
-        }
+        val full = latestObservedFullText
         if (full.isBlank()) return
         val start = preDictationPrefixLen.coerceIn(0, full.length)
         val editedRegion = full.substring(start)

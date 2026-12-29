@@ -24,8 +24,8 @@ const FR_TO_EN: Record<string, string> = {
 
   // Dictionary & Snippets
   "Mot propre ou forme mal reconnue (ex: « Kona »)": "Custom word or misheard form (e.g. “Kona”)",
-  "Ex: Kaona Flow, Kona, Synplant…": "E.g. Kaona Flow, Kona, Synplant…",
-  "Remplacement forcé (optionnel, ex: « Kaona »)": "Forced replacement (optional, e.g. “Kaona”)",
+  "Ex: Kaolu Voice, Kona, Synplant…": "E.g. Kaolu Voice, Kona, Synplant…",
+  "Remplacement forcé (optionnel, ex: « Kaolu »)": "Forced replacement (optional, e.g. “Kaolu”)",
   "Laisser vide si déjà bien orthographié": "Leave empty if already spelled properly",
   "Musique & MAO": "Music & Audio",
   "Vidéo & Photo": "Video & Photo",
@@ -66,7 +66,7 @@ const FR_TO_EN: Record<string, string> = {
   "On déplace les deux bulles ensemble": "Drag either bubble to move both",
   "avec correction en direct…": "with live self-correction…",
   "Corrigé": "Corrected",
-  "Kaona Aurore": "Kaona Aurora",
+  "Kaolu Aurore": "Kaolu Aurora",
   "Néon Cyan & Émeraude": "Neon Cyan & Emerald",
   "Ambre & Corail": "Amber & Coral",
   "Fuchsia & Violet": "Fuchsia & Violet",
@@ -112,7 +112,7 @@ const FR_TO_EN: Record<string, string> = {
   "Ex : Code & AI Agents, Messagerie": "E.g. Code & AI Agents, Messaging",
   "Masqué": "Hidden",
   "Aucun nom de logiciel ni profil": "Hide app & style name",
-  "Afficher le logo Kaona": "Show Kaona Logo",
+  "Afficher le logo Kaolu": "Show Kaolu Logo",
   "Afficher le nom de l’application": "Show Target App Name",
   "Afficher le chronomètre": "Show Live Timer",
   "Badge raccourci clavier (veille)": "Show Shortcut Badge (Idle)",

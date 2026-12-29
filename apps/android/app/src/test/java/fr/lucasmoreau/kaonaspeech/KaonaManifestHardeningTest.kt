@@ -74,18 +74,29 @@ class KaonaManifestHardeningTest {
         }
     }
 
+    /** The relay address of the build serves the bug report the user sends, and nothing else. */
     @Test
-    fun playNotesAreShortAndNoLongerWrong() {
+    fun theRelayAddressIsForBugReportsOnly() {
+        val sources = File("src/main/java").walk().filter { it.extension == "kt" }.toList()
+        assertTrue(sources.size > 20)
+        assertEquals(
+            listOf("BugReportDialog.kt", "KaonaServices.kt"),
+            sources.filter { it.readText().contains(Regex("relayBase|KAONA_RELAY_URL")) }.map { it.name }.sorted()
+        )
+        assertEquals(emptyList<String>(), sources.filter { it.readText().contains("/api/kaona-clipboard") }.map { it.name })
+        // Nothing receives what other apps share.
+        assertFalse(read("src/main/AndroidManifest.xml").contains("android.intent.action.SEND"))
+    }
+
+    @Test
+    fun playNotesAreShortAndSayWhatNeedsAYes() {
         val en = read("../play/whatsnew/en-US.txt").trim()
         val fr = read("../play/whatsnew/fr-FR.txt").trim()
         for (notes in listOf(en, fr)) {
             assertTrue("Play limit: ${notes.length} characters", notes.length in 1..500)
         }
-        // The 243 notes said "(and back) through your Kaona account": pairing is by the desktop's QR.
-        assertFalse(en.contains("through your Kaona account"))
-        assertFalse(fr.contains("par votre compte Kaona"))
-        assertTrue(en.contains("QR code"))
-        assertTrue(fr.contains("QR code"))
-        assertEquals(true, en.contains("not your Kaona account"))
+        // What only leaves the phone after a yes is announced that way.
+        assertTrue(en.contains("only if you turn it on"))
+        assertTrue(fr.contains("seulement si vous l'activez"))
     }
 }

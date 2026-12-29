@@ -6,6 +6,8 @@
 	<string>$(KAONA_API_HOST)</string>
 	<key>KaonaRelayHost</key>
 	<string>$(KAONA_RELAY_HOST)</string>
+	<key>KaonaSiteHost</key>
+	<string>$(KAONA_SITE_HOST)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleLocalizations</key>
@@ -27,7 +29,7 @@
 		<string>ar</string>
 	</array>
 	<key>CFBundleDisplayName</key>
-	<string>Kaona Flow</string>
+	<string>Kaolu Voice</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -71,7 +73,6 @@
 		<string>linkedin</string>
 		<string>snssdk1233</string>
 		<string>snapchat</string>
-		<string>pokemongo</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
@@ -83,6 +84,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>kaonaspeech</string>
+				<string>kaoluvoice</string>
 			</array>
 		</dict>
 	</array>
@@ -95,29 +97,29 @@
 		<true/>
 	</dict>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Kaona Flow (“Hey Kaona / Dis Kaona”) can add appointments directly to your calendar when you ask by voice.</string>
+	<string>Kaolu Voice (“Hey Kaolu / Dis Kaolu”) can add appointments directly to your calendar when you ask by voice.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>Kaona Flow can add appointments directly to your calendar from voice notes, dictations, meetings, and Camera Lens.</string>
+	<string>Kaolu Voice can add appointments directly to your calendar from voice notes, dictations, meetings, and Camera Lens.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
-	<string>Kaona Flow (“Hey Kaona / Dis Kaona”) can add appointments directly to your calendar when you ask by voice.</string>
+	<string>Kaolu Voice (“Hey Kaolu / Dis Kaolu”) can add appointments directly to your calendar when you ask by voice.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Kaona Flow uses the camera to scan and translate signs, menus, and documents live on your iPhone (Camera Lens).</string>
+	<string>Kaolu Voice uses the camera to scan and translate signs, menus, and documents live on your iPhone (Camera Lens).</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Kaona Flow uses Face ID to protect and unlock your Express Vault items (IBAN, SIRET, addresses, codes) for 1-tap keyboard insertion.</string>
+	<string>Kaolu Voice uses Face ID to protect and unlock your Express Vault items (IBAN, SIRET, addresses, codes) for 1-tap keyboard insertion.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Kaona Flow can optionally connect to your local Kaona Flow desktop engine on Wi-Fi or Tailscale for ultra-fast transcription and PC agent actions.</string>
+	<string>Kaolu Voice can connect to your own computer running Kaolu Voice, on your Wi-Fi or private network, to transcribe on it and sync your dictations.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Kaona Flow uses the microphone for dictation, face-to-face live translation, conference meetings, and “Hey Kaona” voice actions.</string>
+	<string>Kaolu Voice uses the microphone for dictation, face-to-face live translation, conference meetings, and “Hey Kaolu” voice actions.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Kaona Flow accesses photos and screenshots you select to recognize and translate text instantly.</string>
+	<string>Kaolu Voice accesses photos and screenshots you select to recognize and translate text instantly.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Kaona Flow (“Hey Kaona / Dis Kaona”) can create tasks and reminders when you ask by voice.</string>
+	<string>Kaolu Voice (“Hey Kaolu / Dis Kaolu”) can create tasks and reminders when you ask by voice.</string>
 	<key>NSRemindersUsageDescription</key>
-	<string>Kaona Flow can create tasks and reminders directly in iOS Reminders from your dictations, voice notes, and meetings.</string>
+	<string>Kaolu Voice can create tasks and reminders directly in iOS Reminders from your dictations, voice notes, and meetings.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Kaona Flow uses Apple on-device speech recognition for 100% private offline transcription.</string>
+	<string>Kaolu Voice uses Apple speech recognition to turn your voice into text.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

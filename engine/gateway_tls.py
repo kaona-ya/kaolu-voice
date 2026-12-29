@@ -294,7 +294,7 @@ class GatewayTlsIdentity:
         self.key_path = self.directory / "gateway-key.pem"
         self.fingerprint = ""
 
-    def ensure(self, common_name: str = "Kaona Flow") -> str:
+    def ensure(self, common_name: str = "Kaolu Voice") -> str:
         """Charge le certificat existant, ou en crée un. Renvoie l'empreinte."""
         try:
             if self.cert_path.is_file() and self.key_path.is_file():
@@ -306,7 +306,7 @@ class GatewayTlsIdentity:
             pass
         return self.regenerate(common_name)
 
-    def regenerate(self, common_name: str = "Kaona Flow") -> str:
+    def regenerate(self, common_name: str = "Kaolu Voice") -> str:
         cert_pem, key_pem = generate_self_signed(f"{common_name} {secrets.token_hex(3)}")
         self.directory.mkdir(parents=True, exist_ok=True)
         write_secure_file(self.key_path, key_pem)

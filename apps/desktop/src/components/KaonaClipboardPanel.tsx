@@ -4,14 +4,12 @@ import {
   Copy,
   FileText,
   Image as ImageIcon,
-  KeyRound,
   Laptop,
   Link2,
   Plus,
   RefreshCw,
   Search,
   Send,
-  ShieldCheck,
   Trash2,
   Wifi,
   WifiOff,
@@ -69,16 +67,13 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
   const listRef = useRef<HTMLDivElement | null>(null);
   const [newPeerIds, setNewPeerIds] = useState<Set<string>>(new Set());
   const seenPeersRef = useRef<Set<string> | null>(null);
-  // « New key » asks once inline, then shows the new pairing QR code.
-  const [confirmRegen, setConfirmRegen] = useState(false);
-  const [regenResult, setRegenResult] = useState<{ qrSvg: string } | null>(null);
   // Pairing with another computer: a link (or an address, code mode) typed here.
   const [joinValue, setJoinValue] = useState("");
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (opened = false) => {
     if (!bridge) return;
     try {
-      const next = await bridge.getState();
+      const next = await bridge.getState(opened);
       const nextPeers = next?.devices?.peers || [];
       if (seenPeersRef.current === null) {
         seenPeersRef.current = new Set(nextPeers.map((p) => p.id));
@@ -102,10 +97,10 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
 
   useEffect(() => {
     if (!bridge) return;
-    refresh();
+    refresh(true);
     const off = bridge.onUpdated((items) => setState((prev) => (prev ? { ...prev, items } : prev)));
     // A pairing done on the other computer, or an item received, shows up without a click.
-    const timer = window.setInterval(refresh, 5000);
+    const timer = window.setInterval(() => refresh(), 5000);
     return () => {
       off();
       window.clearInterval(timer);
@@ -176,21 +171,6 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
     refresh();
   };
 
-  const regenerateKey = () =>
-    run(async () => {
-      setConfirmRegen(false);
-      if (!bridge.regenerateKey) return;
-      const res = await bridge.regenerateKey();
-      setState(res);
-      if (res.ok) {
-        playKaonaSound("toggle-on");
-        setRegenResult({ qrSvg: res.pairingQrSvg || "" });
-      } else {
-        playKaonaSound("error");
-        flash(t("clip.key.failed"));
-      }
-    });
-
   // s15·m2 + s6·a8 — Delete a clip with « Undo ».
   const deleteClip = (item: ClipboardItemView, fromEl: Element | null) => {
     const mark = (on: boolean) =>
@@ -255,18 +235,12 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
           onClick={() => run(async () => {})}
           disabled={busy}
           className={`px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${theme.btnSecondary}`}
-          aria-label="refresh"
+          title={t("common.refresh")}
+          aria-label={t("common.refresh")}
         >
           <RefreshCw className={`w-3.5 h-3.5 ${busy ? "animate-spin" : ""}`} />
         </button>
       </div>
-
-      {state?.strictLocal && (
-        <div className={`p-3 text-xs flex items-start gap-2 ${theme.bgSubtle} ${theme.textSecondary}`}>
-          <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{t("clip.strictLocal")}</span>
-        </div>
-      )}
 
       {/* Local network hub */}
       <section className={`p-5 space-y-3 ${theme.bgCard}`}>
@@ -277,7 +251,7 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
               {t("clip.hub.title")}
             </h3>
             <p className={`text-xs mt-1 ${theme.textSecondary}`}>{t("clip.hub.desc")}</p>
-            <p className={`text-[11px] mt-1.5 font-mono ${theme.textMuted}`}>
+            <p className={`text-note mt-1.5 font-mono ${theme.textMuted}`}>
               {hub ? t("clip.hub.on", { ip: hub.lanIp, port: hub.lanPort }) : t("clip.hub.off")}
             </p>
           </div>
@@ -297,78 +271,11 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
           </button>
         </div>
 
-        {/* The relay key can be replaced (lost phone, QR code seen by someone). */}
-        {state && !state.syncKeyLocked && state.syncKeyFingerprint && bridge.regenerateKey && (
-          <div className={`p-3 space-y-2 ${theme.bgSubtle}`}>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className={`text-xs font-semibold flex items-center gap-1.5 ${theme.textPrimary}`}>
-                  <KeyRound className="w-3.5 h-3.5" /> {t("clip.key.title")}
-                </p>
-                <p className={`text-[11px] mt-1 ${theme.textSecondary}`}>{t("clip.key.desc")}</p>
-                <p className={`text-[11px] mt-1 font-mono ${theme.textMuted}`}>
-                  {t("clip.key.fingerprint", { fp: state.syncKeyFingerprint })}
-                </p>
-              </div>
-              {!confirmRegen && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setConfirmRegen(true)}
-                  className={`px-3 py-1.5 rounded-xl text-xs shrink-0 cursor-pointer ${theme.btnSecondary}`}
-                >
-                  <span className="k-lab">{t("clip.key.regenerate")}</span>
-                </button>
-              )}
-            </div>
-            {confirmRegen && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className={`text-[11px] flex-1 ${theme.textSecondary}`}>{t("clip.key.confirm")}</span>
-                <button
-                  type="button"
-                  onClick={() => setConfirmRegen(false)}
-                  className={`px-3 py-1.5 rounded-xl text-xs cursor-pointer ${theme.btnSecondary}`}
-                >
-                  <span className="k-lab">{t("clip.key.cancel")}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={regenerateKey}
-                  className={`px-3 py-1.5 rounded-xl text-xs cursor-pointer ${theme.btnPrimary}`}
-                >
-                  <span className="k-lab">{t("clip.key.confirmYes")}</span>
-                </button>
-              </div>
-            )}
-            {regenResult && (
-              <div className="flex items-center gap-3">
-                {regenResult.qrSvg && (
-                  <img src={svgDataUrl(regenResult.qrSvg)} alt="" className="w-24 h-24 rounded-lg bg-white p-1" />
-                )}
-                <p className={`text-[11px] ${theme.textSecondary}`}>
-                  {regenResult.qrSvg ? t("clip.key.done") : t("clip.key.doneStrict")}
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
         {hub && (
-          <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div className={`p-3 flex items-center gap-3 ${theme.bgSubtle}`}>
-                {hub.qrSvg && <img src={svgDataUrl(hub.qrSvg)} alt="" className="w-24 h-24 rounded-lg bg-white p-1" />}
-                <p className={`text-xs ${theme.textSecondary}`}>{t("clip.phone.lan")}</p>
-              </div>
-              {hub.iphoneQrSvg && (
-                <div className={`p-3 flex items-center gap-3 ${theme.bgSubtle}`}>
-                  <img src={svgDataUrl(hub.iphoneQrSvg)} alt="" className="w-24 h-24 rounded-lg bg-white p-1" />
-                  <p className={`text-xs ${theme.textSecondary}`}>{t("clip.phone.relay")}</p>
-                </div>
-              )}
-            </div>
-          </>
+          <div className={`p-3 flex items-center gap-3 ${theme.bgSubtle}`}>
+            {hub.qrSvg && <img src={svgDataUrl(hub.qrSvg)} alt="" className="w-24 h-24 rounded-lg bg-white p-1" />}
+            <p className={`text-xs ${theme.textSecondary}`}>{t("clip.phone.lan")}</p>
+          </div>
         )}
 
         {/* Paired computers (kaona-lan): pairing confirmed on both screens, each item asked for. */}
@@ -376,9 +283,9 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
           <div className="space-y-2">
             <h4 className={`text-xs font-semibold flex items-center gap-1.5 ${theme.textPrimary}`}>
               {t("clip.devices.title")}
-              <KaonaCounter value={peers.length} className={`px-1.5 rounded-full text-[10px] ${theme.bgSubtle}`} />
+              <KaonaCounter value={peers.length} className={`px-1.5 rounded-full text-note ${theme.bgSubtle}`} />
             </h4>
-            {!devices.persistent && <p className={`text-[11px] ${theme.textMuted}`}>{t("clip.devices.temporary")}</p>}
+            {!devices.persistent && <p className={`text-note ${theme.textMuted}`}>{t("clip.devices.temporary")}</p>}
             {peers.length === 0 ? (
               <p className={`text-xs ${theme.textMuted}`}>{t("clip.devices.none")}</p>
             ) : (
@@ -531,11 +438,6 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
           >
             <span className="k-lab">{t("clip.add.paste")}</span>
           </button>
-          {!state?.strictLocal && (
-            <button type="button" disabled={busy} onClick={() => run(() => bridge.syncCloud())} className={`px-3 py-1.5 rounded-xl text-xs cursor-pointer ${theme.btnSecondary}`}>
-              <span className="k-lab">{t("clip.sync")}</span>
-            </button>
-          )}
           <label className={`ml-auto flex items-center gap-1.5 text-xs ${theme.textSecondary}`}>
             {t("clip.expiry.label")}
             <KaonaSelect
@@ -587,11 +489,11 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
                 )}
                 <div className="min-w-0 flex-1">
                   <KaonaHighlight className={`block truncate ${theme.textPrimary}`} text={it.title || it.fileName || it.id} query={query} />
-                  <div className={`text-[10.5px] ${theme.textMuted}`}>
+                  <div className={`text-note ${theme.textMuted}`}>
                     {[it.deviceName, formatSize(it.sizeBytes), it.expired ? t("clip.item.expired") : ""].filter(Boolean).join(" · ")}
                   </div>
                 </div>
-                {(it.cloudSynced || state?.hubRunning) && !it.expired && (
+                {it.hasLink && state?.hubRunning && (
                   <button
                     type="button"
                     title={t("clip.item.copyLink")}
@@ -607,7 +509,7 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
                     }}
                     className={`p-1.5 rounded-lg cursor-pointer flex items-center gap-1 ${theme.btnSecondary}`}
                   >
-                    <KaonaConfirmLabel className="k-lab">
+                    <KaonaConfirmLabel>
                       <Copy className="w-3.5 h-3.5" />
                     </KaonaConfirmLabel>
                   </button>
@@ -618,7 +520,7 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
                       <KaonaSelect
                         value={targetPeer[it.id] || peers[0].id}
                         onChange={(e) => setTargetPeer((m) => ({ ...m, [it.id]: e.target.value }))}
-                        className={`px-1.5 py-1 rounded-lg text-[11px] max-w-[120px] ${theme.inputStyle}`}
+                        className={`px-1.5 py-1 rounded-lg text-note max-w-[120px] ${theme.inputStyle}`}
                       >
                         {peers.map((p) => (
                           <option key={p.id} value={p.id}>

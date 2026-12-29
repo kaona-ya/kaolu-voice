@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// MARK: - Data Models (100% Parity with Kaona Flow Windows Conference Engine)
+// MARK: - Data Models (100% Parity with Kaolu Voice Windows Conference Engine)
 
 public struct KaonaConferenceSegment: Codable, Identifiable, Equatable {
     public var id: String
@@ -164,7 +164,7 @@ public struct KaonaConferenceCompactedData: Codable, Equatable {
     public var topics: [String]
 
     public static let empty = KaonaConferenceCompactedData(
-        autoTitle: "Nouvelle conférence",
+        autoTitle: "",
         contextOverview: "",
         compactedNarrative: "",
         keyPoints: [],
@@ -195,14 +195,32 @@ public struct KaonaConferenceQAItem: Codable, Identifiable, Equatable {
 /// Default speakers of a new meeting: the person holding the iPhone, then the other one.
 /// Stored with the record, so the label stays in the language chosen when the meeting began.
 public enum KaonaConferenceDefaults {
-    public static var selfName: String { KaonaL10n.current == .fr ? "Moi" : "Me" }
+    public static var selfName: String { KaonaL10n.tr("meeting.me", KaonaL10n.current) }
     public static var participants: [String] { [selfName, "Interlocuteur 2"] }
+
+    /// Titles given by the app, in any language: a better one can replace them.
+    public static func isDefaultTitle(_ title: String) -> Bool {
+        let low = title.lowercased()
+        return low.hasPrefix("nouvelle conférence") || KaonaUILanguage.allCases.contains {
+            let start = KaonaL10n.tr("meeting.dated_title", $0, with: [""]).lowercased()
+            // The date follows: « Meeting on budgets » was written by someone.
+            return low.hasPrefix(start) && low.dropFirst(start.count).first?.isNumber == true
+        }
+    }
+
+    /// A voice without a name is stored as « Interlocuteur 2 » on every device; it is shown in the app language.
+    public static func shownName(_ stored: String, _ lang: KaonaUILanguage = KaonaL10n.current) -> String {
+        guard stored.hasPrefix("Interlocuteur "), let number = Int(stored.dropFirst("Interlocuteur ".count)) else { return stored }
+        return KaonaL10n.tr("meeting.person_n", lang, with: [number])
+    }
 }
 
 public struct KaonaConferenceRecord: Codable, Identifiable, Equatable {
     public var id: String
     public var title: String
     public var createdAt: String
+    /// Last change, on any device. nil: none since `createdAt` that this phone knows of.
+    public var updatedAt: String?
     public var durationSec: Double
     public var participants: [String]
     public var segments: [KaonaConferenceSegment]
@@ -257,7 +275,7 @@ public struct KaonaConferenceRecord: Codable, Identifiable, Equatable {
         if !compacted.autoTitle.isEmpty {
             return compacted.autoTitle
         }
-        return "Conférence Kaona Flow"
+        return KaonaL10n.tr("meeting.default_title")
     }
 
     public var wordCount: Int {
@@ -279,14 +297,14 @@ public enum KaonaConferenceExportFormat: String, CaseIterable, Identifiable {
 
     public var label: String {
         switch self {
-        case .mdComplete: return "📄 Markdown Complet (.md)"
-        case .mdCompacted: return "✨ Markdown Compacté (.md)"
-        case .txtFull: return "📜 Texte Intégral (.txt)"
-        case .txtCompacted: return "📋 Texte Synthèse (.txt)"
-        case .srt: return "🎬 Sous-titres (.srt)"
-        case .csv: return "📊 Tableur Excel (.csv)"
-        case .html: return "🌐 Rapport Exécutif (.html)"
-        case .json: return "🔧 Données Structurées (.json)"
+        case .mdComplete: return KaonaL10n.tr("meeting.f_md_full")
+        case .mdCompacted: return KaonaL10n.tr("meeting.f_md_short")
+        case .txtFull: return KaonaL10n.tr("meeting.f_txt_full")
+        case .txtCompacted: return KaonaL10n.tr("meeting.f_txt_short")
+        case .srt: return KaonaL10n.tr("meeting.f_srt")
+        case .csv: return KaonaL10n.tr("meeting.f_csv")
+        case .html: return KaonaL10n.tr("meeting.f_html")
+        case .json: return KaonaL10n.tr("meeting.f_json")
         }
     }
 
@@ -415,7 +433,7 @@ enum KaonaConferenceDSP {
         var out: [KaonaSpeakerClueSuggestion] = []
         let stopNames: Set<String> = [
             "Bonjour", "Salut", "Merci", "Oui", "Non", "Alors", "Donc", "Bien", "Tout", "Tous",
-            "Madame", "Monsieur", "Docteur", "Vraiment", "Super", "Ok", "Okay", "Kaona"
+            "Madame", "Monsieur", "Docteur", "Vraiment", "Super", "Ok", "Okay", "Kaolu", "Kaona"
         ]
 
         let selfIntroRx = try? NSRegularExpression(
@@ -469,8 +487,8 @@ enum KaonaConferenceDSP {
         let segs = record.segments.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !segs.isEmpty else {
             return KaonaConferenceCompactedData(
-                autoTitle: record.title.isEmpty ? "Nouvelle conférence" : record.title,
-                contextOverview: "Aucune prise de parole enregistrée dans cette réunion pour le moment.",
+                autoTitle: record.title.isEmpty ? KaonaL10n.tr("meeting.default_title") : record.title,
+                contextOverview: KaonaL10n.tr("meeting.nothing_said"),
                 compactedNarrative: "",
                 keyPoints: [],
                 bySpeaker: [:],
@@ -520,20 +538,23 @@ enum KaonaConferenceDSP {
 
         let autoTitle: String
         let rawT = record.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !rawT.isEmpty && !rawT.lowercased().hasPrefix("nouvelle conférence") && !rawT.lowercased().hasPrefix("réunion du") {
+        if !rawT.isEmpty && !KaonaConferenceDefaults.isDefaultTitle(rawT) {
             autoTitle = rawT
         } else if !topics.isEmpty {
-            autoTitle = "Réunion — \(topics.prefix(3).joined(separator: ", "))"
+            autoTitle = "\(KaonaL10n.tr("meeting.default_title")) — \(topics.prefix(3).joined(separator: ", "))"
         } else {
             let firstWords = segs[0].text.split(whereSeparator: \.isWhitespace).prefix(6).joined(separator: " ")
-            autoTitle = "Réunion — \(firstWords)…"
+            autoTitle = "\(KaonaL10n.tr("meeting.default_title")) — \(firstWords)…"
         }
 
         let durStr = record.durationSec >= 60
             ? "\(max(1, Int(round(record.durationSec / 60.0)))) min"
             : "\(max(1, Int(record.durationSec))) s"
-        let topicsStr = topics.isEmpty ? "Mise au point & suivi" : topics.joined(separator: ", ")
-        let contextOverview = "Échange entre \(activeSpeakers.joined(separator: ", ")) (\(durStr), \(totalWords) mots). Sujets abordés : \(topicsStr)."
+        let people = activeSpeakers.map { KaonaConferenceDefaults.shownName($0) }.joined(separator: ", ")
+        var contextOverview = KaonaL10n.tr("meeting.overview", with: [people, durStr, totalWords])
+        if !topics.isEmpty {
+            contextOverview += " " + KaonaL10n.tr("meeting.overview_topics", with: [topics.joined(separator: ", ")])
+        }
 
         // Merge consecutive turns by same speaker into compacted turns
         var mergedTurns: [KaonaCompactedTurn] = []
@@ -623,53 +644,53 @@ enum KaonaConferenceDSP {
             var lines: [String] = [
                 "# \(record.displayTitle)",
                 "",
-                "- **Date** : \(record.createdAt)",
-                "- **Participants** : \(record.participants.joined(separator: ", "))",
-                "- **Mots** : \(record.wordCount)",
+                "- **\(KaonaL10n.tr("meeting.x_date"))** : \(record.createdAt)",
+                "- **\(KaonaL10n.tr("meeting.x_people"))** : \(record.participants.map { KaonaConferenceDefaults.shownName($0) }.joined(separator: ", "))",
+                "- **\(KaonaL10n.tr("meeting.x_words"))** : \(record.wordCount)",
                 "",
-                "## Contexte & Vue d’ensemble",
+                "## \(KaonaL10n.tr("meeting.x_context"))",
                 comp.contextOverview,
                 ""
             ]
             if !record.aiExecutiveDigest.isEmpty {
-                lines.append("## 🧠 Synthèse IA Approfondie")
+                lines.append("## \(KaonaL10n.tr("meeting.digest_title"))")
                 lines.append(record.aiExecutiveDigest)
                 lines.append("")
             }
             if !record.granolaEnrichedNotes.isEmpty {
-                lines.append("## 📝 Notes hybrides")
+                lines.append("## \(KaonaL10n.tr("meeting.enriched"))")
                 lines.append(record.granolaEnrichedNotes)
                 lines.append("")
             }
             if !record.bookmarks.isEmpty {
-                lines.append("## ⭐ Temps forts")
+                lines.append("## \(KaonaL10n.tr("meeting.bookmarks"))")
                 for bm in record.bookmarks {
                     lines.append("- **[\(bm.mmss)]** \(bm.label)\(bm.excerpt.isEmpty ? "" : " — « \(bm.excerpt) »")")
                 }
                 lines.append("")
             }
             if !comp.keyPoints.isEmpty {
-                lines.append("## Grandes lignes & Points clés")
+                lines.append("## \(KaonaL10n.tr("meeting.key_points"))")
                 comp.keyPoints.forEach { lines.append("- \($0)") }
                 lines.append("")
             }
             if !comp.actionItems.isEmpty {
-                lines.append("## Décisions & Actions à suivre")
+                lines.append("## \(KaonaL10n.tr("meeting.todo"))")
                 comp.actionItems.forEach { lines.append("- [ ] \($0)") }
                 lines.append("")
             }
             if format == .mdComplete {
-                lines.append("## Transcription Intégrale")
+                lines.append("## \(KaonaL10n.tr("meeting.x_transcript"))")
                 for seg in record.segments {
                     let ts = includeTimestamps ? "\(seg.fullTimestampBadge) " : ""
                     lines.append("**\(ts)\(seg.speaker)** : \(seg.text)")
                     if let tr = seg.translatedText, !tr.isEmpty {
-                        lines.append("> 🌐 *\(tr)*")
+                        lines.append("> *\(tr)*")
                     }
                     lines.append("")
                 }
             } else {
-                lines.append("## Fil Compacté Horodaté")
+                lines.append("## \(KaonaL10n.tr("meeting.x_transcript_short"))")
                 for ct in comp.compactedTurns {
                     let ts = includeTimestamps ? "\(ct.badge) " : ""
                     lines.append("- **\(ts)\(ct.speaker)** : \(ct.text)")
@@ -690,21 +711,21 @@ enum KaonaConferenceDSP {
                 record.displayTitle.uppercased(),
                 String(repeating: "=", count: min(60, record.displayTitle.count)),
                 "",
-                "[CONTEXTE]",
+                "[\(KaonaL10n.tr("meeting.x_context"))]",
                 comp.contextOverview,
                 ""
             ]
             if !comp.keyPoints.isEmpty {
-                lines.append("[POINTS CLÉS]")
+                lines.append("[\(KaonaL10n.tr("meeting.key_points"))]")
                 comp.keyPoints.forEach { lines.append("- \($0.replacingOccurrences(of: "**", with: ""))") }
                 lines.append("")
             }
             if !comp.actionItems.isEmpty {
-                lines.append("[ACTIONS À SUIVRE]")
+                lines.append("[\(KaonaL10n.tr("meeting.todo"))]")
                 comp.actionItems.forEach { lines.append("- [ ] \($0.replacingOccurrences(of: "**", with: ""))") }
                 lines.append("")
             }
-            lines.append("[FIL COMPACTÉ]")
+            lines.append("[\(KaonaL10n.tr("meeting.x_transcript_short"))]")
             comp.compactedTurns.forEach { lines.append("- \($0.badge) \($0.speaker) : \($0.text)") }
             return ("\(baseName)_compacte.txt", (lines.joined(separator: "\n") + "\n").data(using: .utf8) ?? Data())
 
@@ -750,13 +771,13 @@ enum KaonaConferenceDSP {
             }.joined(separator: "\n")
             let kpHtml = comp.keyPoints.map { "<li>\($0)</li>" }.joined()
             let html = """
-            <!doctype html><html lang="fr"><head><meta charset="utf-8"><title>\(record.displayTitle)</title>
+            <!doctype html><html lang="\(KaonaL10n.current.rawValue)"><head><meta charset="utf-8"><title>\(record.displayTitle)</title>
             <style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#0c0d10;color:#f3f4f6;max-width:840px;margin:28px auto;padding:24px;line-height:1.55}
             h1,h2{color:#8fe6d6}.card{background:#171920;border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:18px;margin-bottom:18px}
             .turn{padding:8px 0;border-bottom:1px solid rgba(255,255,255,.06)}.ts{color:#9ca3af;font-family:monospace;font-size:12px}</style></head>
             <body><h1>\(record.displayTitle)</h1>
-            <div class="card"><h2>Contexte</h2><p>\(comp.contextOverview)</p><h2>Points clés</h2><ul>\(kpHtml)</ul></div>
-            <div class="card"><h2>Transcription</h2>\(segHtml)</div></body></html>
+            <div class="card"><h2>\(KaonaL10n.tr("meeting.x_context"))</h2><p>\(comp.contextOverview)</p><h2>\(KaonaL10n.tr("meeting.key_points"))</h2><ul>\(kpHtml)</ul></div>
+            <div class="card"><h2>\(KaonaL10n.tr("meeting.x_transcript"))</h2>\(segHtml)</div></body></html>
             """
             return ("\(baseName).html", html.data(using: .utf8) ?? Data())
 
@@ -954,6 +975,7 @@ public final class KaonaConferenceManager: ObservableObject {
         }
         if let idx = conferences.firstIndex(where: { $0.id == id }) {
             block(&conferences[idx])
+            conferences[idx].updatedAt = KaonaSharedConfig.changeDate()
             conferences[idx].compacted = KaonaConferenceDSP.buildCompactedSummary(record: conferences[idx])
             let updated = conferences[idx]
             saveToDisk()
@@ -961,7 +983,8 @@ public final class KaonaConferenceManager: ObservableObject {
         }
     }
 
-    // MARK: - Bidirectional Kaona ID Conference & Voiceprint Sync (iPhone ↔ PC / Mac)
+    // MARK: - Meetings on the Kaolu Account (iPhone ↔ PC / Mac)
+    // Voice measurements (voiceprints, pitch of a turn) stay on this phone: neither sent nor taken.
 
     nonisolated public static func decodeCloudConferencePayload(
         _ d: [String: Any],
@@ -989,7 +1012,11 @@ public final class KaonaConferenceManager: ObservableObject {
            let sData = sStr.data(using: .utf8) {
             if let decodedNative = try? JSONDecoder().decode([KaonaConferenceSegment].self, from: sData),
                !decodedNative.isEmpty {
-                segments = decodedNative
+                segments = decodedNative.map { seg in
+                    var s = seg
+                    s.pitchHz = 0.0
+                    return s
+                }
             } else if let rawArr = try? JSONSerialization.jsonObject(with: sData) as? [[String: Any]] {
                 for (idx, obj) in rawArr.enumerated() {
                     let txt = ((obj["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1002,7 +1029,6 @@ public final class KaonaConferenceManager: ObservableObject {
                         ?? (obj["endSec"] as? Double)
                         ?? max(startSec + 1.5, startSec + Double(txt.split(whereSeparator: \.isWhitespace).count) * 0.42)
                     let clk = (obj["clock_time"] as? String) ?? (obj["clockTime"] as? String) ?? ""
-                    let pitch = (obj["pitch_hz"] as? Double) ?? (obj["pitchHz"] as? Double) ?? 0.0
                     let cid = (obj["speaker_cluster_id"] as? Int) ?? (obj["speakerClusterId"] as? Int) ?? 0
                     let confirmed = (obj["speaker_confirmed"] as? Bool) ?? (obj["speakerConfirmed"] as? Bool) ?? false
                     let trText = (obj["translated_text"] as? String) ?? (obj["translatedText"] as? String)
@@ -1021,7 +1047,6 @@ public final class KaonaConferenceManager: ObservableObject {
                             text: txt,
                             translatedText: trText,
                             translatedLang: trLang,
-                            pitchHz: pitch,
                             detectedLang: detLang
                         )
                     )
@@ -1086,6 +1111,7 @@ public final class KaonaConferenceManager: ObservableObject {
             granolaEnrichedNotes: hybridNotes,
             aiExecutiveDigest: compactedSummary
         )
+        record.updatedAt = (d["updated_at"] as? String) ?? fallbackCreatedIso
         if let compJsonStr = d["compacted_data_json"] as? String,
            let compData = compJsonStr.data(using: .utf8),
            let decodedComp = try? JSONDecoder().decode(KaonaConferenceCompactedData.self, from: compData),
@@ -1099,8 +1125,7 @@ public final class KaonaConferenceManager: ObservableObject {
 
     public func ingestSyncedConferencesFromCloud(
         _ pulled: [KaonaConferenceRecord],
-        deletedIdsOrKeyIds: Set<String>,
-        voiceprintsBatch: [(name: String, pitchHz: Double, samples: Int)] = []
+        deletedIdsOrKeyIds: Set<String>
     ) {
         var changed = false
         if !deletedIdsOrKeyIds.isEmpty {
@@ -1125,6 +1150,11 @@ public final class KaonaConferenceManager: ObservableObject {
                 // Preserve local bookmarks & Q&A history recorded on iPhone
                 merged.bookmarks = conferences[idx].bookmarks
                 merged.qaHistory = conferences[idx].qaHistory
+                // The account carries no pitch: the one measured here stays on the same turns
+                let pitchHere = Dictionary(conferences[idx].segments.map { ($0.id, $0.pitchHz) }, uniquingKeysWith: { a, _ in a })
+                for i in merged.segments.indices {
+                    merged.segments[i].pitchHz = pitchHere[merged.segments[i].id] ?? 0.0
+                }
                 if merged.aiExecutiveDigest.isEmpty && !conferences[idx].aiExecutiveDigest.isEmpty {
                     merged.aiExecutiveDigest = conferences[idx].aiExecutiveDigest
                 }
@@ -1138,31 +1168,6 @@ public final class KaonaConferenceManager: ObservableObject {
             }
         }
 
-        for vp in voiceprintsBatch {
-            let nowIso = ISO8601DateFormatter().string(from: Date())
-            if let idx = voiceprints.firstIndex(where: { $0.speakerName.caseInsensitiveCompare(vp.name) == .orderedSame }) {
-                if abs(voiceprints[idx].medianPitchHz - vp.pitchHz) > 0.5 {
-                    voiceprints[idx] = KaonaVoiceprintProfile(
-                        speakerName: vp.name,
-                        medianPitchHz: vp.pitchHz,
-                        sampleCount: max(voiceprints[idx].sampleCount, vp.samples),
-                        updatedAt: nowIso
-                    )
-                    changed = true
-                }
-            } else {
-                voiceprints.append(
-                    KaonaVoiceprintProfile(
-                        speakerName: vp.name,
-                        medianPitchHz: vp.pitchHz,
-                        sampleCount: vp.samples,
-                        updatedAt: nowIso
-                    )
-                )
-                changed = true
-            }
-        }
-
         if changed {
             conferences.sort { $0.createdAt > $1.createdAt }
             if selectedConferenceId == nil {
@@ -1172,16 +1177,36 @@ public final class KaonaConferenceManager: ObservableObject {
         }
     }
 
-    private func enqueueConferenceCloudSync(_ record: KaonaConferenceRecord, deleted: Bool) {
+    /// Queues the meetings of this phone whose account id passes `needed`.
+    public func queueForCloud(where needed: (String) -> Bool) {
+        for record in conferences where !record.segments.isEmpty && needed(KaonaIdClient.keyId(record.id)) {
+            enqueueConferenceCloudSync(record, deleted: false, syncNow: false)
+        }
+    }
+
+    /// Queues every meeting kept on this phone, once the account has been read after a yes: before that, the
+    /// first round decides which copy is the newer one.
+    public func queueAllForCloud() {
+        let choice = KaonaIdClient.shared.accountChoice
+        guard KaonaIdClient.shared.isAuthenticated, choice.allows("conference"),
+              choice.newlyOpened.isEmpty else { return }
+        queueForCloud { _ in true }
+    }
+
+    private func enqueueConferenceCloudSync(_ record: KaonaConferenceRecord, deleted: Bool, syncNow: Bool = true) {
         if deleted {
             KaonaIdClient.shared.enqueueMutation(kind: "conference", naturalKey: record.id, dataDict: nil, deleted: true)
-            if KaonaIdClient.shared.isAuthenticated {
+            if KaonaIdClient.shared.isAuthenticated && KaonaIdClient.shared.accountChoice.allows("conference") {
                 Task { await FlowAudioDaemon.shared.syncWithKaonaId() }
             }
             return
         }
 
-        let nowIso = ISO8601DateFormatter().string(from: Date())
+        // The date of the last change, not of this sending: it tells which copy is the newer one.
+        let changedIso = record.updatedAt
+            ?? KaonaIdClient.shared.lastChangeHere(kind: "conference", naturalKey: record.id)
+                .map { KaonaSharedConfig.changeDate(Date(timeIntervalSince1970: Double($0) / 1000.0)) }
+            ?? record.createdAt
         let parsedCreated = ISO8601DateFormatter().date(from: record.createdAt) ?? Date()
         let tsMs = Int64(parsedCreated.timeIntervalSince1970 * 1000.0)
         let participantsJson = (try? JSONSerialization.data(withJSONObject: record.participants))
@@ -1201,7 +1226,6 @@ public final class KaonaConferenceManager: ObservableObject {
                     "speaker_cluster_id": seg.speakerClusterId,
                     "speaker_confirmed": seg.speakerConfirmed,
                     "text": seg.text,
-                    "pitch_hz": seg.pitchHz,
                     "detected_lang": seg.detectedLang
                 ]
                 if let tr = seg.translatedText, !tr.isEmpty {
@@ -1213,7 +1237,7 @@ public final class KaonaConferenceManager: ObservableObject {
                 return obj
             }
             if let data = try? JSONSerialization.data(withJSONObject: slice),
-               data.count <= 130_000,
+               data.count <= 100_000,
                let str = String(data: data, encoding: .utf8) {
                 segmentsJson = str
                 break
@@ -1243,11 +1267,11 @@ public final class KaonaConferenceManager: ObservableObject {
             "word_count": record.wordCount,
             "status": "completed",
             "created_at": record.createdAt,
-            "updated_at": nowIso,
+            "updated_at": changedIso,
             "timestamp_ms": tsMs
         ]
         KaonaIdClient.shared.enqueueMutation(kind: "conference", naturalKey: record.id, dataDict: payload, deleted: false)
-        if KaonaIdClient.shared.isAuthenticated {
+        if syncNow && KaonaIdClient.shared.isAuthenticated && KaonaIdClient.shared.accountChoice.allows("conference") {
             Task { await FlowAudioDaemon.shared.syncWithKaonaId() }
         }
     }
@@ -1256,6 +1280,10 @@ public final class KaonaConferenceManager: ObservableObject {
 
     public func startConference(customTitle: String = "", initialParticipants: [String] = KaonaConferenceDefaults.participants) {
         guard !isRecording else { return }
+        guard AVAudioApplication.shared.recordPermission != .denied else {
+            statusBanner = KaonaL10n.tr("err.mic_perm")
+            return
+        }
         stopRoundTableAudio()
         stopSlicePlayback()
         FlowAudioDaemon.shared.stopSpeaking()
@@ -1264,7 +1292,7 @@ public final class KaonaConferenceManager: ObservableObject {
         let df = DateFormatter()
         df.dateFormat = "dd/MM HH:mm"
         let defaultTitle = customTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "Réunion du \(df.string(from: Date()))"
+            ? KaonaL10n.tr("meeting.dated_title", with: [df.string(from: Date())])
             : customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let cleanParts = initialParticipants.isEmpty ? KaonaConferenceDefaults.participants : initialParticipants
@@ -1293,7 +1321,7 @@ public final class KaonaConferenceManager: ObservableObject {
                 Task { @MainActor in
                     guard let self = self else { return }
                     guard granted else {
-                        self.statusBanner = "Autorise le Microphone dans Réglages iOS → Kaona Flow"
+                        self.statusBanner = KaonaL10n.tr("err.mic_perm")
                         return
                     }
                     self.launchLiveAudioPipeline()
@@ -1356,7 +1384,7 @@ public final class KaonaConferenceManager: ObservableObject {
             }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         } catch {
-            statusBanner = "Erreur audio réunion : \(error.localizedDescription)"
+            statusBanner = KaonaL10n.tr("meeting.audio_error", with: [error.localizedDescription])
         }
     }
 
@@ -1648,6 +1676,7 @@ public final class KaonaConferenceManager: ObservableObject {
 
         if var finalized = activeSessionRecord {
             finalized.durationSec = max(finalized.durationSec, Double(fullSessionSamples16k.count) / 16000.0)
+            finalized.updatedAt = KaonaSharedConfig.changeDate()
             finalized.compacted = KaonaConferenceDSP.buildCompactedSummary(record: finalized)
 
             if !fullSessionSamples16k.isEmpty {
@@ -1751,24 +1780,19 @@ public final class KaonaConferenceManager: ObservableObject {
         }
     }
 
+    /// Remembers a voice on this phone, to name the same person in the next meetings. Never sent.
     private func saveOrUpdateVoiceprint(name: String, pitchHz: Double) {
         let nowIso = ISO8601DateFormatter().string(from: Date())
-        let finalSamples: Int
-        let finalPitch: Double
         if let idx = voiceprints.firstIndex(where: { $0.speakerName.caseInsensitiveCompare(name) == .orderedSame }) {
             let old = voiceprints[idx]
             let blended = (old.medianPitchHz * Double(old.sampleCount) + pitchHz) / Double(old.sampleCount + 1)
-            finalSamples = old.sampleCount + 1
-            finalPitch = blended
             voiceprints[idx] = KaonaVoiceprintProfile(
                 speakerName: name,
                 medianPitchHz: blended,
-                sampleCount: finalSamples,
+                sampleCount: old.sampleCount + 1,
                 updatedAt: nowIso
             )
         } else {
-            finalSamples = 1
-            finalPitch = pitchHz
             voiceprints.append(KaonaVoiceprintProfile(
                 speakerName: name,
                 medianPitchHz: pitchHz,
@@ -1777,20 +1801,6 @@ public final class KaonaConferenceManager: ObservableObject {
             ))
         }
         saveToDisk()
-        KaonaIdClient.shared.enqueueMutation(
-            kind: "voiceprint",
-            naturalKey: name,
-            dataDict: [
-                "speaker_name": name,
-                "f0_hz": finalPitch,
-                "centroid_hz": 1400.0,
-                "low_ratio": 0.55,
-                "embedding_json": "[]",
-                "model_kind": "acoustic",
-                "sample_count": finalSamples
-            ],
-            deleted: false
-        )
     }
 
     public func playSegmentAudio(confId: String, segment: KaonaConferenceSegment) {
@@ -1824,7 +1834,7 @@ public final class KaonaConferenceManager: ObservableObject {
         playingSegmentId = nil
     }
 
-    // MARK: - 🎧 Multi-Voice Round Table Audio Readback ("Table Ronde Audio")
+    // MARK: - Multi-Voice Round Table Audio Readback ("Table Ronde Audio")
 
     public func toggleRoundTableAudio(for record: KaonaConferenceRecord) {
         if isPlayingRoundTable {
@@ -1883,7 +1893,7 @@ public final class KaonaConferenceManager: ObservableObject {
         roundTableSynth.speak(utterance)
     }
 
-    // MARK: - 🧠 Executive AI Digest, 📝 Hybrid Notes, 💬 Q&A & 🌐 Translation
+    // MARK: - Executive AI Digest, Hybrid Notes, Q&A & Translation
 
     public func enrichExecutiveDigest(confId: String) async {
         guard let rec = conferences.first(where: { $0.id == confId }), !rec.segments.isEmpty else { return }
@@ -1892,24 +1902,25 @@ public final class KaonaConferenceManager: ObservableObject {
 
         let transcript = rec.segments.prefix(90).map { "\($0.fullTimestampBadge) \($0.speaker) : \($0.text)" }.joined(separator: "\n")
         let sys = """
-        Tu es l'assistant exécutif Kaona Flow. Rédige une synthèse approfondie claire et structurée en Markdown (sans inventer aucun fait) :
-        1. 🎯 Objectif & Décisions majeures (avec citations [MM:SS])
-        2. 💡 Points clés par interlocuteur
-        3. ✅ Plan d'action concret (Qui / Quoi / Quand)
-        4. ⚠️ Points ouverts ou risques éventuels
+        Tu es l'assistant exécutif Kaolu Voice. Rédige une synthèse approfondie claire et structurée en Markdown (sans inventer aucun fait) :
+        1. Objectif & Décisions majeures (avec citations [MM:SS])
+        2. Points clés par interlocuteur
+        3. Plan d'action concret (Qui / Quoi / Quand)
+        4. Points ouverts ou risques éventuels
+        Écris dans la langue de la réunion, titres compris.
         """
         if let llmOut = await callConferenceLLM(sys: sys, user: transcript, maxTokens: 1100) {
             mutateConference(id: confId) { $0.aiExecutiveDigest = llmOut }
         } else {
             let fallback = """
-            ### 🎯 Vue d’ensemble
+            ### \(KaonaL10n.tr("meeting.x_context"))
             \(rec.compacted.contextOverview)
 
-            ### 💡 Points clés retenus
+            ### \(KaonaL10n.tr("meeting.key_points"))
             \(rec.compacted.keyPoints.map { "- \($0)" }.joined(separator: "\n"))
 
-            ### ✅ Décisions & Actions
-            \(rec.compacted.actionItems.isEmpty ? "- Aucune action explicite détectée." : rec.compacted.actionItems.map { "- [ ] \($0)" }.joined(separator: "\n"))
+            ### \(KaonaL10n.tr("meeting.todo"))
+            \(rec.compacted.actionItems.isEmpty ? "- \(KaonaL10n.tr("meeting.no_todo"))" : rec.compacted.actionItems.map { "- [ ] \($0)" }.joined(separator: "\n"))
             """
             mutateConference(id: confId) { $0.aiExecutiveDigest = fallback }
         }
@@ -1927,15 +1938,15 @@ public final class KaonaConferenceManager: ObservableObject {
 
         let transcript = rec.segments.prefix(90).map { "[\($0.mmssBadge)] \($0.speaker) : \($0.text)" }.joined(separator: "\n")
         let sys = """
-        Notes hybrides Kaona Flow : l'utilisateur a pris des notes rapides pendant la réunion.
-        Enrichis chaque point de ses notes avec les faits précis, chiffres, décisions et citations horodatées [MM:SS] issus de la transcription, en gardant la structure de ses notes.
+        Notes hybrides Kaolu Voice : l'utilisateur a pris des notes rapides pendant la réunion.
+        Enrichis chaque point de ses notes avec les faits précis, chiffres, décisions et citations horodatées [MM:SS] issus de la transcription, en gardant la structure de ses notes. Écris dans la langue de ses notes.
         """
         let prompt = "MES NOTES HUMAINES :\n\(humanDraft.isEmpty ? "(Notes vides : génère des notes de réunion structurées)" : humanDraft)\n\nTRANSCRIPTION :\n\(transcript)"
         if let out = await callConferenceLLM(sys: sys, user: prompt, maxTokens: 1000) {
             mutateConference(id: confId) { $0.granolaEnrichedNotes = out }
         } else {
             let bullets = humanDraft.split(separator: "\n").map { "• \($0)" }.joined(separator: "\n")
-            let fallback = "\(bullets)\n\n**Contexte transcription :**\n" + rec.compacted.keyPoints.map { "- \($0)" }.joined(separator: "\n")
+            let fallback = "\(bullets)\n\n**\(KaonaL10n.tr("meeting.key_points"))**\n" + rec.compacted.keyPoints.map { "- \($0)" }.joined(separator: "\n")
             mutateConference(id: confId) { $0.granolaEnrichedNotes = fallback }
         }
     }
@@ -1947,7 +1958,7 @@ public final class KaonaConferenceManager: ObservableObject {
         defer { isBusyAI = false }
 
         let transcript = rec.segments.prefix(100).map { "[\($0.mmssBadge)] \($0.speaker) : \($0.text)" }.joined(separator: "\n")
-        let sys = "Réponds précisément à la question sur cette réunion en citant systématiquement les horodatages [MM:SS] et le nom des interlocuteurs."
+        let sys = "Réponds précisément à la question sur cette réunion en citant systématiquement les horodatages [MM:SS] et le nom des interlocuteurs. Réponds dans la langue de la question."
         let answer: String
         if let out = await callConferenceLLM(sys: sys, user: "QUESTION : \(q)\n\nTRANSCRIPTION :\n\(transcript)", maxTokens: 700) {
             answer = out
@@ -1989,7 +2000,7 @@ public final class KaonaConferenceManager: ObservableObject {
         }
     }
 
-    // MARK: - 📥 Import (Raw Text / Audio File) & 📤 Export / Sync
+    // MARK: - Import (Raw Text / Audio File) & Export / Sync
 
     public func importFromRawText(title: String, rawTranscript: String) {
         let lines = rawTranscript
@@ -2028,11 +2039,12 @@ public final class KaonaConferenceManager: ObservableObject {
         }
 
         var rec = KaonaConferenceRecord(
-            title: title.isEmpty ? "Réunion importée" : title,
+            title: title.isEmpty ? KaonaL10n.tr("meeting.imported_title") : title,
             durationSec: tSec,
             participants: participants,
             segments: segs
         )
+        rec.updatedAt = rec.createdAt
         rec.compacted = KaonaConferenceDSP.buildCompactedSummary(record: rec)
         conferences.insert(rec, at: 0)
         selectedConferenceId = rec.id
@@ -2081,7 +2093,7 @@ public final class KaonaConferenceManager: ObservableObject {
         guard !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             statusBanner = KaonaNetworkGate.isStrictMode
                 ? KaonaL10n.tr("strict.no_dictation", FlowAudioDaemon.shared.uiLanguage)
-                : "Aucune parole détectée dans le fichier audio importé."
+                : KaonaL10n.tr("meeting.no_speech_in_file")
             return
         }
         let sentences = rawText
@@ -2101,8 +2113,8 @@ public final class KaonaConferenceManager: ObservableObject {
     public func saveConferenceToKaonaNotes(_ record: KaonaConferenceRecord) {
         let md = KaonaConferenceDSP.formatExport(record: record, format: .mdCompacted)
         let body = String(data: md.content, encoding: .utf8) ?? record.compacted.contextOverview
-        FlowAudioDaemon.shared.saveVoiceNote(content: body, customTitle: "👥 \(record.displayTitle)")
-        statusBanner = "📌 Réunion enregistrée dans Notes Kaona ID !"
+        FlowAudioDaemon.shared.saveVoiceNote(content: body, customTitle: "\(record.displayTitle)")
+        statusBanner = KaonaL10n.tr("meeting.saved_to_notes")
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
@@ -2113,7 +2125,7 @@ public final class KaonaConferenceManager: ObservableObject {
         }
         let base = KaonaSharedConfig.engineBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !base.isEmpty, let url = URL(string: "\(base)/api/conferences/from-text") else {
-            statusBanner = "Configure d’abord l’adresse de ton PC dans Paramètres."
+            statusBanner = KaonaL10n.tr("meeting.need_computer")
             return
         }
         var req = URLRequest(url: url)
@@ -2130,10 +2142,10 @@ public final class KaonaConferenceManager: ObservableObject {
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         if let (_, resp) = try? await KaonaNetworkGate.data(for: req),
            let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-            statusBanner = "💻 Réunion synchronisée avec Kaona Flow PC !"
+            statusBanner = KaonaL10n.tr("meeting.sent_to_computer")
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } else {
-            statusBanner = "PC hors-ligne — sauvegarde-la dans Notes Kaona ID en attendant."
+            statusBanner = KaonaL10n.tr("meeting.computer_off")
         }
     }
 
@@ -2243,6 +2255,7 @@ public struct KaonaConferenceTabView: View {
     @State private var newConfTitle: String = ""
     @State private var newParticipantName: String = ""
     @State private var showAddParticipantAlert: Bool = false
+    @State private var conferenceToDelete: KaonaConferenceRecord? = nil
 
     @State private var humanNotesDraft: String = ""
     @State private var qaQuestionInput: String = ""
@@ -2266,10 +2279,19 @@ public struct KaonaConferenceTabView: View {
 
     private var lang: KaonaUILanguage { daemon.uiLanguage }
 
+    /// Partage de la réunion affichée, seulement quand elle a du contenu.
+    private var shareCurrentConferenceAction: (() -> Void)? {
+        guard let conf = manager.currentConference, !conf.segments.isEmpty else { return nil }
+        return {
+            preparedShareURL = manager.prepareExportFileURL(record: conf, format: selectedExportFormat)
+            showExportSheet = true
+        }
+    }
+
     public var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.045, green: 0.045, blue: 0.052).ignoresSafeArea()
+                KaonaTheme.background.ignoresSafeArea()
 
                 ScrollView {
                     VStack(spacing: 14) {
@@ -2278,6 +2300,20 @@ public struct KaonaConferenceTabView: View {
                         }
 
                         liveStudioHeaderCard
+
+                        KaonaMeetingSyncRow(
+                            status: daemon.kaonaIdStatus,
+                            lang: lang,
+                            meetingCount: manager.conferences.count,
+                            onOpenSettings: {
+                                NotificationCenter.default.post(
+                                    name: Notification.Name("fr.lucasmoreau.kaonaspeech.selectDashboardTab"),
+                                    object: 4
+                                )
+                            },
+                            onImport: { showImportSheet = true },
+                            onShare: shareCurrentConferenceAction
+                        )
 
                         if !manager.conferences.isEmpty && !manager.isRecording {
                             savedConferencesStrip
@@ -2296,46 +2332,21 @@ public struct KaonaConferenceTabView: View {
             }
             .navigationTitle(KaonaL10n.tr("tab.conference", lang))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: { showImportSheet = true }) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "square.and.arrow.down")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(lang == .fr ? "Importer" : "Import")
-                                .font(.system(size: 11.5, weight: .semibold))
-                        }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Color.white.opacity(0.10)))
-                    }
-                    .buttonStyle(.plain)
+            .alert(
+                KaonaL10n.tr("meetings.delete_title", lang),
+                isPresented: Binding(get: { conferenceToDelete != nil }, set: { if !$0 { conferenceToDelete = nil } }),
+                presenting: conferenceToDelete
+            ) { item in
+                Button(KaonaL10n.tr("confirm.delete", lang), role: .destructive) {
+                    manager.deleteConference(id: item.id)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if let conf = manager.currentConference, !conf.segments.isEmpty {
-                        Button(action: {
-                            preparedShareURL = manager.prepareExportFileURL(record: conf, format: selectedExportFormat)
-                            showExportSheet = true
-                        }) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "square.and.arrow.up")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                Text(lang == .fr ? "Exporter" : "Export")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                            }
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+                Button(KaonaL10n.cancelButton(lang), role: .cancel) {}
+            } message: { item in
+                Text(String(format: KaonaL10n.tr(daemon.kaonaIdStatus.syncsMeetingsNotes ? "meetings.delete_msg_synced" : "meetings.delete_msg_local", lang), item.displayTitle))
             }
-            .alert(lang == .fr ? "Ajouter un participant" : "Add Participant", isPresented: $showAddParticipantAlert) {
-                TextField(lang == .fr ? "Prénom (ex : Sarah)" : "Name", text: $newParticipantName)
-                Button(lang == .fr ? "Ajouter" : "Add") {
+            .alert(KaonaL10n.tr("meeting.add_person", lang), isPresented: $showAddParticipantAlert) {
+                TextField(KaonaL10n.tr("meeting.first_name", lang), text: $newParticipantName)
+                Button(KaonaL10n.tr("common.add", lang)) {
                     manager.addParticipant(newParticipantName)
                     newParticipantName = ""
                 }
@@ -2386,7 +2397,7 @@ public struct KaonaConferenceTabView: View {
     private var statusBannerView: some View {
         HStack(spacing: 8) {
             Text(manager.statusBanner)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(.caption, weight: .medium))
                 .foregroundColor(.white)
             Spacer()
             Button(action: { manager.statusBanner = "" }) {
@@ -2396,7 +2407,7 @@ public struct KaonaConferenceTabView: View {
             .buttonStyle(.plain)
         }
         .padding(11)
-        .background(Color(red: 0.16, green: 0.28, blue: 0.25))
+        .background(KaonaTheme.glassStrong)
         .cornerRadius(14)
     }
 
@@ -2406,19 +2417,19 @@ public struct KaonaConferenceTabView: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 10) {
                 Circle()
-                    .fill(manager.isRecording ? (manager.isPaused ? Color.orange : Color.red) : Color(red: 0.56, green: 0.90, blue: 0.84))
+                    .fill(manager.isRecording ? (manager.isPaused ? Color.orange : Color.red) : KaonaTheme.accent)
                     .frame(width: 9, height: 9)
 
                 if manager.isRecording {
                     Text(String(format: "%02d:%02d", Int(manager.elapsedSec) / 60, Int(manager.elapsedSec) % 60))
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                        .font(.system(.subheadline, weight: .bold).monospacedDigit())
                         .foregroundColor(.white)
-                    Text("• \(manager.liveDetectedSpeaker)")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                    Text("· \(KaonaConferenceDefaults.shownName(manager.liveDetectedSpeaker, lang))")
+                        .font(.system(.footnote, weight: .semibold))
+                        .foregroundColor(KaonaTheme.accent)
                 } else {
-                    Text(lang == .fr ? "STUDIO RÉUNION & DIARISATION IA" : "MEETING STUDIO & AI DIARIZATION")
-                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(KaonaL10n.tr("meeting.new", lang))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundColor(Color(white: 0.66))
                 }
 
@@ -2426,11 +2437,11 @@ public struct KaonaConferenceTabView: View {
 
                 if manager.isRecording {
                     Button(action: { manager.addBookmark() }) {
-                        Label(lang == .fr ? "Temps fort" : "Bookmark", systemImage: "star.fill")
-                            .font(.system(size: 11, weight: .bold))
+                        Label(KaonaL10n.tr("meeting.bookmark", lang), systemImage: "star.fill")
+                            .font(.system(.caption, weight: .bold))
                             .foregroundColor(.yellow)
                             .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
+                            .kaonaSmallButton()
                             .background(Capsule().fill(Color.yellow.opacity(0.15)))
                     }
                     .buttonStyle(.plain)
@@ -2439,28 +2450,28 @@ public struct KaonaConferenceTabView: View {
 
             if !manager.isRecording {
                 TextField(
-                    lang == .fr ? "Titre de la réunion (optionnel — généré auto par l’IA)" : "Meeting title (optional — auto-generated)",
+                    KaonaL10n.tr("meeting.title_hint", lang),
                     text: $newConfTitle
                 )
-                .font(.system(size: 13))
+                .font(.footnote)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
                 .background(Color.black.opacity(0.35))
                 .foregroundColor(.white)
                 .cornerRadius(12)
             } else {
-                // Live speaker switcher pills ("✨ Auto IA" + Participants + "+")
+                // Live speaker switcher pills ("Auto IA" + Participants + "+")
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
-                        speakerModePill(id: "__auto__", title: "✨ Auto IA")
+                        speakerModePill(id: "__auto__", title: KaonaL10n.tr("meeting.auto_speaker", lang))
                         ForEach(manager.activeSessionRecord?.participants ?? KaonaConferenceDefaults.participants, id: \.self) { spk in
-                            speakerModePill(id: spk, title: "🗣️ \(spk)")
+                            speakerModePill(id: spk, title: KaonaConferenceDefaults.shownName(spk, lang))
                         }
                         Button(action: { showAddParticipantAlert = true }) {
                             Image(systemName: "plus")
-                                .font(.system(size: 11.5, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                                 .foregroundColor(.white)
-                                .frame(width: 28, height: 28)
+                                .kaonaSmallButton(square: true)
                                 .background(Circle().fill(Color.white.opacity(0.12)))
                         }
                         .buttonStyle(.plain)
@@ -2469,7 +2480,7 @@ public struct KaonaConferenceTabView: View {
 
                 if !manager.livePartialText.isEmpty {
                     Text("« \(manager.livePartialText) »")
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .foregroundColor(Color(white: 0.85))
                         .lineLimit(2)
                         .padding(9)
@@ -2481,56 +2492,34 @@ public struct KaonaConferenceTabView: View {
 
             HStack(spacing: 9) {
                 if !manager.isRecording {
-                    Button(action: {
+                    KaonaGlassCapsuleButton(
+                        symbol: "record.circle.fill",
+                        title: KaonaL10n.tr("meeting.start", lang),
+                        tint: Color(red: 1.0, green: 0.45, blue: 0.42)
+                    ) {
                         manager.startConference(customTitle: newConfTitle)
                         newConfTitle = ""
-                    }) {
-                        HStack {
-                            Spacer()
-                            Image(systemName: "record.circle.fill")
-                            Text(lang == .fr ? "Démarrer la réunion" : "Start Meeting")
-                                .font(.system(size: 13.5, weight: .bold))
-                            Spacer()
-                        }
-                        .foregroundColor(.black)
-                        .padding(.vertical, 11)
-                        .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
                     }
-                    .buttonStyle(.plain)
                 } else {
-                    Button(action: { manager.pauseOrResumeConference() }) {
-                        HStack(spacing: 5) {
-                            Image(systemName: manager.isPaused ? "play.fill" : "pause.fill")
-                            Text(manager.isPaused ? (lang == .fr ? "Reprendre" : "Resume") : "Pause")
-                        }
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(Capsule().fill(Color.white.opacity(0.14)))
+                    KaonaGlassCapsuleButton(
+                        symbol: manager.isPaused ? "play.fill" : "pause.fill",
+                        title: manager.isPaused ? (KaonaL10n.tr("meeting.resume", lang)) : "Pause"
+                    ) {
+                        manager.pauseOrResumeConference()
                     }
-                    .buttonStyle(.plain)
 
-                    Button(action: {
+                    KaonaGlassCapsuleButton(
+                        symbol: "stop.fill",
+                        title: KaonaL10n.tr("meeting.finish", lang),
+                        tint: Color(red: 1.0, green: 0.45, blue: 0.42)
+                    ) {
                         Task { await manager.stopAndFinalizeConference() }
-                    }) {
-                        HStack {
-                            Spacer()
-                            Image(systemName: "stop.fill")
-                            Text(lang == .fr ? "Terminer & Synthétiser" : "Finish & Summarize")
-                                .font(.system(size: 13, weight: .bold))
-                            Spacer()
-                        }
-                        .foregroundColor(.white)
-                        .padding(.vertical, 10)
-                        .background(Capsule().fill(Color(red: 0.88, green: 0.22, blue: 0.18)))
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
         .padding(15)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(24)
         .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.12), lineWidth: 1))
     }
@@ -2539,11 +2528,7 @@ public struct KaonaConferenceTabView: View {
         let selected = manager.liveSpeakerMode == id
         return Button(action: { manager.selectLiveSpeaker(id) }) {
             Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundColor(selected ? .black : .white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(selected ? Color(red: 0.56, green: 0.90, blue: 0.84) : Color.white.opacity(0.10)))
+                .kaonaPill(prominent: selected)
         }
         .buttonStyle(.plain)
     }
@@ -2558,16 +2543,16 @@ public struct KaonaConferenceTabView: View {
                     HStack(spacing: 6) {
                         Button(action: { manager.selectedConferenceId = item.id }) {
                             Text(item.displayTitle)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(.caption, weight: .semibold))
                                 .lineLimit(1)
                                 .foregroundColor(active ? .black : .white)
                         }
                         .buttonStyle(.plain)
 
                         if active && manager.conferences.count > 0 {
-                            Button(action: { manager.deleteConference(id: item.id) }) {
+                            Button(action: { conferenceToDelete = item }) {
                                 Image(systemName: "trash")
-                                    .font(.system(size: 10.5, weight: .bold))
+                                    .font(.system(.caption, weight: .bold))
                                     .foregroundColor(active ? .black.opacity(0.75) : Color(white: 0.6))
                             }
                             .buttonStyle(.plain)
@@ -2575,7 +2560,7 @@ public struct KaonaConferenceTabView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(Capsule().fill(active ? Color(red: 0.56, green: 0.90, blue: 0.84) : Color.white.opacity(0.09)))
+                    .background(Capsule().fill(active ? KaonaTheme.accent : Color.white.opacity(0.09)))
                 }
             }
         }
@@ -2583,49 +2568,45 @@ public struct KaonaConferenceTabView: View {
 
     private func conferenceDetailPanel(_ conf: KaonaConferenceRecord) -> some View {
         VStack(alignment: .leading, spacing: 13) {
-            // Smart Speaker Clue Suggestions Banner ("Salut Marc" -> ✓ Confirmer)
+            // Smart Speaker Clue Suggestions Banner ("Salut Marc" -> Confirmer)
             ForEach(conf.speakerSuggestions) { sug in
                 HStack(spacing: 8) {
                     Image(systemName: "person.wave.2.fill")
-                        .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                        .foregroundColor(KaonaTheme.accent)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(lang == .fr ? "Est-ce que \(sug.targetSpeaker) s’appelle **\(sug.suggestedName)** ?" : "Is \(sug.targetSpeaker) named **\(sug.suggestedName)**?")
-                            .font(.system(size: 12))
+                        Text(KaonaL10n.tr("meeting.is_named", lang, with: [KaonaConferenceDefaults.shownName(sug.targetSpeaker, lang), sug.suggestedName]))
+                            .font(.caption)
                             .foregroundColor(.white)
                         Text(sug.evidenceQuote)
-                            .font(.system(size: 10.5))
+                            .font(.caption)
                             .foregroundColor(Color(white: 0.62))
                             .lineLimit(1)
                     }
                     Spacer()
-                    Button(lang == .fr ? "✓ Confirmer" : "✓ Confirm") {
+                    Button(KaonaL10n.tr("common.yes", lang)) {
                         manager.confirmSpeakerSuggestion(sug, in: conf.id)
                     }
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.black)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                    .kaonaPill(prominent: true)
                     .buttonStyle(.plain)
 
                     Button(action: { manager.dismissSpeakerSuggestion(sug, in: conf.id) }) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11))
+                            .font(.caption)
                             .foregroundColor(Color(white: 0.65))
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(11)
-                .background(.ultraThinMaterial)
+                .background(KaonaTheme.glass)
                 .cornerRadius(16)
             }
 
             // 4 Sub-Tabs: Compacté | Entier | Notes hybrides | Q&A IA
             Picker("", selection: $detailSubTab) {
-                Text(lang == .fr ? "✨ Compacté" : "✨ Compact").tag(0)
-                Text(lang == .fr ? "📜 Entier" : "📜 Full").tag(1)
-                Text(lang == .fr ? "📝 Hybrides" : "📝 Hybrid").tag(2)
-                Text("💬 Q&A IA").tag(3)
+                Text(KaonaL10n.tr("meeting.view_short", lang)).tag(0)
+                Text(KaonaL10n.tr("meeting.view_full", lang)).tag(1)
+                Text(KaonaL10n.tr("meeting.view_notes", lang)).tag(2)
+                Text(KaonaL10n.tr("meeting.view_questions", lang)).tag(3)
             }
             .pickerStyle(.segmented)
 
@@ -2647,11 +2628,11 @@ public struct KaonaConferenceTabView: View {
         return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 9) {
                 Text(conf.displayTitle)
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(.body, weight: .bold))
                     .foregroundColor(.white)
 
                 Text(comp.contextOverview)
-                    .font(.system(size: 12.5))
+                    .font(.footnote)
                     .foregroundColor(Color(white: 0.80))
 
                 if !comp.topics.isEmpty {
@@ -2659,8 +2640,8 @@ public struct KaonaConferenceTabView: View {
                         HStack(spacing: 6) {
                             ForEach(comp.topics, id: \.self) { t in
                                 Text("#\(t)")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                                    .font(.system(.caption, weight: .semibold))
+                                    .foregroundColor(KaonaTheme.accent)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
                                     .background(Capsule().fill(Color.white.opacity(0.08)))
@@ -2679,87 +2660,79 @@ public struct KaonaConferenceTabView: View {
                             } else {
                                 Image(systemName: "brain.head.profile")
                             }
-                            Text(lang == .fr ? "Synthèse IA Approfondie" : "Deep AI Digest")
+                            Text(KaonaL10n.tr("meeting.digest", lang))
                         }
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                        .kaonaPill(prominent: true)
                     }
                     .buttonStyle(.plain)
 
                     Button(action: { manager.toggleRoundTableAudio(for: conf) }) {
                         HStack(spacing: 5) {
                             Image(systemName: manager.isPlayingRoundTable ? "stop.fill" : "headphones")
-                            Text(manager.isPlayingRoundTable ? "Stop" : (lang == .fr ? "Table Ronde Audio" : "Round Table"))
+                            Text(manager.isPlayingRoundTable ? "Stop" : (KaonaL10n.tr("meeting.listen", lang)))
                         }
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(Capsule().fill(Color.white.opacity(0.13)))
+                        .kaonaPill()
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(14)
-            .background(.ultraThinMaterial)
+            .background(KaonaTheme.glass)
             .cornerRadius(20)
 
             if !conf.aiExecutiveDigest.isEmpty {
-                sectionCard(title: lang == .fr ? "🧠 SYNTHÈSE EXÉCUTIVE IA" : "🧠 AI EXECUTIVE SUMMARY") {
+                sectionCard(title: KaonaL10n.tr("meeting.digest_title", lang)) {
                     Text(conf.aiExecutiveDigest)
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .foregroundColor(.white)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
             if !conf.bookmarks.isEmpty {
-                sectionCard(title: lang == .fr ? "⭐ TEMPS FORTS MARQUÉS" : "⭐ BOOKMARKS") {
+                sectionCard(title: KaonaL10n.tr("meeting.bookmarks", lang)) {
                     ForEach(conf.bookmarks) { bm in
-                        Text("[\(bm.mmss)] ⭐ \(bm.label)\(bm.excerpt.isEmpty ? "" : " — « \(bm.excerpt) »")")
-                            .font(.system(size: 12))
+                        Text("[\(bm.mmss)] \(bm.label)\(bm.excerpt.isEmpty ? "" : " — « \(bm.excerpt) »")")
+                            .font(.caption)
                             .foregroundColor(.yellow)
                     }
                 }
             }
 
             if !comp.speakerStats.isEmpty {
-                sectionCard(title: lang == .fr ? "👥 TEMPS DE PAROLE PAR INTERLOCUTEUR" : "👥 SPEAKER SHARE") {
+                sectionCard(title: KaonaL10n.tr("meeting.speaking_time", lang)) {
                     ForEach(comp.speakerStats) { st in
                         HStack {
-                            Text(st.speaker)
-                                .font(.system(size: 12.5, weight: .semibold))
+                            Text(KaonaConferenceDefaults.shownName(st.speaker, lang))
+                                .font(.system(.footnote, weight: .semibold))
                                 .foregroundColor(.white)
                             Spacer()
-                            Text("\(st.turns) tours • \(st.words) mots (\(st.sharePercent)%)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                            Text(KaonaL10n.tr("meeting.speaking_detail", lang, with: [st.turns, st.words, st.sharePercent]))
+                                .font(.caption.monospacedDigit())
+                                .foregroundColor(KaonaTheme.accent)
                         }
                     }
                 }
             }
 
             if !comp.keyPoints.isEmpty {
-                sectionCard(title: lang == .fr ? "📌 GRANDES LIGNES & POINTS CLÉS" : "📌 KEY POINTS") {
+                sectionCard(title: KaonaL10n.tr("meeting.key_points", lang)) {
                     ForEach(comp.keyPoints, id: \.self) { kp in
                         Text("• \(kp.replacingOccurrences(of: "**", with: ""))")
-                            .font(.system(size: 12.5))
+                            .font(.footnote)
                             .foregroundColor(.white)
                     }
                 }
             }
 
             if !comp.actionItems.isEmpty {
-                sectionCard(title: lang == .fr ? "✅ DÉCISIONS & ACTIONS À SUIVRE" : "✅ ACTION ITEMS") {
+                sectionCard(title: KaonaL10n.tr("meeting.todo", lang)) {
                     ForEach(comp.actionItems, id: \.self) { ai in
                         let cleanAction = ai.replacingOccurrences(of: "**", with: "")
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("☐ \(cleanAction)")
-                                .font(.system(size: 12.5))
-                                .foregroundColor(Color(red: 0.66, green: 0.95, blue: 0.88))
+                            Text("\(cleanAction)")
+                                .font(.footnote)
+                                .foregroundColor(KaonaTheme.accent)
                             KaonaQuickScheduleStripView(sourceText: cleanAction, lang: lang, alwaysShowCompactTrigger: true)
                         }
                     }
@@ -2785,38 +2758,34 @@ public struct KaonaConferenceTabView: View {
                 }) {
                     HStack(spacing: 4) {
                         Image(systemName: "globe")
-                        Text(lang == .fr ? "Traduire tout" : "Translate All")
+                        Text(KaonaL10n.tr("meeting.translate_all", lang))
                     }
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(.black)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                    .kaonaPill(prominent: true)
                 }
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(.ultraThinMaterial)
+            .background(KaonaTheme.glass)
             .cornerRadius(14)
 
             ForEach(conf.segments) { seg in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 7) {
                         Button(action: {
-                            renameInput = seg.speaker
+                            renameInput = KaonaConferenceDefaults.shownName(seg.speaker, lang)
                             renameClusterWide = true
                             renamingSegment = seg
                         }) {
                             HStack(spacing: 4) {
-                                Text(seg.speaker)
-                                    .font(.system(size: 11.5, weight: .bold))
+                                Text(KaonaConferenceDefaults.shownName(seg.speaker, lang))
+                                    .font(.system(.caption, weight: .bold))
                                 Image(systemName: "pencil")
-                                    .font(.system(size: 9.5))
+                                    .font(.caption)
                             }
-                            .foregroundColor(Color(red: 0.62, green: 0.92, blue: 0.86))
+                            .foregroundColor(KaonaTheme.accent)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
+                            .kaonaSmallButton()
                             .background(Capsule().fill(Color.white.opacity(0.09)))
                         }
                         .buttonStyle(.plain)
@@ -2826,11 +2795,11 @@ public struct KaonaConferenceTabView: View {
                         }) {
                             HStack(spacing: 4) {
                                 Image(systemName: manager.playingSegmentId == seg.id ? "stop.fill" : "play.fill")
-                                    .font(.system(size: 9.5))
+                                    .font(.caption)
                                 Text(seg.fullTimestampBadge)
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(.caption.monospacedDigit())
                             }
-                            .foregroundColor(manager.playingSegmentId == seg.id ? Color(red: 0.56, green: 0.90, blue: 0.84) : Color(white: 0.62))
+                            .foregroundColor(manager.playingSegmentId == seg.id ? KaonaTheme.accent : Color(white: 0.62))
                         }
                         .buttonStyle(.plain)
 
@@ -2838,19 +2807,19 @@ public struct KaonaConferenceTabView: View {
                     }
 
                     Text(seg.text)
-                        .font(.system(size: 13.5))
+                        .font(.footnote)
                         .foregroundColor(.white)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if let tr = seg.translatedText, !tr.isEmpty {
-                        Text("🌐 \(tr)")
-                            .font(.system(size: 12.5))
-                            .foregroundColor(Color(red: 0.72, green: 0.88, blue: 0.98))
+                        Text("\(tr)")
+                            .font(.footnote)
+                            .foregroundColor(Color(white: 0.853))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(12)
-                .background(.ultraThinMaterial)
+                .background(KaonaTheme.glass)
                 .cornerRadius(16)
             }
         }
@@ -2858,7 +2827,7 @@ public struct KaonaConferenceTabView: View {
 
     private func hybridNotesView(_ conf: KaonaConferenceRecord) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionCard(title: lang == .fr ? "📝 MES NOTES RAPIDES" : "📝 MY QUICK NOTES") {
+            sectionCard(title: KaonaL10n.tr("meeting.my_notes", lang)) {
                 TextEditor(text: $humanNotesDraft)
                     .frame(height: 115)
                     .scrollContentBackground(.hidden)
@@ -2879,22 +2848,24 @@ public struct KaonaConferenceTabView: View {
                             ProgressView().tint(.black)
                         } else {
                             Image(systemName: "sparkles")
-                            Text(lang == .fr ? "Enrichir mes notes avec la transcription" : "Enrich Notes with Transcript")
-                                .font(.system(size: 12.5, weight: .bold))
+                            Text(KaonaL10n.tr("meeting.enrich", lang))
+                                .font(.system(.footnote, weight: .bold))
                         }
                         Spacer()
                     }
-                    .foregroundColor(.black)
-                    .padding(.vertical, 10)
-                    .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(minHeight: KaonaTheme.minTouch)
+                    .kaonaGlass(in: Capsule(), tint: KaonaTheme.accent, interactive: true)
                 }
                 .buttonStyle(.plain)
             }
 
             if !conf.granolaEnrichedNotes.isEmpty {
-                sectionCard(title: lang == .fr ? "✨ NOTES HYBRIDES ENRICHIES" : "✨ ENRICHED HYBRID NOTES") {
+                sectionCard(title: KaonaL10n.tr("meeting.enriched", lang)) {
                     Text(conf.granolaEnrichedNotes)
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .foregroundColor(.white)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2907,26 +2878,22 @@ public struct KaonaConferenceTabView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
                     ForEach([
-                        lang == .fr ? "Quelles sont les actions à suivre ?" : "What are the action items?",
-                        lang == .fr ? "Rédige un récap court pour WhatsApp" : "Short WhatsApp recap",
-                        lang == .fr ? "Quelles décisions ont été prises ?" : "Key decisions made?"
+                        KaonaL10n.tr("meeting.ask1", lang),
+                        KaonaL10n.tr("meeting.ask2", lang),
+                        KaonaL10n.tr("meeting.ask3", lang)
                     ], id: \.self) { preset in
                         Button(preset) {
                             Task { await manager.askQuestion(confId: conf.id, question: preset) }
                         }
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.white.opacity(0.11)))
+                        .kaonaPill()
                         .buttonStyle(.plain)
                     }
                 }
             }
 
             HStack(spacing: 8) {
-                TextField(lang == .fr ? "Pose une question sur la réunion…" : "Ask about this meeting…", text: $qaQuestionInput)
-                    .font(.system(size: 13))
+                TextField(KaonaL10n.tr("meeting.ask_hint", lang), text: $qaQuestionInput)
+                    .font(.footnote)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
                     .background(Color.black.opacity(0.35))
@@ -2940,15 +2907,15 @@ public struct KaonaConferenceTabView: View {
                 }) {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.system(size: 26))
-                        .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
+                        .foregroundColor(KaonaTheme.accent)
                 }
                 .buttonStyle(.plain)
             }
 
             ForEach(conf.qaHistory) { qa in
-                sectionCard(title: "❓ \(qa.question)") {
+                sectionCard(title: "\(qa.question)") {
                     Text(qa.answer)
-                        .font(.system(size: 12.5))
+                        .font(.footnote)
                         .foregroundColor(.white)
                 }
             }
@@ -2959,35 +2926,33 @@ public struct KaonaConferenceTabView: View {
         VStack(spacing: 8) {
             Image(systemName: "person.3.sequence.fill")
                 .font(.system(size: 28))
-                .foregroundColor(Color(red: 0.56, green: 0.90, blue: 0.84))
-            Text(lang == .fr ? "Mode Réunion Kaona Flow" : "Kaona Flow Meeting Mode")
-                .font(.system(size: 14.5, weight: .bold))
+                .foregroundColor(KaonaTheme.accent)
+            Text(KaonaL10n.tr("meeting.empty_title", lang))
+                .font(.system(.subheadline, weight: .bold))
                 .foregroundColor(.white)
             Text(
-                lang == .fr
-                    ? "Diarisation vocale F0 multi-interlocuteurs, Mode Compacté & Entier, Notes hybrides, Table Ronde Audio et export en 8 formats."
-                    : "Multi-speaker F0 diarization, Compact & Full transcripts, Hybrid Notes, Round-Table Audio, and 8-format export."
+                KaonaL10n.tr("meeting.empty_text", lang)
             )
-            .font(.system(size: 12))
+            .font(.caption)
             .foregroundColor(Color(white: 0.65))
             .multilineTextAlignment(.center)
         }
         .padding(22)
         .frame(maxWidth: .infinity)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(22)
     }
 
     private func sectionCard<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(.caption, weight: .semibold))
                 .foregroundColor(Color(white: 0.65))
             content()
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial)
+        .background(KaonaTheme.glass)
         .cornerRadius(18)
     }
 
@@ -2999,21 +2964,22 @@ public struct KaonaConferenceTabView: View {
                 Button(action: { showAudioFileImporter = true }) {
                     HStack {
                         Image(systemName: "waveform.badge.plus")
-                        Text(lang == .fr ? "Importer un fichier audio (.m4a, .wav, .mp3)" : "Import Audio File (.m4a, .wav, .mp3)")
-                            .font(.system(size: 13, weight: .bold))
+                        Text(KaonaL10n.tr("meeting.import_audio", lang))
+                            .font(.system(.footnote, weight: .bold))
                         Spacer()
                     }
-                    .foregroundColor(.black)
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: KaonaTheme.minTouch)
+                    .kaonaGlass(in: Capsule(), tint: KaonaTheme.accent, interactive: true)
                 }
                 .buttonStyle(.plain)
 
-                Text(lang == .fr ? "OU COLLER UNE TRANSCRIPTION TEXTE :" : "OR PASTE RAW TRANSCRIPT:")
-                    .font(.system(size: 10.5, weight: .semibold))
+                Text(KaonaL10n.tr("meeting.import_text", lang))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundColor(Color(white: 0.65))
 
-                TextField(lang == .fr ? "Titre de la réunion" : "Meeting title", text: $importTitle)
+                TextField(KaonaL10n.tr("meeting.title", lang), text: $importTitle)
                     .padding(10)
                     .background(Color.white.opacity(0.08))
                     .cornerRadius(12)
@@ -3035,8 +3001,8 @@ public struct KaonaConferenceTabView: View {
                 }) {
                     HStack {
                         Spacer()
-                        Text(lang == .fr ? "Créer & Structurer la réunion" : "Create & Structure Meeting")
-                            .font(.system(size: 13.5, weight: .bold))
+                        Text(KaonaL10n.tr("meeting.create", lang))
+                            .font(.system(.footnote, weight: .bold))
                         Spacer()
                     }
                     .foregroundColor(.white)
@@ -3047,8 +3013,8 @@ public struct KaonaConferenceTabView: View {
                 Spacer()
             }
             .padding(18)
-            .background(Color(red: 0.06, green: 0.06, blue: 0.07).ignoresSafeArea())
-            .navigationTitle(lang == .fr ? "Importer une réunion" : "Import Meeting")
+            .background(Color(white: 0.062).ignoresSafeArea())
+            .navigationTitle(KaonaL10n.tr("meeting.import", lang))
             .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -3072,13 +3038,15 @@ public struct KaonaConferenceTabView: View {
                         HStack {
                             Spacer()
                             Image(systemName: "square.and.arrow.up")
-                            Text(lang == .fr ? "Partager / Enregistrer (\(selectedExportFormat.fileExtension.uppercased()))" : "Share (\(selectedExportFormat.fileExtension.uppercased()))")
-                                .font(.system(size: 13.5, weight: .bold))
+                            Text(KaonaL10n.tr("meeting.share", lang, with: [selectedExportFormat.fileExtension.uppercased()]))
+                                .font(.system(.footnote, weight: .bold))
                             Spacer()
                         }
-                        .foregroundColor(.black)
-                        .padding(.vertical, 12)
-                        .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(minHeight: KaonaTheme.minTouch)
+                        .kaonaGlass(in: Capsule(), tint: KaonaTheme.accent, interactive: true)
                     }
                     .buttonStyle(.plain)
                 }
@@ -3087,8 +3055,8 @@ public struct KaonaConferenceTabView: View {
                     manager.saveConferenceToKaonaNotes(conf)
                     showExportSheet = false
                 }) {
-                    Label(lang == .fr ? "📌 Sauver dans Notes Kaona ID" : "📌 Save to Kaona ID Notes", systemImage: "note.text.badge.plus")
-                        .font(.system(size: 13, weight: .semibold))
+                    Label(KaonaL10n.tr("meeting.to_notes", lang), systemImage: "note.text.badge.plus")
+                        .font(.system(.footnote, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
@@ -3102,8 +3070,8 @@ public struct KaonaConferenceTabView: View {
                         showExportSheet = false
                     }
                 }) {
-                    Label(lang == .fr ? "💻 Envoyer vers Kaona Flow PC" : "💻 Send to Kaona Flow PC", systemImage: "desktopcomputer")
-                        .font(.system(size: 13, weight: .semibold))
+                    Label(KaonaL10n.tr("meeting.to_computer", lang), systemImage: "desktopcomputer")
+                        .font(.system(.footnote, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
@@ -3114,8 +3082,8 @@ public struct KaonaConferenceTabView: View {
                 Spacer()
             }
             .padding(18)
-            .background(Color(red: 0.06, green: 0.06, blue: 0.07).ignoresSafeArea())
-            .navigationTitle(lang == .fr ? "Exporter (8 formats)" : "Export (8 Formats)")
+            .background(Color(white: 0.062).ignoresSafeArea())
+            .navigationTitle(KaonaL10n.tr("meeting.export", lang))
             .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -3123,41 +3091,42 @@ public struct KaonaConferenceTabView: View {
     private func renameSpeakerSheet(conf: KaonaConferenceRecord, segment: KaonaConferenceSegment) -> some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
-                TextField(lang == .fr ? "Nom de l’interlocuteur" : "Speaker name", text: $renameInput)
+                TextField(KaonaL10n.tr("meeting.person_name", lang), text: $renameInput)
                     .padding(11)
                     .background(Color.white.opacity(0.10))
                     .cornerRadius(12)
                     .foregroundColor(.white)
 
                 Toggle(
-                    lang == .fr ? "Appliquer à toutes ses prises de parole (+ mémoriser sa voix)" : "Apply to all turns (+ save voiceprint)",
+                    KaonaL10n.tr("meeting.apply_name", lang),
                     isOn: $renameClusterWide
                 )
-                .font(.system(size: 12.5))
+                .font(.footnote)
                 .foregroundColor(.white)
 
                 Button(action: {
                     manager.renameSpeaker(
                         in: conf.id,
                         segmentId: segment.id,
-                        newName: renameInput,
+                        // Left as it is shown, a voice without a name keeps the stored one.
+                        newName: renameInput == KaonaConferenceDefaults.shownName(segment.speaker, lang) ? segment.speaker : renameInput,
                         applyToCluster: renameClusterWide
                     )
                     renamingSegment = nil
                 }) {
                     Text(KaonaL10n.tr("settings.save", lang))
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundColor(.black)
+                        .font(.system(.footnote, weight: .bold))
+                        .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .background(Capsule().fill(Color(red: 0.56, green: 0.90, blue: 0.84)))
+                        .frame(minHeight: KaonaTheme.minTouch)
+                        .kaonaGlass(in: Capsule(), tint: KaonaTheme.accent, interactive: true)
                 }
                 .buttonStyle(.plain)
                 Spacer()
             }
             .padding(18)
-            .background(Color(red: 0.06, green: 0.06, blue: 0.07).ignoresSafeArea())
-            .navigationTitle(lang == .fr ? "Identifier l’interlocuteur" : "Identify Speaker")
+            .background(Color(white: 0.062).ignoresSafeArea())
+            .navigationTitle(KaonaL10n.tr("meeting.who", lang))
             .navigationBarTitleDisplayMode(.inline)
         }
     }

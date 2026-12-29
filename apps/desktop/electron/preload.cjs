@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 contextBridge.exposeInMainWorld("kaonaElectron", {
   // Local token of the engine, read by the main process from the profile.
   getEngineToken: () => ipcRenderer.sendSync("engine-token"),
+  // Port of the engine (KAONA_PORT read by the main process, 18765 by default).
+  getEnginePort: () => ipcRenderer.sendSync("engine-port"),
   getPathForFile: (file) => {
     try {
       if (webUtils && typeof webUtils.getPathForFile === "function") {
@@ -72,6 +74,15 @@ contextBridge.exposeInMainWorld("kaonaElectron", {
       return false;
     }
   })(),
+  appVersion: (() => {
+    try {
+      return String(ipcRenderer.sendSync("kaona-flow:platform-info-sync")?.version || "");
+    } catch (_) {
+      return "";
+    }
+  })(),
+  openDownloadPage: () => ipcRenderer.invoke("kaona-flow:open-download-page"),
+  engineNeverRan: () => ipcRenderer.invoke("kaona-flow:engine-never-ran"),
   engineSetup: {
     getState: () => ipcRenderer.invoke("engine-setup-state"),
     start: () => ipcRenderer.invoke("engine-setup-start"),
@@ -84,10 +95,10 @@ contextBridge.exposeInMainWorld("kaonaElectron", {
     ipcRenderer.on("vision-state", handler);
     return () => ipcRenderer.removeListener("vision-state", handler);
   },
-  // Kaona Clipboard (LAN transfer + share links). No file path or peer address crosses here:
+  // Kaolu Clipboard (LAN transfer + share links). No file path or peer address crosses here:
   // files are picked by the main process, peers are chosen by their discovery id.
   clipboard: {
-    getState: () => ipcRenderer.invoke("kaona-flow:clipboard-state"),
+    getState: (opened) => ipcRenderer.invoke("kaona-flow:clipboard-state", opened === true),
     setHubEnabled: (enabled) => ipcRenderer.invoke("kaona-flow:clipboard-set-hub", Boolean(enabled)),
     setExpiry: (expiry) => ipcRenderer.invoke("kaona-flow:clipboard-set-expiry", String(expiry || "")),
     addText: (text) => ipcRenderer.invoke("kaona-flow:clipboard-add-text", String(text || "")),
@@ -98,7 +109,6 @@ contextBridge.exposeInMainWorld("kaonaElectron", {
     copyLink: (id) => ipcRenderer.invoke("kaona-flow:clipboard-copy-link", String(id || "")),
     sendToPeer: (itemId, peerId) =>
       ipcRenderer.invoke("kaona-flow:clipboard-send-peer", { itemId: String(itemId || ""), peerId: String(peerId || "") }),
-    syncCloud: () => ipcRenderer.invoke("kaona-flow:clipboard-sync-cloud"),
     // Pairing with another computer (kaona-lan): the decisions are native dialogs of the main process.
     pairStart: (mode) => ipcRenderer.invoke("kaona-flow:clipboard-pair-start", mode === "code" ? "code" : "qr"),
     pairCancel: () => ipcRenderer.invoke("kaona-flow:clipboard-pair-cancel"),
@@ -106,16 +116,12 @@ contextBridge.exposeInMainWorld("kaonaElectron", {
     pairWithLink: (uri) => ipcRenderer.invoke("kaona-flow:clipboard-pair-link", String(uri || "")),
     pairWithCode: (address) => ipcRenderer.invoke("kaona-flow:clipboard-pair-code", String(address || "")),
     removeDevice: (peerId) => ipcRenderer.invoke("kaona-flow:clipboard-remove-device", String(peerId || "")),
-    // New relay key; the answer carries the new pairing QR code.
-    regenerateKey: () => ipcRenderer.invoke("kaona-flow:clipboard-regenerate-key"),
-    // Kaona ID signed out or another account: the relay token kept by the main process is dropped.
-    resetRelayToken: () => ipcRenderer.invoke("kaona-flow:clipboard-relay-token-reset"),
     onUpdated: (cb) => {
       const handler = (_e, items) => cb(items);
       ipcRenderer.on("kaona-flow:clipboard-updated", handler);
       return () => ipcRenderer.removeListener("kaona-flow:clipboard-updated", handler);
     },
-    // Clips from another device only (LAN hub, relay): { count, deviceName }.
+    // Clips from another device only: { count, deviceName }.
     onReceived: (cb) => {
       const handler = (_e, info) => cb(info);
       ipcRenderer.on("kaona-flow:clipboard-received", handler);

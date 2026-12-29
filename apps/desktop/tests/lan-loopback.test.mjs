@@ -172,24 +172,91 @@ test('lan: pairing needs a yes on both devices; a no stores nothing', async () =
   }
 });
 
-test('lan: a wrong QR secret is refused, three failures close the window', async () => {
+/** The connections `node` receives from now on come from the address `from()` names. */
+function comingFrom(node, from) {
+  const onIncoming = node.onIncoming.bind(node);
+  node.onIncoming = (conn, kind) => {
+    conn.remoteIp = from();
+    return onIncoming(conn, kind);
+  };
+}
+
+test('lan: a wrong QR secret is refused; the device that insists is left out, another one still pairs', async () => {
   const A = makeNode('A');
+  let from = '192.0.2.66';
+  comingFrom(A.node, () => from);
   try {
     await A.node.listen([HOST]);
     const { uri } = A.node.openPairing('qr');
     const forged = uri.replace(/s=[^&]+/, `s=${Buffer.alloc(16, 7).toString('base64url')}`);
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 4; i += 1) {
       const B = makeNode(`B${i}`);
       await assert.rejects(B.node.pairFromUri(forged), /pairing-refused|closed|socket/);
       await B.node.close();
     }
     await wait(20);
-    assert.equal(A.node.pairingWindow, null);
+    assert.equal(A.node.pairingOpen(), true, 'the window is still open');
     assert.equal(A.node.peers.list().length, 0);
-    // even the right secret is useless now
+    assert.equal(A.log.pair.length, 0, 'nobody was asked');
+    // that address is refused until the next window, even with the right secret
     const C = makeNode('C');
     await assert.rejects(C.node.pairFromUri(uri));
     await C.node.close();
+    // the phone or computer that scanned the code pairs
+    from = '192.0.2.10';
+    const D = makeNode('D');
+    assert.equal((await D.node.pairFromUri(uri)).id, A.node.id.toString('hex'));
+    await D.node.close();
+    await wait(30);
+    assert.deepEqual(A.node.peers.list().map((x) => x.id), [D.node.id.toString('hex')]);
+  } finally {
+    await A.node.close();
+  }
+});
+
+test('lan: code mode, a code can be tried three times per window, whatever the addresses', async () => {
+  const A = makeNode('A', { channelLimits: { connectionsPerMinutePerIp: 100 } });
+  let from = '';
+  comingFrom(A.node, () => from);
+  /** Reads the receiver's nonce, which is enough to know its code, then leaves. True when it was given. */
+  const peek = async () => {
+    const identity = x509.generateIdentity();
+    const conn = await channel.connect({ identity, host: HOST, port: A.node.addresses[0].port, expectedId: A.node.id }).catch(() => null);
+    if (!conn) return false;
+    try {
+      await conn.send({ t: 'hello', proto: 'kaona-lan/1', op: 'pair-code', caps: [] });
+      await conn.next('hello');
+      await conn.send({ t: 'pair-commit', c: '0'.repeat(64), name: 'x', platform: 'windows' });
+      await conn.next('pair-nonce');
+      return true;
+    } catch {
+      return false;
+    } finally {
+      conn.destroy();
+      await wait(40);
+    }
+  };
+  try {
+    await A.node.listen([HOST]);
+    // one address: two tries, then it is left out and the window stays for the others
+    A.node.openPairing('code');
+    from = '192.0.2.66';
+    assert.deepEqual([await peek(), await peek(), await peek(), await peek()], [true, true, false, false]);
+    assert.equal(A.node.pairingOpen(), true);
+    from = '192.0.2.10';
+    const B = makeNode('B');
+    assert.equal((await B.node.pairWithCode(`${HOST}:${A.node.addresses[0].port}`)).id, A.node.id.toString('hex'));
+    await B.node.close();
+    await wait(30);
+    // a new address each time: three tries in all, then the window closes
+    A.node.openPairing('code');
+    let tries = 0;
+    for (let i = 0; i < 8; i += 1) {
+      from = `192.0.2.${100 + i}`;
+      if (await peek()) tries += 1;
+    }
+    assert.equal(tries, 3);
+    assert.equal(A.node.pairingWindow, null);
   } finally {
     await A.node.close();
   }
@@ -352,6 +419,31 @@ async function hostile(p) {
   await conn.next('hello');
   return conn;
 }
+
+test('lan: auto-accept takes documents; programs and scripts are still asked', async () => {
+  const asked = tmpDir('asked');
+  const auto = tmpDir('auto');
+  const { A, B, close } = await pairedPair({ a: { consent: () => ({ accept: true, destDir: asked }) } });
+  A.node.peers.update(B.node.id.toString('hex'), { autoAccept: { enabled: true, dir: auto } });
+  const src = tmpDir('send');
+  const send = async (...names) => {
+    for (const n of names) {
+      fs.mkdirSync(path.dirname(path.join(src, n)), { recursive: true });
+      fs.writeFileSync(path.join(src, n), n);
+    }
+    await B.node.send(A.node.id.toString('hex'), A.node.addresses, [path.join(src, names[0].split('/')[0])]);
+    await wait(30);
+  };
+  await send('photo.jpg');
+  assert.equal(A.log.offers.length, 0, 'no question for a photo');
+  assert.deepEqual(fs.readdirSync(auto), ['photo.jpg']);
+  await send('kit/readme.txt', 'kit/lib/version.DLL');
+  assert.equal(A.log.offers.length, 1, 'asked');
+  assert.equal(A.log.offers[0].names[0], 'kit/lib/version.DLL', 'named first');
+  assert.deepEqual(fs.readdirSync(auto), ['photo.jpg'], 'nothing in the automatic folder');
+  assert.deepEqual(fs.readdirSync(asked), ['kit']);
+  await close();
+});
 
 test('lan: hostile offers from a paired peer are refused before any sheet', async () => {
   const p = await pairedPair({ a: { channelLimits: { connectionsPerMinutePerIp: 100 } } });
@@ -547,7 +639,7 @@ test('lan: a stalled pairing exchange is cut at a deadline, counted, and the win
     await wait(600); // past the 300 ms step deadline, well under the 2 s idle timeout it keeps resetting
     assert.equal(attacker.conn.closed, true, 'the stalled connection is cut');
     assert.equal(A.node.pairingWindow.busy, false, 'the window is released');
-    assert.equal(A.node.pairingWindow.failures, 1, 'the stall counts as a failure');
+    assert.deepEqual([...A.node.pairingWindow.failures.values()], [1], 'the stall counts as a failure');
     // the legitimate scanner pairs right after
     const peer = await B.node.pairFromUri(uri);
     assert.equal(peer.id, A.node.id.toString('hex'));
@@ -560,20 +652,27 @@ test('lan: a stalled pairing exchange is cut at a deadline, counted, and the win
   }
 });
 
-test('lan: code mode too; three stalls close the window instead of locking it', async () => {
+test('lan: code mode too; a device that stalls twice is left out and the window is free', async () => {
   const A = makeNode('A', { limits: { pairingStepMs: 200 }, channelLimits: { idleMs: 2000 } });
   const attackers = [];
+  let from = '192.0.2.66';
+  comingFrom(A.node, () => from);
   try {
     await A.node.listen([HOST]);
     A.node.openPairing('code');
-    for (let n = 1; n <= 3; n += 1) {
+    for (let n = 1; n <= 2; n += 1) {
       const a = await stallingPairer(A, 'pair-code');
       attackers.push(a);
       await wait(450);
       assert.equal(a.conn.closed, true);
-      if (n < 3) assert.deepEqual([A.node.pairingWindow.failures, A.node.pairingWindow.busy], [n, false]);
+      assert.deepEqual([A.node.pairingWindow.failures.get(from), A.node.pairingWindow.busy], [n, false]);
     }
-    assert.equal(A.node.pairingWindow, null, 'closed after three failures, never silently locked');
+    await assert.rejects(stallingPairer(A, 'pair-code'));
+    assert.equal(A.node.pairingWindow.busy, false);
+    from = '192.0.2.10';
+    const B = makeNode('B');
+    assert.equal((await B.node.pairWithCode(`${HOST}:${A.node.addresses[0].port}`)).id, A.node.id.toString('hex'));
+    await B.node.close();
   } finally {
     for (const a of attackers) a.stop();
     await A.node.close();

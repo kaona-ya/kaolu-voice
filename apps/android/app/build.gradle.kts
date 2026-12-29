@@ -17,8 +17,8 @@ val releasePassword = System.getenv("KAONA_ANDROID_KEYSTORE_PASSWORD")?.takeIf {
 
 // Adresses des services en ligne (aucune dans le dépôt). Lues dans local.properties (ignoré par git)
 // ou, à défaut, dans l'environnement :
-//   kaona.apiUrl    / KAONA_API        compte Kaona ID (origine https)
-//   kaona.relayUrl  / KAONA_RELAY_URL  relais de partage et de signalement (origine https)
+//   kaona.apiUrl    / KAONA_API        Compte Kaolu (origine https)
+//   kaona.relayUrl  / KAONA_RELAY_URL  relais de signalement (origine https)
 // Une adresse absente ou invalide vaut "" : la fonction qui en dépend est désactivée.
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
@@ -83,12 +83,12 @@ android {
     }
 
     defaultConfig {
-        // Kaona Flow (ex-Kaona Speech), fiche 05 : identifiant de la fiche Google Play.
+        // Kaolu Voice : identifiant de la fiche Google Play.
         applicationId = "fr.lucasmoreau.kaona.flow"
         minSdk = 26
         targetSdk = 36
-        versionCode = 244
-        versionName = "2.4.4"
+        versionCode = 2120
+        versionName = "2.12.0"
         buildConfigField("String", "KAONA_API_URL", "\"$kaonaApiUrl\"")
         buildConfigField("String", "KAONA_RELAY_URL", "\"$kaonaRelayUrl\"")
     }
@@ -128,7 +128,7 @@ tasks.named("preBuild") { dependsOn(generateNetworkSecurityConfig) }
 
 dependencies {
     // Pure Android SDK & Kotlin stdlib — zero proprietary or bloated external dependencies
-    // Tests only (JVM, never in the app): Kaona Clipboard pairing and payload helpers.
+    // Tests only (JVM, never in the app): Kaolu Clipboard pairing and payload helpers.
     testImplementation("junit:junit:4.13.2")
     // The real org.json for the JVM tests (android.jar only has stubs): relay list parsing.
     testImplementation("org.json:json:20240303")

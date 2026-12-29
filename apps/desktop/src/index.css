@@ -2,6 +2,15 @@
 @import "./theme-g.css";
 @import "./aura-g.css";
 
+/* The app's text sizes. A screen uses these and nothing between them; kit buttons keep their own 12.5 px. */
+@theme {
+  --text-note: 11px;
+  --text-xs: 12px;
+  --text-item: 13px;
+  --text-sm: 14px;
+  --text-xl: 20px;
+}
+
 /* Aura label: Inter sits about 1 px low in its line box, so the shift is smaller than the kit default. */
 .k-aura > .k-lab,
 .k-liquid > .k-lab,
@@ -54,14 +63,14 @@ html[data-theme="light"] .k-aura.k-aura--rec,
   --k-fg: #f3f4f8;
   --k-muted: rgba(243, 244, 248, 0.72);
   --k-dim: rgba(243, 244, 248, 0.56);
-  /* Default theme (« Sombre Kaona »): the dark base tinted white / silver, the colour of the Kaona Flow
+  /* Default theme (« Sombre Kaona »): the dark base tinted white / silver, the colour of the Kaolu Voice
      logo. The other themes keep their lavender and sky accents (pinned below). */
   --k-accent: #e3e6ec;
   --k-accent-2: #b3bac6;
   --k-accent-rgb: 227, 230, 236;
   --k-accent-2-rgb: 179, 186, 198;
   --k-radius: 14px;
-  /* App colour: the dominant colour of the Kaona Flow icon (shared tokens in theme-g.css). */
+  /* App colour: the dominant colour of the Kaolu Voice icon (shared tokens in theme-g.css). */
   --kg-tint: #b9c0cc;
   --kg-font: var(--k-font);
   --k-font: "Kaona Inter", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -167,7 +176,7 @@ select optgroup {
   color: #f3f4f8;
 }
 
-/* Smart scrollbars (Kaona Capture & Kaona Player look): invisible at rest, shown in the theme's
+/* Smart scrollbars (Kaolu Capture & Kaolu Player look): invisible at rest, shown in the theme's
    colour while the area scrolls (data-scrolling, set by main.tsx) or when the pointer is on the thumb. */
 ::-webkit-scrollbar {
   width: 8px;
@@ -205,7 +214,7 @@ select optgroup {
   -webkit-app-region: no-drag;
 }
 
-/* ─── Living Cover (Affiche vivante, ported from Kaona Capture & Kaona Player) ─── */
+/* ─── Living Cover (Affiche vivante, ported from Kaolu Capture & Kaolu Player) ─── */
 .living-cover {
   position: fixed;
   inset: 0;
@@ -329,7 +338,7 @@ html:not([data-theme]) .living-cover {
 }
 .insp__h b {
   display: block;
-  font-size: 14px;
+  font-size: var(--text-sm);
   font-weight: 600;
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -337,7 +346,7 @@ html:not([data-theme]) .living-cover {
 .insp__h span {
   display: block;
   color: var(--k-dim);
-  font-size: 12px;
+  font-size: var(--text-xs);
   margin-top: 3px;
 }
 .insp__txt {
@@ -345,7 +354,7 @@ html:not([data-theme]) .living-cover {
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.18);
   box-shadow: inset 0 0 0 1px var(--k-line);
-  font-size: 13px;
+  font-size: var(--text-item);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -366,7 +375,7 @@ html:not([data-theme]) .living-cover {
   justify-content: space-between;
   gap: 12px;
   padding: 5px 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 16px;
   color: var(--k-dim);
 }
@@ -378,7 +387,7 @@ html:not([data-theme]) .living-cover {
 }
 .insp__empty {
   color: var(--k-dim);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 
@@ -566,14 +575,14 @@ html[data-theme="light"] .k-aura.k-aura--danger:hover,
   background: var(--kg-tint-line);
 }
 
-/* Brand: values of the Kaona suite wordmark */
+/* Brand: values of the Kaolu Suite wordmark */
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 2px 10px 18px;
   font-weight: 800;
-  font-size: 19px;
+  font-size: var(--text-xl);
   letter-spacing: -0.025em;
   line-height: 1.1;
   color: var(--k-fg);
@@ -612,7 +621,7 @@ html[data-theme="light"] .k-aura.k-aura--danger:hover,
   box-shadow: inset 0 0 0 1px var(--kg-tint-line);
   color: var(--k-fg);
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--text-item);
   line-height: 16px;
   text-align: start;
   cursor: pointer;
@@ -660,7 +669,7 @@ html[data-theme="light"] .k-aura.k-aura--danger:hover,
   background: rgba(255, 255, 255, 0.07);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
   color: var(--k-muted);
-  font: 500 11px/1 var(--k-font);
+  font: 500 var(--text-note)/1 var(--k-font);
 }
 html[data-theme="light"] .k-key {
   background: rgba(20, 24, 34, 0.06);
@@ -687,7 +696,7 @@ html[data-theme="light"] .side__open-btn.is-listening {
   background: var(--kg-island);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k-line) 45%, transparent);
   color: var(--k-muted);
-  font-size: 13px;
+  font-size: var(--text-item);
   font-weight: 500;
   line-height: 16px;
   cursor: pointer;
@@ -701,6 +710,11 @@ html[data-theme="light"] .side__open-btn.is-listening {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+/* Arabic letters go lower than the 16 px line: the cut box is taller, the row keeps its height. */
+.side__ask .truncate,
+.k-lab.truncate {
+  line-height: 22px;
 }
 .side__ask svg {
   display: block;
@@ -732,7 +746,7 @@ html[data-theme="light"] .side__open-btn.is-listening {
 .nav__title {
   margin: 0;
   padding: 14px 10px 6px;
-  font-size: 11.5px;
+  font-size: var(--text-note);
   font-weight: 500;
   line-height: 15px;
   color: var(--k-dim);
@@ -753,7 +767,7 @@ html[data-theme="light"] .side__open-btn.is-listening {
   color: var(--k-muted);
   text-align: start;
   width: 100%;
-  font-size: 13px;
+  font-size: var(--text-item);
   font-weight: 500;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
@@ -786,11 +800,11 @@ html[data-theme="light"] .side__open-btn.is-listening {
 .nav__item small {
   margin-inline-start: auto;
   color: var(--k-dim);
-  font-size: 11px;
+  font-size: var(--text-note);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-/* Kaona Kit `counter`: clips received from another device, on the Kaona Clipboard entry. */
+/* Kaona Kit `counter`: clips received from another device, on the Kaolu Clipboard entry. */
 .nav__count {
   margin-inline-start: auto;
   min-width: 18px;
@@ -800,7 +814,7 @@ html[data-theme="light"] .side__open-btn.is-listening {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 10.5px;
+  font-size: var(--text-note);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--k-fg);
@@ -929,7 +943,7 @@ html[data-theme="light"] .side__open-btn.is-listening {
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  font-size: 9.5px;
+  font-size: var(--text-note);
 }
 .kaona-shell.is-rail .side__foot {
   flex-direction: column;
@@ -962,7 +976,7 @@ html[data-theme="light"] .side__open-btn.is-listening {
   align-items: center;
   border-radius: 8px;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   font-weight: 500;
   line-height: 16px;
   color: var(--k-fg);
@@ -1135,7 +1149,7 @@ html[data-theme="light"] .side__ask--local svg {
     0 6px 18px rgba(0, 0, 0, 0.68);
 }
 
-/* ─── Kaona Kit 1.0.0 — Theme Integration & Priority Gestures (Kaona Flow) ─── */
+/* ─── Kaona Kit 1.0.0 — Theme Integration & Priority Gestures (Kaolu Voice) ─── */
 :root {
   --kaona-accent: var(--k-accent);
   --kaona-yes: #68bdb0;
@@ -1145,7 +1159,7 @@ html[data-theme="light"] .side__ask--local svg {
   --kaona-toast-z: 90;
 }
 
-/* Match Kaona Flow dark themes by default (system light override handled below) */
+/* Match Kaolu Voice dark themes by default (system light override handled below) */
 .ktoast {
   --kt-fg: rgba(243, 244, 248, 0.94);
   --kt-dim: rgba(243, 244, 248, 0.62);
@@ -1505,7 +1519,7 @@ html[data-theme="light"] .kaona-shell :is(.kf-on-dark, .bg-black, .bg-zinc-900, 
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font: 500 11.5px/1 var(--kg-font);
+  font: 500 var(--text-note)/1 var(--kg-font);
   color: var(--k-muted);
   white-space: nowrap;
 }
@@ -1529,7 +1543,7 @@ html[data-theme="light"] .kaona-shell :is(.kf-on-dark, .bg-black, .bg-zinc-900, 
 /* Counter / discreet tag: just the figure. */
 .k-count {
   display: inline-block;
-  font: 500 11px/1 var(--kg-font);
+  font: 500 var(--text-note)/1 var(--kg-font);
   font-variant-numeric: tabular-nums;
   color: var(--k-dim);
   white-space: nowrap;
@@ -1565,7 +1579,7 @@ html[data-theme="light"] .kaona-shell :is(.kf-on-dark, .bg-black, .bg-zinc-900, 
   border-radius: 9px;
   background: none;
   color: var(--kg-fg);
-  font: 500 12.5px/1.2 var(--kg-font);
+  font: 500 var(--text-xs)/1.2 var(--kg-font);
   text-align: start;
   cursor: pointer;
 }
@@ -1596,16 +1610,16 @@ html[data-theme="light"] .kaona-shell :is(.kf-on-dark, .bg-black, .bg-zinc-900, 
 }
 .kas-dialog__title {
   margin: 0 0 4px;
-  font: 600 15px/1.3 var(--kg-font);
+  font: 600 var(--text-sm)/1.3 var(--kg-font);
 }
 .kas-dialog__hint {
   margin: 0 0 12px;
   color: var(--kg-muted);
-  font: 400 12.5px/1.45 var(--kg-font);
+  font: 400 var(--text-xs)/1.45 var(--kg-font);
 }
 .kas-dialog__hint--small {
   margin: 6px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-note);
 }
 .kas-dialog__keys {
   display: grid;
@@ -1621,15 +1635,15 @@ html[data-theme="light"] .kaona-shell :is(.kf-on-dark, .bg-black, .bg-zinc-900, 
 .kas-dialog__keys .k-key {
   min-width: 28px;
   height: 28px;
-  font-size: 13px;
+  font-size: var(--text-item);
 }
 .kas-dialog__empty {
   color: var(--kg-muted);
-  font: 500 12.5px/1 var(--kg-font);
+  font: 500 var(--text-xs)/1 var(--kg-font);
 }
 .kas-dialog__note {
   margin: 10px 0 0;
-  font: 500 12px/1.4 var(--kg-font);
+  font: 500 var(--text-xs)/1.4 var(--kg-font);
   color: var(--kg-muted);
 }
 .kas-dialog__note.is-error {
@@ -1640,7 +1654,7 @@ html[data-theme="light"] .kaona-shell :is(.kf-on-dark, .bg-black, .bg-zinc-900, 
   align-items: center;
   gap: 8px;
   margin-top: 14px;
-  font: 500 12.5px/1.2 var(--kg-font);
+  font: 500 var(--text-xs)/1.2 var(--kg-font);
   cursor: pointer;
 }
 .kas-dialog__actions {
@@ -1659,12 +1673,12 @@ html[data-theme="light"] .kaona-shell :is(.kf-on-dark, .bg-black, .bg-zinc-900, 
 }
 .kas-list__head h4 {
   margin: 0 0 8px;
-  font: 600 12.5px/1.2 var(--kg-font);
+  font: 600 var(--text-xs)/1.2 var(--kg-font);
 }
 .kas-list__empty {
   margin: 0;
   color: var(--kg-muted);
-  font: 400 12px/1.45 var(--kg-font);
+  font: 400 var(--text-xs)/1.45 var(--kg-font);
 }
 .kas-list__rows {
   display: grid;
@@ -1681,15 +1695,15 @@ html[data-theme="light"] .kaona-shell :is(.kf-on-dark, .bg-black, .bg-zinc-900, 
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 500 12px/1.2 var(--kg-font);
+  font: 500 var(--text-xs)/1.2 var(--kg-font);
 }
 .kas-list__scope {
   color: var(--kg-muted);
-  font: 400 11px/1 var(--kg-font);
+  font: 400 var(--text-note)/1 var(--kg-font);
 }
 .kas-list__fail {
   color: #ff8a94;
-  font: 400 11px/1 var(--kg-font);
+  font: 400 var(--text-note)/1 var(--kg-font);
 }
 .kas-list__row .k-keys {
   margin-inline-start: 0;
@@ -1714,7 +1728,7 @@ html[data-theme="light"] .k-liquid[aria-pressed="true"]:not(.k-liquid--round) { 
 /* Option cards (themes, startup choices): glass, the selection shows as a lighter background. */
 .k-liquid.k-opt {
   height: auto; min-height: 36px; padding: 9px 14px; justify-content: flex-start; text-align: start;
-  white-space: normal; font-size: 12px; line-height: 1.35; width: 100%;
+  white-space: normal; font-size: var(--text-xs); line-height: 1.35; width: 100%;
 }
 .k-liquid.k-opt > * { line-height: 1.35; }
 .k-liquid.k-opt > .k-lab { transform: none; display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
@@ -1770,7 +1784,7 @@ html[data-theme="light"] input[type="range"]::-webkit-slider-thumb {
 .k-accent-dot:focus-visible { outline: 2px solid var(--k-fg); outline-offset: 3px; }
 
 /* Empty shortcut. */
-.k-keys-none { font: 400 11.5px/1 var(--kg-font); color: var(--k-dim); }
+.k-keys-none { font: 400 var(--text-note)/1 var(--kg-font); color: var(--k-dim); }
 
 /* Checkboxes: a small glass square, tinted when checked. */
 input[type="checkbox"] {
@@ -1812,7 +1826,7 @@ html[data-theme="light"] .k-seg[data-wrap] > button[aria-checked="true"], html[d
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 400;
   line-height: 1.3;
   color: var(--kg-muted);
@@ -1891,4 +1905,18 @@ html[data-theme="light"] .k-seg[data-wrap] > button[aria-checked="true"], html[d
   .kaona-shell .side-fold {
     display: none;
   }
+}
+
+/* One height for a row: single-line fields and lists take the 32 px of the buttons beside them. */
+.kaona__main :is(input[type="text"], input[type="password"], input[type="email"], input[type="number"], input:not([type])):not(.bg-transparent),
+.kaona__main .kselect__btn {
+  height: 32px;
+  min-height: 32px;
+  padding-block: 0;
+}
+
+/* The sound settings come from the kit in fractions of the text around them: brought to the scale. */
+.ksons__desc,
+.ksons__soustitre {
+  font-size: var(--text-note) !important;
 }

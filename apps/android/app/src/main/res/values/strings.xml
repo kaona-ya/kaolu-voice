@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Kaona Flow</string>
-    <string name="ime_service_label">Kaona Flow — Voice AI Keyboard</string>
-    <string name="ime_subtype_label">Multilingual Voice (Kaona Flow)</string>
-    <string name="accessibility_service_label">Kaona Flow — Direct Cursor Dictation</string>
-    <string name="accessibility_service_description">Allows the Kaona Flow floating dictation bubble to insert transcribed voice text into the active input field of other apps without switching keyboards, read non-password field context for dictation accuracy, and optionally detect word corrections made right after dictating (45s window) to suggest dictionary entries. Password fields are always excluded.</string>
-    <string name="clipboard_share_label">Kaona Clipboard</string>
+    <string name="app_name">Kaolu Voice</string>
+    <string name="ime_service_label">Kaolu Voice keyboard</string>
+    <string name="ime_subtype_label">Dictation</string>
+    <string name="accessibility_service_label">Kaolu Voice: write at the cursor</string>
+    <string name="accessibility_service_description">Lets the Kaolu Voice bubble type your dictation into the app you are using. It reads the name of the app in front: it is shown on the bubble, saved with the dictation in your history, and sent with it to your paired computer if you have one, and to your Kaolu Account if you sync your history. It reads the text of the field you dictate into, to insert at the cursor, and for 45 seconds the changes you make in that same field, to suggest dictionary words. That text stays on your phone. Fields that Android marks as password fields are never read or filled in.</string>
 </resources>

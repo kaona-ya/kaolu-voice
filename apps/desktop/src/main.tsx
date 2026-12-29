@@ -1,16 +1,19 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { initKaonaKitEnvironment, listenKaonaSounds } from "./kaonaKit";
+import { activateFlowSounds, initKaonaKitEnvironment, listenKaonaSounds } from "./kaonaKit";
 import { App } from "./App";
 import { openEngineSocket } from "./api";
 import "./index.css";
 import "./aura-g.js";
 import { initAccentColor } from "./accentColor";
 import { initLocalUi } from "./localUi";
+import { normalizeLangCode } from "./i18n/languages";
+import { translateKey, type TranslationKey } from "./i18n/translations";
 
 initKaonaKitEnvironment();
 initAccentColor();
 initLocalUi();
+activateFlowSounds();
 listenKaonaSounds();
 
 // Smart scrollbars (index.css): the scrolled element carries data-scrolling while it moves and for
@@ -61,6 +64,9 @@ listenKaonaSounds();
   connect();
 })();
 
+/** Texts shown outside I18nProvider: the language it last wrote on the page. */
+const shellText = (key: TranslationKey) => translateKey(normalizeLangCode(document.documentElement.lang) || "en", key);
+
 class RootErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { error: Error | null }
@@ -91,7 +97,7 @@ class RootErrorBoundary extends React.Component<
           }}
         >
           <div style={{ fontSize: "15px", fontWeight: 600, color: "#9fd9cf" }}>
-            Rechargement de l'interface Kaona Flow…
+            {shellText("err.reloading")}
           </div>
           <div style={{ fontSize: "12px", color: "#9d9c98", maxWidth: "520px", textAlign: "center" }}>
             {String(this.state.error?.message || this.state.error)}
@@ -101,15 +107,15 @@ class RootErrorBoundary extends React.Component<
             style={{
               padding: "8px 18px",
               borderRadius: "999px",
-              background: "#9fd9cf",
-              color: "#0c0d10",
-              border: "none",
+              background: "rgba(159, 217, 207, 0.12)",
+              color: "#9fd9cf",
+              border: "1px solid rgba(159, 217, 207, 0.32)",
               fontWeight: 600,
               fontSize: "12px",
               cursor: "pointer",
             }}
           >
-            Recharger maintenant (Ctrl+R)
+            {shellText("err.reload")}
           </button>
         </div>
       );

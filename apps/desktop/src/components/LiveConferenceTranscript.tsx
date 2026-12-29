@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { ArrowDown, Check, Copy, TextSelect } from "lucide-react";
 import type { ConferenceSegment } from "../api";
 import { useI18n } from "../i18n/I18nContext";
+import { speakerName } from "../i18n/speakerName";
 
 /**
  * Live transcript of a conference being recorded (Mode Conférence).
@@ -24,12 +25,16 @@ type Props = {
 
 const NEAR_BOTTOM_PX = 28;
 
-export function liveTranscriptText(segments: ConferenceSegment[], clockOf: (s: ConferenceSegment) => string): string {
+export function liveTranscriptText(
+  segments: ConferenceSegment[],
+  clockOf: (s: ConferenceSegment) => string,
+  t: ReturnType<typeof useI18n>["t"]
+): string {
   return segments
     .filter((s) => (s.text || "").trim())
     .map((s) => {
       const clock = clockOf(s);
-      return `${clock ? `[${clock}] ` : ""}${s.speaker} : ${s.text.trim()}`;
+      return `${clock ? `[${clock}] ` : ""}${speakerName(s.speaker, t)} : ${s.text.trim()}`;
     })
     .join("\n\n");
 }
@@ -107,7 +112,7 @@ export const LiveConferenceTranscript: React.FC<Props> = ({
             {t("conf.live.title")}
             <span className={`font-normal ${textMuted}`}>· {visible.length}</span>
           </div>
-          <div className={`text-[11px] mt-0.5 ${textMuted}`}>{t("conf.live.hint")}</div>
+          <div className={`text-note mt-0.5 ${textMuted}`}>{t("conf.live.hint")}</div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <button
@@ -116,7 +121,7 @@ export const LiveConferenceTranscript: React.FC<Props> = ({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => copy(selectionText, "selection")}
             disabled={!selectionText}
-            className={`px-3 py-1.5 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer transition disabled:opacity-40 disabled:cursor-default ${btnSecondary}`}
+            className={`px-3 py-1.5 text-note font-medium flex items-center gap-1.5 cursor-pointer transition disabled:opacity-40 disabled:cursor-default ${btnSecondary}`}
           >
             {copied === "selection" ? <Check className="w-3.5 h-3.5" /> : <TextSelect className="w-3.5 h-3.5" />}
             <span className="k-lab">{copied === "selection" ? t("conf.live.copied") : t("conf.live.copySelection")}</span>
@@ -124,9 +129,9 @@ export const LiveConferenceTranscript: React.FC<Props> = ({
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => copy(liveTranscriptText(visible, clockOf), "all")}
+            onClick={() => copy(liveTranscriptText(visible, clockOf, t), "all")}
             disabled={visible.length === 0}
-            className={`px-3 py-1.5 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer transition disabled:opacity-40 disabled:cursor-default ${btnSecondary}`}
+            className={`px-3 py-1.5 text-note font-medium flex items-center gap-1.5 cursor-pointer transition disabled:opacity-40 disabled:cursor-default ${btnSecondary}`}
           >
             {copied === "all" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
             <span className="k-lab">{copied === "all" ? t("conf.live.copied") : t("conf.live.copyAll")}</span>
@@ -138,7 +143,7 @@ export const LiveConferenceTranscript: React.FC<Props> = ({
         <div
           ref={scrollRef}
           onScroll={onScroll}
-          className={`kf-live-transcript max-h-[46vh] min-h-[120px] overflow-y-auto px-4 pb-4 space-y-3 select-text cursor-text text-[13px] leading-relaxed ${textPrimary}`}
+          className={`kf-live-transcript max-h-[46vh] min-h-[120px] overflow-y-auto px-4 pb-4 space-y-3 select-text cursor-text text-item leading-relaxed ${textPrimary}`}
         >
           {visible.length === 0 ? (
             <p className={`select-none cursor-default text-xs py-6 text-center ${textMuted}`}>{t("conf.live.waiting")}</p>
@@ -152,13 +157,13 @@ export const LiveConferenceTranscript: React.FC<Props> = ({
               return (
                 <p key={seg.id} className="whitespace-pre-wrap break-words">
                   {clock && (
-                    <span className={`select-none mr-2 text-[10.5px] font-mono tabular-nums ${textMuted}`}>{clock}</span>
+                    <span className={`select-none mr-2 text-note font-mono tabular-nums ${textMuted}`}>{clock}</span>
                   )}
-                  <span className="font-semibold text-[#9fd9cf]">{seg.speaker} :</span> {seg.text.trim()}
+                  <span className="font-semibold text-[#9fd9cf]">{speakerName(seg.speaker, t)} :</span> {seg.text.trim()}
                   {translated && (
                     <>
                       {"\n"}
-                      <span className={`text-[12px] italic ${textMuted}`}>{translated}</span>
+                      <span className={`text-xs italic ${textMuted}`}>{translated}</span>
                     </>
                   )}
                 </p>
@@ -171,7 +176,7 @@ export const LiveConferenceTranscript: React.FC<Props> = ({
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={jumpToLive}
-            className={`absolute bottom-3 right-5 px-3 py-1 text-[11px] font-medium flex items-center gap-1 shadow-lg cursor-pointer ${btnSecondary}`}
+            className={`absolute bottom-3 right-5 px-3 py-1 text-note font-medium flex items-center gap-1 shadow-lg cursor-pointer ${btnSecondary}`}
           >
             <ArrowDown className="w-3 h-3" />
             <span className="k-lab">{t("conf.live.follow")}</span>

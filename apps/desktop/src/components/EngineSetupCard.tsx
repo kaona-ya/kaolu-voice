@@ -8,7 +8,7 @@ import { useI18n } from "../i18n/I18nContext";
  * (uv, Python 3.12 and its packages) by itself on the very first start. This card asks first,
  * and shows the install while it runs. Hidden in development and once the engine is installed.
  */
-export const EngineSetupCard: React.FC = () => {
+export const EngineSetupCard: React.FC<{ onState?: (state: EngineSetupState) => void }> = ({ onState }) => {
   const { t } = useI18n();
   const bridge = typeof window !== "undefined" ? window.kaonaElectron?.engineSetup : undefined;
   const [state, setState] = useState<EngineSetupState>("ready");
@@ -30,6 +30,9 @@ export const EngineSetupCard: React.FC = () => {
     const id = window.setInterval(refresh, state === "installing" ? 2000 : 5000);
     return () => window.clearInterval(id);
   }, [bridge, refresh, state]);
+
+  // The dashboard does not call the engine « stopped » while it is not installed yet.
+  useEffect(() => onState?.(state), [onState, state]);
 
   if (!bridge || state === "ready") return null;
 

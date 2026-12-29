@@ -27,6 +27,8 @@ import {
   QuickRephraseVersionItem,
 } from "../api";
 import { useI18n } from "../i18n/I18nContext";
+import { shortcutDefault } from "../shortcutDefaults";
+import { appLabel, styleLabel } from "../i18n/builtinNames";
 import { KaonaCheck } from "./KaonaCheck";
 import {
   computePillVisuals,
@@ -66,7 +68,7 @@ export const FloatingPill: React.FC = () => {
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [hovered, setHovered] = useState<boolean>(false);
   const [wsSyncTick, setWsSyncTick] = useState<number>(0);
-  const [shortcutLabel, setShortcutLabel] = useState<string>(keyLabel("RightCtrl"));
+  const [shortcutLabel, setShortcutLabel] = useState<string>(keyLabel(shortcutDefault("shortcut_ptt")));
   // Visibility outside dictation (default: visible as a subtle compact capsule; user can toggle in Settings)
   const [oledAutoHide, setOledAutoHide] = useState<boolean>(false);
   // Visibility & Discreet / Streamer mode toggles
@@ -109,6 +111,7 @@ export const FloatingPill: React.FC = () => {
     app_name: string;
     window_title?: string;
     hwnd?: number;
+    inClipboard: boolean;
   } | null>(null);
   const [enablingUipi, setEnablingUipi] = useState<boolean>(false);
   // Floating Temporary Notepad Widget (ONLY shown when a dictation finishes
@@ -263,7 +266,7 @@ export const FloatingPill: React.FC = () => {
               playSoundCue("cancel");
             } else if (data.state === "error") {
               setState("error");
-              setErrorMessage(data.error || "Aucune voix détectée");
+              setErrorMessage(data.error || "");
               playSoundCue("error");
               setSubDictationInConf(false);
               setLiveTranscript("");
@@ -331,7 +334,7 @@ export const FloatingPill: React.FC = () => {
                 text: data.text,
                 raw_text: data.raw_text,
                 mode: data.mode,
-                app_name: data.app_name || osText("Bureau Windows", "Bureau macOS", "Bureau Ubuntu"),
+                app_name: appLabel(data.app_name, t),
                 entryId: data.entry?.id,
               });
             }
@@ -339,9 +342,10 @@ export const FloatingPill: React.FC = () => {
             setUnfocusedNotepad(null);
           } else if (data.type === "uipi_admin_blocked") {
             setUipiBlockedToast({
-              app_name: data.app_name || "Fenêtre Admin",
+              app_name: data.app_name || "Windows",
               window_title: data.window_title,
               hwnd: data.hwnd,
+              inClipboard: data.in_clipboard !== false,
             });
           } else if (data.type === "uipi_bridge_updated") {
             if (data.status?.bridge_running) {
@@ -395,7 +399,7 @@ export const FloatingPill: React.FC = () => {
             syncFromSettingsPayload(data.settings);
             // A new push-to-talk shows at once, not after a restart (blank = the default).
             if (data.settings && "shortcut_ptt" in data.settings) {
-              setShortcutLabel(keyLabel(data.settings.shortcut_ptt || "RightCtrl"));
+              setShortcutLabel(keyLabel(data.settings.shortcut_ptt || shortcutDefault("shortcut_ptt")));
             }
             if (data.settings?.show_pill_outside_dictation !== undefined) {
               setOledAutoHide(!Boolean(data.settings.show_pill_outside_dictation));
@@ -900,11 +904,9 @@ export const FloatingPill: React.FC = () => {
                 <HelpCircle className="w-3.5 h-3.5" />
               </span>
               <div className="min-w-0">
-                <div className="font-semibold text-[#faf9f7] text-[11.5px] flex items-center gap-1.5 truncate">
-                  <span>Réponse Flash sur la sélection</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-400/30 font-medium">
-                    Texte non écrasé • {selectionQaPopup.latency_ms || 0} ms
-                  </span>
+                <div className="font-semibold text-[#faf9f7] text-xs">{t("pill.answer")}</div>
+                <div className="text-note text-sky-200">
+                  {t("pill.answerKept", { ms: selectionQaPopup.latency_ms || 0 })}
                 </div>
               </div>
             </div>
@@ -918,15 +920,15 @@ export const FloatingPill: React.FC = () => {
                   setQaCopied(true);
                   window.setTimeout(() => setQaCopied(false), 1200);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-[#efefc9] hover:bg-white text-[#141413] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                className="h-7 whitespace-nowrap px-2.5 rounded-lg bg-[#efefc9] hover:bg-white text-[#141413] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
               >
                 {qaCopied ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-700" /> Copié !
+                    <Check className="w-3.5 h-3.5 text-emerald-700" /> {t("common.copied")}
                   </>
                 ) : (
                   <>
-                    <Copy className="w-3.5 h-3.5" /> Copier
+                    <Copy className="w-3.5 h-3.5" /> {t("common.copy")}
                   </>
                 )}
               </button>
@@ -942,22 +944,22 @@ export const FloatingPill: React.FC = () => {
                     });
                   } catch {}
                 }}
-                className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-                title="Remplacer la sélection par cette réponse"
+                className="h-7 whitespace-nowrap px-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                title={t("pill.replaceHint")}
               >
-                <Check className="w-3.5 h-3.5" /> Remplacer
+                <Check className="w-3.5 h-3.5" /> {t("common.replace")}
               </button>
               <button
                 type="button"
                 onClick={() => setSelectionQaPopup(null)}
-                className="w-6 h-6 rounded-lg bg-white/8 hover:bg-white/16 flex items-center justify-center text-[#9d9c98] hover:text-white cursor-pointer"
-                title="Fermer"
+                className="w-7 h-7 rounded-lg bg-white/8 hover:bg-white/16 flex items-center justify-center text-[#9d9c98] hover:text-white cursor-pointer"
+                title={t("common.close")}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
-          <div className="max-h-[92px] overflow-y-auto rounded-xl bg-black/45 border border-white/10 px-3 py-2 text-[11.5px] leading-relaxed text-[#deddd7] select-text whitespace-pre-wrap">
+          <div className="max-h-[92px] overflow-y-auto rounded-xl bg-black/45 border border-white/10 px-3 py-2 text-note leading-relaxed text-[#deddd7] select-text whitespace-pre-wrap">
             {selectionQaPopup.answer}
           </div>
         </div>
@@ -969,10 +971,10 @@ export const FloatingPill: React.FC = () => {
           data-pill-hit="popup"
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
-          className="mb-2 flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#141413]/96 border border-[#efefc9]/35 text-[11px] text-[#faf9f7] backdrop-blur-md shadow-xl pointer-events-auto"
+          className="mb-2 flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#141413]/96 border border-[#efefc9]/35 text-note text-[#faf9f7] backdrop-blur-md shadow-xl pointer-events-auto"
         >
           <RotateCcw className="w-3 h-3 text-[#efefc9] shrink-0" />
-          <span className="text-[#9d9c98] text-[10.5px] mr-0.5">Variantes (Alt+;) :</span>
+          <span className="text-[#9d9c98] text-note mr-0.5">{t("pill.variants")}</span>
           {rephraseVersions.map((ver) => (
             <button
               key={ver.pos}
@@ -1003,15 +1005,15 @@ export const FloatingPill: React.FC = () => {
               } catch {}
             }}
             className="px-2 py-0.5 rounded-full bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/40 text-fuchsia-200 font-semibold cursor-pointer transition-colors flex items-center gap-0.5"
-            title="Générer une nouvelle reformulation (Alt+;)"
+            title={t("pill.newVariantHint")}
           >
-            <Plus className="w-2.5 h-2.5" /> Nouvelle
+            <Plus className="w-2.5 h-2.5" /> {t("pill.newVariant")}
           </button>
           <button
             type="button"
             onClick={() => setRephraseVersions([])}
             className="text-[#9d9c98] hover:text-white cursor-pointer ml-0.5"
-            title="Masquer"
+            title={t("common.ignore")}
           >
             <X className="w-3 h-3" />
           </button>
@@ -1026,20 +1028,18 @@ export const FloatingPill: React.FC = () => {
           className="mb-2.5 w-[540px] max-w-[95vw] rounded-2xl bg-[#141413]/97 border border-[#efefc9]/40 p-3.5 text-xs text-[#faf9f7] backdrop-blur-xl shadow-2xl flex flex-col gap-2 pointer-events-auto"
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <span className="w-6 h-6 rounded-lg bg-[#efefc9]/15 border border-[#efefc9]/35 flex items-center justify-center text-[#efefc9] shrink-0">
                 <FileText className="w-3.5 h-3.5" />
               </span>
-              <div>
-                <div className="font-semibold text-[#faf9f7] text-[11.5px] flex items-center gap-1.5">
-                  <span>Bloc-notes temporaire</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-medium">
-                    Aucun champ texte détecté ({unfocusedNotepad.app_name})
-                  </span>
+              <div className="min-w-0">
+                <div className="font-semibold text-[#faf9f7] text-xs">{t("pill.notepad")}</div>
+                <div className="text-note text-emerald-300">
+                  {t("pill.notepadHint", { app: unfocusedNotepad.app_name || "" })}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={async () => {
@@ -1057,15 +1057,15 @@ export const FloatingPill: React.FC = () => {
                     setNotepadCopied(false);
                   }, 650);
                 }}
-                className="px-3 py-1 rounded-lg bg-[#efefc9] hover:bg-white text-[#141413] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="h-7 whitespace-nowrap px-2.5 rounded-lg bg-[#efefc9] hover:bg-white text-[#141413] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 {notepadCopied ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-700" /> Copié !
+                    <Check className="w-3.5 h-3.5 text-emerald-700" /> {t("common.copied")}
                   </>
                 ) : (
                   <>
-                    <Copy className="w-3.5 h-3.5" /> Copier le texte
+                    <Copy className="w-3.5 h-3.5" /> {t("pill.copyText")}
                   </>
                 )}
               </button>
@@ -1077,10 +1077,10 @@ export const FloatingPill: React.FC = () => {
                     await apiFetch("/api/dictation/paste-last", { method: "POST" });
                   } catch {}
                 }}
-                className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-                title="Coller directement dans la dernière fenêtre active"
+                className="h-7 whitespace-nowrap px-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                title={t("pill.pasteLast")}
               >
-                <Check className="w-3.5 h-3.5" /> Coller dans la fenêtre
+                <Check className="w-3.5 h-3.5" /> {t("pill.paste")}
               </button>
               <button
                 type="button"
@@ -1088,22 +1088,23 @@ export const FloatingPill: React.FC = () => {
                   setUnfocusedNotepad(null);
                   window.kaonaElectron?.openDashboard();
                 }}
-                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/18 text-[#faf9f7] font-medium flex items-center gap-1 cursor-pointer transition-colors"
-                title="Ouvrir dans Kaona Flow"
+                className="h-7 whitespace-nowrap px-2.5 rounded-lg bg-white/10 hover:bg-white/18 text-[#faf9f7] font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                title={t("pill.openApp")}
               >
-                <LayoutDashboard className="w-3.5 h-3.5" /> Dashboard
+                <LayoutDashboard className="w-3.5 h-3.5" /> {t("common.open")}
+
               </button>
               <button
                 type="button"
                 onClick={() => setUnfocusedNotepad(null)}
-                className="w-6 h-6 rounded-lg bg-white/8 hover:bg-white/16 flex items-center justify-center text-[#9d9c98] hover:text-white cursor-pointer"
-                title="Fermer"
+                className="w-7 h-7 rounded-lg bg-white/8 hover:bg-white/16 flex items-center justify-center text-[#9d9c98] hover:text-white cursor-pointer"
+                title={t("common.close")}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
-          <div className="max-h-[76px] overflow-y-auto rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-[11.5px] leading-relaxed text-[#deddd7] select-text whitespace-pre-wrap">
+          <div className="max-h-[76px] overflow-y-auto rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-note leading-relaxed text-[#deddd7] select-text whitespace-pre-wrap">
             {unfocusedNotepad.text}
           </div>
         </div>
@@ -1114,21 +1115,13 @@ export const FloatingPill: React.FC = () => {
           data-pill-hit="popup"
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
-          className="mb-2.5 flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-[#141413]/96 pill-ambient-hover text-xs text-[#faf9f7] backdrop-blur-md whitespace-nowrap border border-amber-400/45 shadow-xl pointer-events-auto"
+          className="mb-2.5 flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-[#141413]/96 pill-ambient-hover max-w-[95vw] text-xs text-[#faf9f7] backdrop-blur-md border border-amber-400/45 shadow-xl pointer-events-auto"
         >
           <ShieldCheck className="w-3.5 h-3.5 text-amber-300 shrink-0" />
           <span className="text-[#deddd7]">
-            {lang === "fr" ? (
-              <>
-                Fenêtre Admin (<strong className="text-white">{uipiBlockedToast.app_name}</strong>) • Texte copié (
-                <kbd className="px-1 py-0.5 rounded bg-white/10 font-mono text-[10px]">Ctrl+V</kbd>)
-              </>
-            ) : (
-              <>
-                Admin Window (<strong className="text-white">{uipiBlockedToast.app_name}</strong>) • Copied (
-                <kbd className="px-1 py-0.5 rounded bg-white/10 font-mono text-[10px]">Ctrl+V</kbd>)
-              </>
-            )}
+            {uipiBlockedToast.inClipboard
+              ? t("pill.adminCopied", { app: uipiBlockedToast.app_name, shortcut: "Ctrl+V" })
+              : t("pill.adminNotPasted", { app: uipiBlockedToast.app_name })}
           </span>
           <button
             type="button"
@@ -1144,26 +1137,24 @@ export const FloatingPill: React.FC = () => {
                 setEnablingUipi(false);
               }
             }}
-            className="px-3 py-0.5 rounded-full bg-amber-300 hover:bg-amber-200 text-[#141413] font-semibold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-60"
+            className="shrink-0 whitespace-nowrap px-3 py-1 rounded-full bg-amber-300 hover:bg-amber-200 text-[#141413] font-semibold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-60"
             title={
-              lang === "fr"
-                ? "Active le pont Haute-Intégrité une seule fois (zéro UAC aux prochains démarrages)"
-                : "Enable persistent Zero-UAC High-Integrity injection bridge"
+              t("pill.adminEnableHint")
             }
           >
             {enablingUipi ? (
               <>
-                <Loader2 className="w-3 h-3 animate-spin" /> UAC…
+                <Loader2 className="w-3 h-3 animate-spin" /> {t("pill.adminWaiting")}
               </>
             ) : (
-              <span>{lang === "fr" ? "Activer l'injection Admin" : "Enable Admin Paste"}</span>
+              <span>{t("pill.adminEnable")}</span>
             )}
           </button>
           <button
             type="button"
             onClick={() => setUipiBlockedToast(null)}
             className="text-[#9d9c98] hover:text-white cursor-pointer"
-            title={lang === "fr" ? "Masquer" : "Dismiss"}
+            title={t("common.ignore")}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -1179,7 +1170,7 @@ export const FloatingPill: React.FC = () => {
         >
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
           <span className="text-[#deddd7]">
-            Appel <strong className="text-white">{detectedCall.app_name}</strong> détecté
+            {t("call.detected", { app: detectedCall.app_name })}
           </span>
           <button
             type="button"
@@ -1190,7 +1181,7 @@ export const FloatingPill: React.FC = () => {
                 await apiFetch("/api/conferences/start", {
                   method: "POST",
                   body: JSON.stringify({
-                    title: `Appel ${appLabel}`,
+                    title: t("call.title", { app: appLabel }),
                     participants: ["Vous", "Interlocuteur 2"],
                   }),
                 });
@@ -1198,7 +1189,7 @@ export const FloatingPill: React.FC = () => {
             }}
             className="px-3 py-0.5 rounded-full bg-emerald-400 hover:bg-emerald-300 text-[#141413] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
           >
-            <Mic className="w-3 h-3" /> Activer Mode Conférence
+            <Mic className="w-3 h-3" /> {t("call.start")}
           </button>
           <button
             type="button"
@@ -1209,7 +1200,7 @@ export const FloatingPill: React.FC = () => {
               } catch {}
             }}
             className="text-[#9d9c98] hover:text-white cursor-pointer"
-            title="Ignorer pour cet appel"
+            title={t("call.ignore")}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -1225,7 +1216,7 @@ export const FloatingPill: React.FC = () => {
         >
           <img src="./orb-soft.png" alt="" className="w-4 h-4 object-contain shrink-0" />
           <span className="text-[#deddd7]">
-            Dictée interrompue ({Number(recoverableToast.duration_sec || 0).toFixed(1)}s)
+            {t("pill.interrupted", { seconds: Number(recoverableToast.duration_sec || 0).toFixed(1) })}
           </span>
           <button
             onClick={handleRetrieveFromPill}
@@ -1234,16 +1225,16 @@ export const FloatingPill: React.FC = () => {
           >
             {retrievingToast ? (
               <>
-                <Loader2 className="w-3 h-3 animate-spin" /> Récupération…
+                <Loader2 className="w-3 h-3 animate-spin" /> {t("pill.recovering")}
               </>
             ) : (
-              <span>↻ Récupérer ma dictée</span>
+              <span>{t("pill.recoverDictation")}</span>
             )}
           </button>
           <button
             onClick={() => setRecoverableToast(null)}
             className="text-[#9d9c98] hover:text-white cursor-pointer"
-            title="Ignorer"
+            title={t("common.ignore")}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -1268,7 +1259,7 @@ export const FloatingPill: React.FC = () => {
                   if (e.key === "Enter") saveEditedAutoLearn();
                   if (e.key === "Escape") setEditingAutoLearn(false);
                 }}
-                placeholder="Mot dicté"
+                placeholder={t("pill.wordHeard")}
                 className="w-24 px-2 py-0.5 rounded-md bg-white/10 border border-white/20 text-[#faf9f7] text-xs outline-none focus:border-[#efefc9]"
               />
               <span className="text-[#9d9c98]">→</span>
@@ -1281,7 +1272,7 @@ export const FloatingPill: React.FC = () => {
                   if (e.key === "Escape") setEditingAutoLearn(false);
                 }}
                 autoFocus
-                placeholder="Correction"
+                placeholder={t("pill.wordFixed")}
                 className="w-28 px-2 py-0.5 rounded-md bg-white/10 border border-[#efefc9]/50 text-[#ffffeb] font-semibold text-xs outline-none focus:border-[#efefc9]"
               />
               <button
@@ -1293,9 +1284,9 @@ export const FloatingPill: React.FC = () => {
                 }}
                 onClick={saveEditedAutoLearn}
                 className="px-2.5 py-0.5 rounded-full bg-[#efefc9] hover:bg-white text-[#141413] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-                title="Enregistrer la modification"
+                title={t("pill.dictSave")}
               >
-                <Check className="w-3 h-3" /> Enregistrer
+                <Check className="w-3 h-3" /> {t("common.save")}
               </button>
               <button
                 type="button"
@@ -1311,13 +1302,13 @@ export const FloatingPill: React.FC = () => {
                 }}
                 className="px-2 py-0.5 rounded-full bg-[#2b2b28] hover:bg-[#3d3d38] text-[#deddd7] cursor-pointer"
               >
-                Retour
+                {t("common.back")}
               </button>
             </>
           ) : (
             <>
               <span>
-                Dictionnaire : <del className="text-[#9d9c98] mx-0.5">{autoLearn.original}</del> →{" "}
+                {t("pill.dictionary")} <del className="text-[#9d9c98] mx-0.5">{autoLearn.original}</del> →{" "}
                 <strong className="text-[#ffffeb]">{autoLearn.corrected}</strong>
               </span>
               <button
@@ -1329,9 +1320,9 @@ export const FloatingPill: React.FC = () => {
                 }}
                 onClick={confirmAutoLearn}
                 className="px-2.5 py-0.5 rounded-full bg-[#efefc9] hover:bg-white text-[#141413] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-                title="Confirmer l'ajout au dictionnaire"
+                title={t("pill.dictConfirm")}
               >
-                <Check className="w-3 h-3" /> Confirmer
+                <Check className="w-3 h-3" /> {t("common.confirm")}
               </button>
               <button
                 type="button"
@@ -1342,9 +1333,9 @@ export const FloatingPill: React.FC = () => {
                 }}
                 onClick={startEditAutoLearn}
                 className="px-2.5 py-0.5 rounded-full bg-white/12 hover:bg-white/20 text-[#faf9f7] font-medium cursor-pointer transition-colors"
-                title="Modifier le mot ou sa correction"
+                title={t("pill.dictEdit")}
               >
-                Modifier
+                {t("common.edit")}
               </button>
               <button
                 type="button"
@@ -1355,9 +1346,9 @@ export const FloatingPill: React.FC = () => {
                 }}
                 onClick={undoAutoLearn}
                 className="px-2.5 py-0.5 rounded-full bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 font-medium cursor-pointer transition-colors"
-                title="Annuler et retirer du dictionnaire"
+                title={t("pill.dictUndo")}
               >
-                Annuler
+                {t("common.cancel")}
               </button>
             </>
           )}
@@ -1382,8 +1373,8 @@ export const FloatingPill: React.FC = () => {
                 ...visuals.liveBubbleStyle,
                 color: visuals.textPrimaryColor,
               }}
-              title="Cliquer-glisser pour déplacer les deux bulles ensemble"
-              className="max-w-[545px] px-3.5 py-2 rounded-2xl text-[12px] leading-snug pointer-events-auto cursor-grab active:cursor-grabbing select-none flex items-center gap-2.5 transition-all duration-150"
+              title={t("pill.dragBoth")}
+              className="max-w-[545px] px-3.5 py-2 rounded-2xl text-xs leading-snug pointer-events-auto cursor-grab active:cursor-grabbing select-none flex items-center gap-2.5 transition-all duration-150"
             >
               {!pillAppearance.pill_show_logo && (
                 <span
@@ -1395,11 +1386,11 @@ export const FloatingPill: React.FC = () => {
               {liveCorrected && (
                 <span
                   style={visuals.badgeStyle}
-                  className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 flex items-center gap-0.5"
-                  title="Orthographe et grammaire corrigées en temps réel"
+                  className="text-note font-semibold px-1.5 py-0.5 rounded-full shrink-0 flex items-center gap-0.5"
+                  title={t("pill.correctedHint")}
                 >
                   <Sparkles className="w-2.5 h-2.5" />
-                  <span>Corrigé</span>
+                  <span>{t("pill.corrected")}</span>
                 </span>
               )}
             </div>
@@ -1415,7 +1406,7 @@ export const FloatingPill: React.FC = () => {
               ...visuals.capsuleStyle,
               color: visuals.textPrimaryColor,
             }}
-            title="Cliquer-glisser pour déplacer la pilule n'importe où à l'écran"
+            title={t("pill.drag")}
             className={`transition-all duration-150 ease-out pointer-events-auto cursor-grab active:cursor-grabbing select-none ${
               showLiveBubble && pillAppearance.pill_caption_position === "merged"
                 ? "rounded-2xl px-4 py-2.5 min-w-[360px] max-w-[560px] flex flex-col gap-2"
@@ -1433,7 +1424,7 @@ export const FloatingPill: React.FC = () => {
             {/* Merged Live Caption Row inside the single unified bubble (no redundant orb dot or nested pill box!) */}
             {showLiveBubble && pillAppearance.pill_caption_position === "merged" && (
               <div
-                className="w-full flex items-center gap-2 pb-1.5 text-[12px] leading-snug border-b"
+                className="w-full flex items-center gap-2 pb-1.5 text-xs leading-snug border-b"
                 style={{ borderColor: visuals.isLight ? "rgba(20,22,34,0.10)" : "rgba(255,255,255,0.10)" }}
               >
                 <div className="flex-1 min-w-0">{renderLiveTranscriptText()}</div>
@@ -1441,7 +1432,7 @@ export const FloatingPill: React.FC = () => {
                   <span
                     style={{ color: visuals.accent1 }}
                     className="shrink-0 inline-flex items-center opacity-90"
-                    title="Orthographe et grammaire corrigées en temps réel"
+                    title={t("pill.correctedHint")}
                   >
                     <Sparkles className="w-3 h-3" />
                   </span>
@@ -1457,18 +1448,18 @@ export const FloatingPill: React.FC = () => {
                   onClick={toggleHandsfree}
                   title={t("home.startDictation", { shortcut: shortcutLabel })}
                   style={{ color: visuals.textPrimaryColor }}
-                  className="w-full flex items-center justify-between gap-2.5 text-[11.5px] font-medium cursor-pointer whitespace-nowrap"
+                  className="w-full flex items-center justify-between gap-2.5 text-note font-medium cursor-pointer whitespace-nowrap"
                 >
                   <span className="flex items-center gap-2">
                     {pillAppearance.pill_show_logo && (
                       <img src="./orb-soft.png" alt="" className="w-3.5 h-3.5 object-contain shrink-0 block" style={{ transform: "translateY(-0.85px)" }} />
                     )}
-                    <span>{lang === "fr" ? "Dicter" : t("status.ready")}</span>
+                    <span>{t("pill.dictate")}</span>
                   </span>
                   {pillAppearance.pill_show_shortcut && (
                     <span
                       style={visuals.badgeStyle}
-                      className="text-[10px] px-1.5 py-0.5 rounded font-mono"
+                      className="text-note px-1.5 py-0.5 rounded font-mono"
                     >
                       {shortcutLabel}
                     </span>
@@ -1496,11 +1487,11 @@ export const FloatingPill: React.FC = () => {
                     ) : (
                       <Mic className="w-3.5 h-3.5" style={{ color: visuals.accent1 }} />
                     )}
-                    <span>{lang === "fr" ? "Dicter ou glisser" : t("status.ready")}</span>
+                    <span>{t("pill.dictateOrDrag")}</span>
                     {pillAppearance.pill_show_shortcut && (
                       <span
                         style={visuals.badgeStyle}
-                        className="text-[10px] px-1.5 py-0.5 rounded font-mono"
+                        className="text-note px-1.5 py-0.5 rounded font-mono"
                       >
                         {shortcutLabel}
                       </span>
@@ -1517,7 +1508,7 @@ export const FloatingPill: React.FC = () => {
                       e.stopPropagation();
                       window.kaonaElectron?.openDashboard();
                     }}
-                    title="Ouvrir Kaona Flow"
+                    title={t("pill.openApp")}
                     style={{ color: visuals.textMutedColor }}
                     className="w-6 h-6 rounded-full hover:bg-white/10 flex items-center justify-center cursor-pointer shrink-0 transition"
                   >
@@ -1534,47 +1525,47 @@ export const FloatingPill: React.FC = () => {
                       <img src="./orb-soft.png" alt="" className="w-4 h-4 object-contain shrink-0 block" />
                     )}
                     {mode === "command" && (
-                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-fuchsia-400/20 border border-fuchsia-400/45 text-[10.5px] leading-none font-semibold text-fuchsia-200 shrink-0">
+                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-fuchsia-400/20 border border-fuchsia-400/45 text-note leading-none font-semibold text-fuchsia-200 shrink-0">
                         <Command className="w-2.5 h-2.5 shrink-0" />
-                        <span>Sélection (Alt+:)</span>
+                        <span>{t("pill.onSelection")}</span>
                       </span>
                     )}
                     {contextBasketCount > 0 && mode !== "conference" && (
-                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-indigo-400/20 border border-indigo-400/45 text-[10px] leading-none font-semibold text-indigo-200 shrink-0">
+                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-indigo-400/20 border border-indigo-400/45 text-note leading-none font-semibold text-indigo-200 shrink-0">
                         <Layers className="w-2.5 h-2.5 shrink-0" />
-                        <span>Panier ({contextBasketCount})</span>
+                        <span>{t("pill.basket", { n: contextBasketCount })}</span>
                       </span>
                     )}
                     {visionAwareActive && (
-                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-sky-400/25 border border-sky-400/55 text-[10.5px] leading-none font-semibold text-sky-200 shrink-0">
+                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-sky-400/25 border border-sky-400/55 text-note leading-none font-semibold text-sky-200 shrink-0">
                         <Eye className="w-2.5 h-2.5 shrink-0" />
-                        <span>Vision (Alt+!)</span>
+                        <span>{t("pill.vision")}</span>
                       </span>
                     )}
                     {whisperingMode && (
-                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-purple-400/20 border border-purple-400/45 text-[10px] leading-none font-semibold text-purple-200 shrink-0">
+                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-purple-400/20 border border-purple-400/45 text-note leading-none font-semibold text-purple-200 shrink-0">
                         <Volume1 className="w-2.5 h-2.5 shrink-0" />
-                        <span>Chuchotement</span>
+                        <span>{t("pill.whisper")}</span>
                       </span>
                     )}
                     {liveCursorTyping && mode === "dictation" && (
-                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-emerald-400/20 border border-emerald-400/45 text-[10px] leading-none font-semibold text-emerald-200 shrink-0">
+                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-emerald-400/20 border border-emerald-400/45 text-note leading-none font-semibold text-emerald-200 shrink-0">
                         <span>{t("pill.liveDirect")}</span>
                       </span>
                     )}
                     {mode === "conference" && (
-                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-[#8fd3ff]/20 border border-[#8fd3ff]/45 text-[10.5px] leading-none font-semibold text-[#bfe6ff] shrink-0">
+                      <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-[#8fd3ff]/20 border border-[#8fd3ff]/45 text-note leading-none font-semibold text-[#bfe6ff] shrink-0">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#ef5350] animate-ping" />
-                        <span>Conférence</span>
+                        <span>{t("pill.meeting")}</span>
                       </span>
                     )}
                     {subDictationInConf && mode !== "conference" && (
                       <span
                         style={visuals.badgeStyle}
-                        className="inline-flex items-center gap-1 h-5 px-2 rounded-full text-[10.5px] leading-none font-semibold shrink-0"
+                        className="inline-flex items-center gap-1 h-5 px-2 rounded-full text-note leading-none font-semibold shrink-0"
                       >
                         <Mic className="w-2.5 h-2.5 shrink-0" />
-                        <span>Dictée (Conférence)</span>
+                        <span>{t("pill.dictationInMeeting")}</span>
                       </span>
                     )}
                     {(() => {
@@ -1582,14 +1573,14 @@ export const FloatingPill: React.FC = () => {
                         !pillAppearance.pill_show_app_name || pillAppearance.pill_target_label_mode === "hidden"
                           ? ""
                           : pillAppearance.pill_target_label_mode === "style_name"
-                            ? styleName
+                            ? styleLabel(styleName, t)
                             : appName;
                       return (
                         <>
                           {resolvedTargetLabel && (
                             <span
                               style={{ color: visuals.textPrimaryColor }}
-                              className="inline-flex items-center h-5 text-[11.5px] leading-none font-medium tracking-wide whitespace-nowrap"
+                              className="inline-flex items-center h-5 text-note leading-none font-medium tracking-wide whitespace-nowrap"
                             >
                               {resolvedTargetLabel}
                             </span>
@@ -1597,7 +1588,7 @@ export const FloatingPill: React.FC = () => {
                           {resolvedTargetLabel && pillAppearance.pill_show_timer && (
                             <span
                               style={{ color: visuals.textMutedColor }}
-                              className="inline-flex items-center h-5 text-[10px] leading-none select-none"
+                              className="inline-flex items-center h-5 text-note leading-none select-none"
                             >
                               •
                             </span>
@@ -1605,7 +1596,7 @@ export const FloatingPill: React.FC = () => {
                           {pillAppearance.pill_show_timer && (
                             <span
                               style={{ color: visuals.accent1 }}
-                              className="inline-flex items-center h-5 text-[11.5px] leading-none font-semibold tabular-nums whitespace-nowrap"
+                              className="inline-flex items-center h-5 text-note leading-none font-semibold tabular-nums whitespace-nowrap"
                             >
                               {Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, "0")}
                             </span>
@@ -1666,15 +1657,15 @@ export const FloatingPill: React.FC = () => {
                             });
                           } catch {}
                         }}
-                        title="Marquer un Temps Fort horodaté dans la conférence (Alt+B)"
-                        className={`px-2.5 h-7 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-all shrink-0 ${
+                        title={t("pill.markHint")}
+                        className={`px-2.5 h-7 rounded-full text-note font-semibold flex items-center gap-1 cursor-pointer transition-all shrink-0 ${
                           bookmarkFlash
                             ? "bg-emerald-400 text-[#0b0c10] shadow-[0_0_12px_rgba(52,211,153,0.5)]"
                             : "bg-amber-400/25 hover:bg-amber-400/45 border border-amber-400/60 text-amber-200 shadow-[0_0_10px_rgba(251,191,36,0.25)]"
                         }`}
                       >
                         <Bookmark className="w-3 h-3 fill-current shrink-0" />
-                        <span>{bookmarkFlash ? `Marqué (${bookmarkFlash})` : "Temps Fort"}</span>
+                        <span>{bookmarkFlash ? t("pill.marked", { time: bookmarkFlash }) : t("pill.mark")}</span>
                       </button>
                     )}
                     <button
@@ -1709,7 +1700,7 @@ export const FloatingPill: React.FC = () => {
                         e.stopPropagation();
                         cancelDictation();
                       }}
-                      title="Fermer / Annuler la dictée (Échap)"
+                      title={t("pill.closeHint")}
                       style={visuals.cancelBtnStyle}
                       className="w-7 h-7 rounded-full hover:brightness-125 active:scale-95 flex items-center justify-center cursor-pointer transition pointer-events-auto"
                     >
@@ -1727,7 +1718,7 @@ export const FloatingPill: React.FC = () => {
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" style={{ color: visuals.accent1 }} />
                     <span
                       style={{ color: visuals.textPrimaryColor }}
-                      className="inline-flex items-center h-5 text-[11.5px] leading-none font-medium"
+                      className="inline-flex items-center h-5 text-note leading-none font-medium"
                     >
                       {mode === "quick_rephrase"
                         ? `${t("home.rephrase")} #${variationIndex || 1}…`
@@ -1738,9 +1729,9 @@ export const FloatingPill: React.FC = () => {
                     {pillAppearance.pill_show_app_name && pillAppearance.pill_target_label_mode !== "hidden" && (
                       <span
                         style={visuals.badgeStyle}
-                        className="inline-flex items-center h-5 text-[11px] leading-none px-2 rounded-full whitespace-nowrap"
+                        className="inline-flex items-center h-5 text-note leading-none px-2 rounded-full whitespace-nowrap"
                       >
-                        {pillAppearance.pill_target_label_mode === "style_name" ? styleName : appName}
+                        {pillAppearance.pill_target_label_mode === "style_name" ? styleLabel(styleName, t) : appName}
                       </span>
                     )}
                     <button
@@ -1772,7 +1763,7 @@ export const FloatingPill: React.FC = () => {
                     <KaonaCheck className="w-3.5 h-3.5 shrink-0" />
                     <span
                       style={{ color: visuals.textPrimaryColor }}
-                      className="inline-flex items-center h-5 text-[11.5px] leading-none font-medium tabular-nums"
+                      className="inline-flex items-center h-5 text-note leading-none font-medium tabular-nums"
                     >
                       {mode === "quick_rephrase"
                         ? `${t("home.rephrase")} (#${variationIndex || 1}${
@@ -1785,7 +1776,7 @@ export const FloatingPill: React.FC = () => {
                   </div>
                   <span
                     style={{ color: visuals.textMutedColor }}
-                    className="inline-flex items-center h-5 text-[11.5px] leading-none font-medium tabular-nums whitespace-nowrap"
+                    className="inline-flex items-center h-5 text-note leading-none font-medium tabular-nums whitespace-nowrap"
                   >
                     {lastLatency} ms
                   </span>

@@ -18,5 +18,5 @@ const env = ((import.meta as unknown as { env?: Record<string, unknown> }).env ?
 
 /** Account and update server, or "". */
 export const API_BASE = origin(env.VITE_KAONA_API_URL);
-/** Share relay and bug-report relay, or "". */
+/** Bug-report relay, or "". */
 export const RELAY_BASE = origin(env.VITE_KAONA_RELAY_URL);

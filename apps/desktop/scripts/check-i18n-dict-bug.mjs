@@ -117,4 +117,20 @@ test("the bug dialog has no text written in the component", () => {
   assert.deepEqual(hardcodedTexts(jsx), []);
 });
 
+test("« Report a bug » has one button, in Settings, and a report that is not sent keeps its text", () => {
+  const opens = [...dashboard.matchAll(/onClick=\{\(\) => setBugModalOpen\(true\)\}/g)].map((m) => m.index);
+  assert.equal(opens.length, 1);
+  const settings = dashboard.indexOf('{(activeTab === "settings" || activeTab === "audio") && (');
+  assert.ok(settings >= 0 && opens[0] > settings, "the button is on the Settings screen");
+  assert.ok(opens[0] < dashboard.indexOf("<Segmented<SettingsSectionId>", settings), "above the sections, so it shows in each of them");
+  const failure = bugModal.slice(bugModal.indexOf("} catch {"), bugModal.indexOf("} finally {"));
+  assert.ok(failure.includes('setError(t("bug.error"))'));
+  assert.ok(!/setMessage\(|setContact\(|onClose\(/.test(failure));
+});
+
+test("a keyboard shortcut given to « Report a bug » opens it from every screen", () => {
+  assert.ok(dashboard.includes('anywhere={{ [`btn:${t("bug.btn")}`]: () => setBugModalOpen(true) }}'));
+  assert.ok(dashboard.slice(dashboard.indexOf("onClick={() => setBugModalOpen(true)}")).includes('aria-label={t("bug.btn")}'));
+});
+
 console.log(`\n${passed}/${total} passed.`);

@@ -1,4 +1,4 @@
-"""Microsoft Store (MSIX) build of Kaona Flow.
+"""Microsoft Store (MSIX) build of Kaolu Voice.
 
 Electron sets KAONA_WINDOWS_STORE=1 for the engine when the app runs from its MSIX package
 (process.windowsStore). Then:
@@ -9,7 +9,7 @@ Electron sets KAONA_WINDOWS_STORE=1 for the engine when the app runs from its MS
 
 import os
 
-STORE_UPDATES_NOTE = "Kaona Flow est mis à jour par le Microsoft Store."
+STORE_UPDATES_NOTE = "Kaolu Voice est mis à jour par le Microsoft Store."
 
 
 def is_windows_store() -> bool:

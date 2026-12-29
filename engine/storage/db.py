@@ -14,25 +14,24 @@ import struct
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+
+
+from ..app_paths import keyring_get, keyring_set, token_dir, vault_dir
 
 
 def resolve_user_vault_dir() -> Path:
     """
     Returns the per-user OS application data vault directory:
-      - Windows: %LOCALAPPDATA%\\KaonaSpeech
-      - macOS:   ~/Library/Application Support/KaonaSpeech
-      - Linux:   ${XDG_DATA_HOME:-~/.local/share}/kaona-speech
+      - Windows: %LOCALAPPDATA%\\KaoluVoice
+      - macOS:   ~/Library/Application Support/KaoluVoice
+      - Linux:   ${XDG_DATA_HOME:-~/.local/share}/kaolu-voice
+    (the former folder until its migration is complete: engine/app_paths.py)
     """
     override = os.environ.get("KAONA_VAULT_DIR")
     if override and override.strip():
         return Path(override.strip()).expanduser()
-    if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")) / "KaonaSpeech"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "KaonaSpeech"
-    xdg_data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(xdg_data) / "kaona-speech"
+    return vault_dir()
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -96,33 +95,81 @@ def write_secure_file(path: Path, data: bytes) -> Path:
 
 # Initial dictionary seed: only the names of the Kaona apps and their usual
 # misrecognitions. Personal vocabulary belongs in each user's own dictionary.
-# The seed is upserted at every start and never deletes, so words already in a
-# user's database stay there.
+# Inserted into a new database only, so a word the user deletes stays deleted.
 INITIAL_DICTIONARY_SEED = [
+    ("Kaolu", None, "kaona"),
     ("Kaona", None, "kaona"),
     ("Kaonaya", None, "kaona"),
-    ("Kaona Flow", None, "kaona"),
-    ("Kaona Speech", None, "kaona"),
-    ("Kaona Capture", None, "kaona"),
-    ("Kaona Files", None, "kaona"),
-    ("Kaona Frame", None, "kaona"),
-    ("Kaona Lens", None, "kaona"),
-    ("Kaona Darkroom", None, "kaona"),
-    ("Kaona Player", None, "kaona"),
-    ("Kaona Video", None, "kaona"),
-    ("Kaona Music", None, "kaona"),
-    ("Kaona Sample", None, "kaona"),
+    ("Kaolu Voice", None, "kaona"),
+    ("Kaolu Suite", None, "kaona"),
+    ("Kaolu Lab", None, "kaona"),
+    ("Kaolu Cam", None, "kaona"),
+    ("Kaolu Player", None, "kaona"),
+    ("Kaolu Files", None, "kaona"),
+    ("Kaolu Capture", None, "kaona"),
+    ("Kaolu Ring", None, "kaona"),
     ("Kaona Ya", "Kaonaya", "kaona"),
     ("Kaona Ia", "Kaonaya", "kaona"),
     ("Kaonaia", "Kaonaya", "kaona"),
     ("Kona Ya", "Kaonaya", "kaona"),
-    ("Kaona Speach", "Kaona Speech", "kaona"),
-    ("Kona Speech", "Kaona Speech", "kaona"),
-    ("Kaona Simple", "Kaona Sample", "kaona"),
-    ("Kaona Sampo", "Kaona Sample", "kaona"),
-    ("Kaona Semple", "Kaona Sample", "kaona"),
-    ("Kona Player", "Kaona Player", "kaona"),
+    # Former names of the apps, and how they are misheard.
+    ("Kaona Flow", "Kaolu Voice", "kaona"),
+    ("Kaona Speech", "Kaolu Voice", "kaona"),
+    ("Kaona Speach", "Kaolu Voice", "kaona"),
+    ("Kona Speech", "Kaolu Voice", "kaona"),
+    ("Kaona Studio", "Kaolu Suite", "kaona"),
+    ("Kaona OS", "Kaolu Suite", "kaona"),
+    ("Kaona Frame", "Kaolu Lab", "kaona"),
+    ("Kaona Darkroom", "Kaolu Lab", "kaona"),
+    ("Kaona Sample", "Kaolu Lab", "kaona"),
+    ("Kaona Simple", "Kaolu Lab", "kaona"),
+    ("Kaona Sampo", "Kaolu Lab", "kaona"),
+    ("Kaona Semple", "Kaolu Lab", "kaona"),
+    ("Kaona Lens", "Kaolu Cam", "kaona"),
+    ("Kaona Player", "Kaolu Player", "kaona"),
+    ("Kaona Music", "Kaolu Player", "kaona"),
+    ("Kaona Video", "Kaolu Player", "kaona"),
+    ("Kona Player", "Kaolu Player", "kaona"),
+    ("Kaona Files", "Kaolu Files", "kaona"),
+    ("Kaona Capture", "Kaolu Capture", "kaona"),
+    ("Kaona Wheel", "Kaolu Ring", "kaona"),
 ]
+
+# Set in the settings table once the words above have been given to a dictionary older than them.
+SUITE_NAMES_MARKER = "__kaolu_names_v2__"
+
+
+# Names of the apps during the previous renaming, by the word after "Kao".
+_KAO_NAMES = {
+    "speak": "Kaolu Voice", "suite": "Kaolu Suite", "lab": "Kaolu Lab", "lens": "Kaolu Cam",
+    "player": "Kaolu Player", "files": "Kaolu Files", "clip": "Kaolu Capture", "wheel": "Kaolu Ring",
+}
+
+# First names of two apps after "Kaolu".
+_FIRST_KAOLU_NAMES = {"Kaolu Clip": "Kaolu Capture", "Kaolu Wheel": "Kaolu Ring"}
+
+
+def rename_suite_words(conn: sqlite3.Connection, now_iso: str) -> None:
+    """Once per existing dictionary: the names of the apps become the current ones.
+
+    A word the user typed keeps its spelling; only what it is replaced by follows the new name. A
+    word deleted or turned off stays so: only the current names are added, and former names that are
+    still there get a correction."""
+    corrections = {w.casefold(): (w, r) for w, r, _ in INITIAL_DICTIONARY_SEED if r and r.startswith("Kaolu ")}
+    corrections.update({f"kao {former}": (f"Kao {former}", name) for former, name in _KAO_NAMES.items()})
+    corrections.update({former.casefold(): (former, name) for former, name in _FIRST_KAOLU_NAMES.items()})
+    for row in conn.execute("SELECT id, word, replacement FROM dictionary").fetchall():
+        found = corrections.get((row["replacement"] or row["word"] or "").strip().casefold())
+        if found:
+            conn.execute("UPDATE dictionary SET replacement=? WHERE id=?", (found[1], row["id"]))
+    for word, replacement, category in INITIAL_DICTIONARY_SEED:
+        if replacement is None and word.startswith("Kaolu "):
+            conn.execute(
+                "INSERT OR IGNORE INTO dictionary (id, word, replacement, category, source, frequency_used, is_active, created_at) "
+                "VALUES (?, ?, NULL, ?, 'seed', 0, 1, ?)",
+                (str(uuid.uuid4()), word, category, now_iso),
+            )
+
 
 INITIAL_SNIPPETS_SEED = [
     (
@@ -313,9 +360,10 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "llm_provider": "gemini",  # 'gemini' | 'ollama' | 'deepseek' | 'claude' | 'openai'
     "gemini_model": "gemini-3.5-flash",
     "ollama_model": DEFAULT_OLLAMA_MODEL,
-    "deepseek_model": "deepseek-chat",
-    "claude_model": "claude-3-5-haiku-latest",
-    "openai_model": "gpt-4o-mini",
+    # Empty: the current model of the service (brain/cloud_models.py).
+    "deepseek_model": "",
+    "claude_model": "",
+    "openai_model": "",
     # Instant Translation
     "translate_dictation_to": "off",  # 'off' | 'en' | 'fr' | 'es' | 'de' | 'it' | 'pt' | 'ja'
     "voice_translation_commands": True,
@@ -323,9 +371,13 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "conference_live_translate_to": "fr",  # 'off' | 'fr' | 'en' | 'es' | 'de'
     # Features & Pill Visibility (Streamer / Discreet Modes)
     "auto_learn_dictionary": True,
+    "variant_learning": "auto",  # 'auto' | 'manual' | 'off' : rules from two field-verified corrections
     "style_detection_enabled": True,
     "remove_fillers": True,
     "resolve_backtracking": True,
+    "dictation_preload_ollama": False,
+    "dictation_cleanup": "smart",  # instant | smart | always
+    "dictation_word_confidence": False,  # extra Whisper alignment pass
     "merge_stutters": True,
     "detect_intonation": True,
     "open_at_login": False,
@@ -357,7 +409,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "auto_detect_calls": True,
     # Application Interface Language ('auto' detects installer/OS language; falls back to 'en')
     "ui_language": "auto",
-    # Local GPU VRAM Optimization & Kaona Suite Shared Engine Bridge
+    # Local GPU VRAM Optimization & Kaolu Suite Shared Engine Bridge
     "vram_saver_mode": True,  # CUDA int8_float16 (~920 MB instead of ~1850 MB)
     "vram_idle_unload_minutes": 0,  # 0 = keep loaded (auto-yields if free VRAM < 1.4 GB), >0 = hibernate VRAM after N min idle
     "vram_auto_yield_pressure": True,  # Free VRAM automatically if GPU free memory < 1.4 GB
@@ -375,11 +427,10 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "mobile_remote_submit_enabled": False,  # Entrée / collage multi-ligne en terminal depuis le téléphone
     "onboarding_completed": False,
     "strict_local_only": False,  # 1-Click 100% Local Air-Gapped Sovereignty Lock (zero external cloud calls)
-    # Kaona ID Cloud Sync Granular Opt-Ins (disabled by default for privacy sovereignty)
+    # Kaolu Account: off until turned on. Meetings and notes are not here: their answer is kept per account
+    # (engine/sync/kaona_id.py, choose_meetings_notes).
     "kaona_id_sync_keys": False,
     "kaona_id_sync_history": False,
-    "kaona_id_sync_conferences": False,
-    "kaona_id_sync_voiceprints": False,
     "user_display_name": "",
     "workspace_roots": [],
 }
@@ -459,8 +510,7 @@ def detect_system_ui_language(force: bool = False) -> Dict[str, str]:
 
     install_marker_paths = [
         USER_VAULT_DIR / "install-language.txt",
-        Path.home() / "Library" / "Application Support" / "KaonaSpeech" / "install-language.txt",
-        Path.home() / ".config" / "kaona-speech" / "install-language.txt",
+        token_dir() / "install-language.txt",
     ]
     for mp in install_marker_paths:
         try:
@@ -475,7 +525,7 @@ def detect_system_ui_language(force: bool = False) -> Dict[str, str]:
     if os.name == "nt":
         try:
             import winreg
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\KaonaSpeech") as rk:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\KaoluVoice") as rk:
                 for reg_name in ("InstallLanguage", "Installer Language"):
                     try:
                         rval, _ = winreg.QueryValueEx(rk, reg_name)
@@ -570,15 +620,13 @@ def _get_or_create_vault_master_key() -> bytes:
     Prefers OS keyring (macOS Keychain / Linux Secret Service); falls back to a 0600 file in the vault."""
     global _VAULT_KEY_SOURCE
     try:
-        import keyring
-
-        k = keyring.get_password("Kaona Speech", "vault_master_key_v1")
+        k = keyring_get("vault_master_key_v1")
         if k and len(k) == 64:
             _VAULT_KEY_SOURCE = "keyring"
             return bytes.fromhex(k)
         new_key = secrets.token_bytes(32)
         try:
-            keyring.set_password("Kaona Speech", "vault_master_key_v1", new_key.hex())
+            keyring_set("vault_master_key_v1", new_key.hex())
             _VAULT_KEY_SOURCE = "keyring"
             return new_key
         except Exception:
@@ -633,7 +681,7 @@ def _encrypt_bytes(raw: bytes, keyring_entry: str = DEFAULT_KEYRING_ENTRY, requi
     Otherwise uses OS keyring + authenticated stream encryption (blake2b + HMAC-SHA256).
     Never outputs plaintext base64.
 
-    keyring_entry: the keyring entry (service "Kaona Speech") that holds this secret off Windows.
+    keyring_entry: the keyring entry (service "Kaolu Voice") that holds this secret off Windows.
     The marker written to the file names it, except for the default entry (old files: b"keyring:v1").
     require_os_store: raise SecureStoreUnavailable instead of falling back to the vault key."""
     if sys.platform == "win32":
@@ -646,9 +694,7 @@ def _encrypt_bytes(raw: bytes, keyring_entry: str = DEFAULT_KEYRING_ENTRY, requi
 
     # Try OS keyring / system keychain for API keys if available
     try:
-        import keyring
-
-        keyring.set_password("Kaona Speech", keyring_entry, raw.decode("utf-8"))
+        keyring_set(keyring_entry, raw.decode("utf-8"))
         if keyring_entry == DEFAULT_KEYRING_ENTRY:
             return _KEYRING_MARKER
         return _KEYRING_MARKER + b":" + keyring_entry.encode("ascii")
@@ -680,9 +726,7 @@ def _decrypt_bytes(enc: bytes) -> bytes:
         entry = enc_clean[len(_KEYRING_MARKER) + 1 :].decode("ascii", "replace")
     if entry:
         try:
-            import keyring
-
-            pw = keyring.get_password("Kaona Speech", entry)
+            pw = keyring_get(entry)
             if pw:
                 return pw.encode("utf-8")
         except Exception:
@@ -726,6 +770,21 @@ def _decrypt_bytes(enc: bytes) -> bytes:
         pass
 
     raise ValueError("Unable to decrypt secrets: unsupported format or missing credentials")
+
+
+# In secrets.dpapi, next to the keys: the names of those the person removed here.
+_REMOVED_KEYS = "_removed"
+
+
+def _read_secrets() -> Optional[Dict[str, Any]]:
+    """What secrets.dpapi holds: {} without a file, None when it does not open."""
+    if not SECRETS_PATH.exists():
+        return {}
+    try:
+        vault = json.loads(_decrypt_bytes(SECRETS_PATH.read_bytes()).decode("utf-8"))
+    except Exception:
+        return None
+    return vault if isinstance(vault, dict) else None
 
 
 class DatabaseManager:
@@ -878,6 +937,21 @@ class DatabaseManager:
                         updated_at TEXT NOT NULL
                     );
 
+                    CREATE TABLE IF NOT EXISTS variant_observations (
+                        original_key TEXT PRIMARY KEY,
+                        original TEXT NOT NULL,
+                        corrected TEXT NOT NULL,
+                        confirmations INTEGER NOT NULL DEFAULT 1,
+                        last_dictation_id TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS variant_dictations (
+                        dictation_id TEXT PRIMARY KEY,
+                        original_key TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+
                     CREATE INDEX IF NOT EXISTS idx_history_status_ts ON history(status, timestamp_ms DESC);
                     CREATE INDEX IF NOT EXISTS idx_conferences_ts ON conferences(timestamp_ms DESC);
                     CREATE INDEX IF NOT EXISTS idx_notes_ts ON notes(timestamp_ms DESC);
@@ -888,9 +962,16 @@ class DatabaseManager:
                 if "human_notes" not in existing_conf_cols:
                     conn.execute("ALTER TABLE conferences ADD COLUMN human_notes TEXT NOT NULL DEFAULT ''")
                 # `granola_summary` holds the hybrid notes. Old name kept on purpose: it is the column of
-                # existing databases and the field synced with the Kaona ID account and the phones.
+                # existing databases and the field synced with the Kaolu Account and the phones.
                 if "granola_summary" not in existing_conf_cols:
                     conn.execute("ALTER TABLE conferences ADD COLUMN granola_summary TEXT NOT NULL DEFAULT ''")
+                existing_vo_cols = {c["name"] for c in conn.execute("PRAGMA table_info(variant_observations)").fetchall()}
+                if "status" not in existing_vo_cols:
+                    conn.execute("ALTER TABLE variant_observations ADD COLUMN status TEXT NOT NULL DEFAULT 'counting'")
+                if "reason" not in existing_vo_cols:
+                    conn.execute("ALTER TABLE variant_observations ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
+                if "conflicted" not in existing_vo_cols:
+                    conn.execute("ALTER TABLE variant_observations ADD COLUMN conflicted INTEGER NOT NULL DEFAULT 0")
                 existing_vp_cols = {c["name"] for c in conn.execute("PRAGMA table_info(speaker_voiceprints)").fetchall()}
                 if "embedding_json" not in existing_vp_cols:
                     conn.execute("ALTER TABLE speaker_voiceprints ADD COLUMN embedding_json TEXT NOT NULL DEFAULT '[]'")
@@ -909,17 +990,9 @@ class DatabaseManager:
 
     def _seed_defaults(self, conn: sqlite3.Connection) -> None:
         now_iso = datetime.now(timezone.utc).isoformat()
-        # 1. Seed Dictionary
-        for word, replacement, category in INITIAL_DICTIONARY_SEED:
-            conn.execute(
-                """
-                INSERT INTO dictionary (id, word, replacement, category, source, frequency_used, is_active, created_at)
-                VALUES (?, ?, ?, ?, 'seed', 0, 1, ?)
-                ON CONFLICT(word) DO UPDATE SET
-                    replacement = COALESCE(dictionary.replacement, excluded.replacement)
-                """,
-                (str(uuid.uuid4()), word, replacement, category, now_iso),
-            )
+        # Starter words, snippets and styles go into a brand-new database only (no setting written yet),
+        # so that what the user deletes stays deleted.
+        new_database = conn.execute("SELECT COUNT(*) AS cnt FROM settings").fetchone()["cnt"] == 0
 
         # Clean any legacy HTML <ul><li> tags from imported Wispr Flow history rows
         html_rows = conn.execute(
@@ -934,39 +1007,12 @@ class DatabaseManager:
                 cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
                 conn.execute("UPDATE history SET polished_text=? WHERE id=?", (cleaned, hr["id"]))
 
-        # 2. Seed Snippets
-        for trigger, expansion, category in INITIAL_SNIPPETS_SEED:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO snippets (id, trigger_phrase, expansion, category, frequency_used, is_active, created_at)
-                VALUES (?, ?, ?, ?, 0, 1, ?)
-                """,
-                (str(uuid.uuid4()), trigger, expansion, category, now_iso),
-            )
-
-        # 3. Seed Style Profiles
-        for prof in INITIAL_STYLE_PROFILES:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO style_profiles (id, name, description, app_patterns, tone_prompt, auto_format_lists, preserve_technical_terms, language, is_builtin, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'default', 1, ?)
-                """,
-                (
-                    prof["id"],
-                    prof["name"],
-                    prof["description"],
-                    json.dumps(prof["app_patterns"], ensure_ascii=False),
-                    prof["tone_prompt"],
-                    prof["auto_format_lists"],
-                    prof["preserve_technical_terms"],
-                    now_iso,
-                ),
-            )
+        if new_database:
+            self._seed_starters(conn)
 
         # 4. Seed Default Settings (adapting initial layout & dictation language on brand-new installs)
-        existing_settings_count = conn.execute("SELECT COUNT(*) AS cnt FROM settings").fetchone()["cnt"]
         seed_settings = dict(DEFAULT_SETTINGS)
-        if existing_settings_count == 0:
+        if new_database:
             det = detect_system_ui_language()
             det_lang = det.get("language", "en")
             det_raw = det.get("raw_locale", "").lower()
@@ -1013,6 +1059,67 @@ class DatabaseManager:
             "DELETE FROM dictionary WHERE source='seed' AND category IN ('personal', 'uppwind')"
         )
 
+        if not conn.execute("SELECT 1 FROM settings WHERE key=?", (SUITE_NAMES_MARKER,)).fetchone():
+            if conn.execute("SELECT 1 FROM dictionary LIMIT 1").fetchone():
+                rename_suite_words(conn, datetime.now(timezone.utc).isoformat())
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (SUITE_NAMES_MARKER, "1"))
+
+    def _seed_starters(self, conn: sqlite3.Connection) -> None:
+        """The words, snippets and styles of a new installation."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        # 1. Seed Dictionary
+        for word, replacement, category in INITIAL_DICTIONARY_SEED:
+            conn.execute(
+                """
+                INSERT INTO dictionary (id, word, replacement, category, source, frequency_used, is_active, created_at)
+                VALUES (?, ?, ?, ?, 'seed', 0, 1, ?)
+                ON CONFLICT(word) DO UPDATE SET
+                    replacement = COALESCE(dictionary.replacement, excluded.replacement)
+                """,
+                (str(uuid.uuid4()), word, replacement, category, now_iso),
+            )
+
+        # 2. Seed Snippets
+        for trigger, expansion, category in INITIAL_SNIPPETS_SEED:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO snippets (id, trigger_phrase, expansion, category, frequency_used, is_active, created_at)
+                VALUES (?, ?, ?, ?, 0, 1, ?)
+                """,
+                (str(uuid.uuid4()), trigger, expansion, category, now_iso),
+            )
+
+        # 3. Seed Style Profiles
+        for prof in INITIAL_STYLE_PROFILES:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO style_profiles (id, name, description, app_patterns, tone_prompt, auto_format_lists, preserve_technical_terms, language, is_builtin, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'default', 1, ?)
+                """,
+                (
+                    prof["id"],
+                    prof["name"],
+                    prof["description"],
+                    json.dumps(prof["app_patterns"], ensure_ascii=False),
+                    prof["tone_prompt"],
+                    prof["auto_format_lists"],
+                    prof["preserve_technical_terms"],
+                    now_iso,
+                ),
+            )
+
+    def reset_words_and_styles(self) -> None:
+        """The dictionary, the snippets, the styles and what was being learned go back to those of a new installation."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                for table in ("dictionary", "snippets", "style_profiles", "variant_observations", "variant_dictations"):
+                    conn.execute(f"DELETE FROM {table}")
+                self._seed_starters(conn)
+                conn.commit()
+            finally:
+                conn.close()
+
     # ------------------------------------------------------------------
     # Settings
     # ------------------------------------------------------------------
@@ -1052,9 +1159,13 @@ class DatabaseManager:
         return result
 
     # ------------------------------------------------------------------
-    # Secrets / API Keys (Strictly per-user Windows DPAPI in %LOCALAPPDATA%\KaonaSpeech, never stored in SQLite)
+    # Secrets / API Keys (Strictly per-user Windows DPAPI in %LOCALAPPDATA%\KaoluVoice, never stored in SQLite)
     # ------------------------------------------------------------------
     def get_api_keys(self) -> Dict[str, str]:
+        return self._known_keys(_read_secrets() or {})
+
+    @staticmethod
+    def _known_keys(vault: Dict[str, Any]) -> Dict[str, str]:
         keys = {
             "GEMINI_API_KEY": "",
             "XAI_API_KEY": "",
@@ -1062,18 +1173,17 @@ class DatabaseManager:
             "ANTHROPIC_API_KEY": "",
             "OPENAI_API_KEY": "",
         }
-        # Load strictly from the current Windows user's DPAPI encrypted vault (%LOCALAPPDATA%\KaonaSpeech\secrets.dpapi)
-        if SECRETS_PATH.exists():
-            try:
-                dec = _decrypt_bytes(SECRETS_PATH.read_bytes())
-                vault = json.loads(dec.decode("utf-8"))
-                if isinstance(vault, dict):
-                    for k in keys:
-                        if vault.get(k):
-                            keys[k] = str(vault[k]).strip()
-            except Exception:
-                pass
+        # Load strictly from the current Windows user's DPAPI encrypted vault (%LOCALAPPDATA%\KaoluVoice\secrets.dpapi)
+        for k in keys:
+            if vault.get(k):
+                keys[k] = str(vault[k]).strip()
         return keys
+
+    def read_api_keys(self) -> Optional[Tuple[Dict[str, str], FrozenSet[str]]]:
+        """The keys of this computer and the names of those the person removed, from one read of their file.
+        None when it does not open: an absent key then says nothing."""
+        vault = _read_secrets()
+        return None if vault is None else (self._known_keys(vault), frozenset(vault.get(_REMOVED_KEYS) or ()))
 
     def get_masked_api_keys(self) -> Dict[str, Dict[str, Any]]:
         raw = self.get_api_keys()
@@ -1097,7 +1207,24 @@ class DatabaseManager:
         return masked
 
     def save_api_keys(self, updates: Dict[str, str]) -> Dict[str, Dict[str, Any]]:
-        current = self.get_api_keys()
+        with self._lock:
+            self._write_api_keys(_read_secrets() or {}, updates)
+        return self.get_masked_api_keys()
+
+    def receive_api_keys(self, keys: Dict[str, str]) -> bool:
+        """Keys that come from the account. False, and nothing written, when the file of the keys does not open:
+        written over, it would lose those that are only there."""
+        with self._lock:
+            vault = _read_secrets()
+            if vault is None:
+                return False
+            self._write_api_keys(vault, keys)
+        return True
+
+    def _write_api_keys(self, vault: Dict[str, Any], updates: Dict[str, str]) -> None:
+        current = self._known_keys(vault)
+        before = dict(current)
+        removed = set(vault.get(_REMOVED_KEYS) or ())
         for k, v in updates.items():
             if k in current and v is not None:
                 val = v.strip()
@@ -1109,9 +1236,11 @@ class DatabaseManager:
                     current[k] = ""
                 elif "•" not in val:
                     current[k] = val
-        enc = _encrypt_bytes(json.dumps(current, ensure_ascii=False).encode("utf-8"))
+        removed |= {k for k, v in before.items() if v and not current[k]}
+        removed -= {k for k, v in current.items() if v}
+        kept = {**current, _REMOVED_KEYS: sorted(removed)} if removed else current
+        enc = _encrypt_bytes(json.dumps(kept, ensure_ascii=False).encode("utf-8"))
         write_secure_file(SECRETS_PATH, enc)
-        return self.get_masked_api_keys()
 
     def clear_api_keys(self, key_name: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
         if key_name:
@@ -1177,10 +1306,30 @@ class DatabaseManager:
             finally:
                 conn.close()
 
+    def set_dictionary_active(self, item_id: str, active: bool) -> Optional[Dict[str, Any]]:
+        """Pause or resume one entry. A paused entry keeps its word reserved and is never relearned."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("UPDATE dictionary SET is_active=? WHERE id=?", (1 if active else 0, item_id))
+                conn.commit()
+                row = conn.execute("SELECT * FROM dictionary WHERE id=?", (item_id,)).fetchone()
+                return dict(row) if row else None
+            finally:
+                conn.close()
+
     def delete_dictionary_word(self, item_id: str, word_fallback: Optional[str] = None) -> bool:
         with self._lock:
             conn = self._connect()
             try:
+                row = conn.execute("SELECT word, replacement, source FROM dictionary WHERE id=?", (item_id,)).fetchone()
+                if not row and (word_fallback or item_id):
+                    row = conn.execute(
+                        "SELECT word, replacement, source FROM dictionary WHERE word = ? COLLATE NOCASE",
+                        ((word_fallback or item_id or "").strip(),),
+                    ).fetchone()
+                removed_word = row["word"] if row else (word_fallback or item_id or "").strip()
+                learned = bool(row) and row["source"] == "auto_learn"
                 cur = conn.execute("DELETE FROM dictionary WHERE id=?", (item_id,))
                 deleted = cur.rowcount > 0
                 if not deleted:
@@ -1191,8 +1340,147 @@ class DatabaseManager:
                             (target_w,),
                         )
                         deleted = cur2.rowcount > 0
+                if deleted and learned:
+                    # Undoing or deleting a learned rule refuses it: it never comes back on its own.
+                    self._reject_variant(conn, row["word"], row["replacement"] or row["word"])
+                elif deleted and removed_word:
+                    # A removed rule must be confirmed twice again before it comes back.
+                    conn.execute(
+                        "DELETE FROM variant_observations WHERE original_key=?", (removed_word.casefold(),)
+                    )
                 conn.commit()
                 return deleted
+            finally:
+                conn.close()
+
+    def record_variant_observation(self, original: str, corrected: str, dictation_id: str) -> Optional[Dict[str, Any]]:
+        """Count a correction. A dictation is counted at most once, whatever it corrects.
+
+        Returns the observation, or None when this dictation was already counted or the pair
+        was refused. A different target for the same heard form starts over at one and marks
+        the form as conflicting.
+        """
+        key = original.casefold()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT corrected, confirmations, status, conflicted FROM variant_observations WHERE original_key=?",
+                    (key,),
+                ).fetchone()
+                if row and row["status"] == "rejected" and row["corrected"] == corrected:
+                    return None
+                try:
+                    conn.execute(
+                        "INSERT INTO variant_dictations (dictation_id, original_key, created_at) VALUES (?, ?, ?)",
+                        (dictation_id, key, now_iso),
+                    )
+                except sqlite3.IntegrityError:
+                    return None
+                if row and row["corrected"] == corrected:
+                    count, status, conflicted = int(row["confirmations"]) + 1, row["status"], int(row["conflicted"])
+                else:
+                    count, status, conflicted = 1, "counting", int(bool(row))
+                conn.execute(
+                    """
+                    INSERT INTO variant_observations
+                        (original_key, original, corrected, confirmations, last_dictation_id, updated_at, status, reason, conflicted)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)
+                    ON CONFLICT(original_key) DO UPDATE SET original=excluded.original, corrected=excluded.corrected,
+                        confirmations=excluded.confirmations, last_dictation_id=excluded.last_dictation_id,
+                        updated_at=excluded.updated_at, status=excluded.status, conflicted=excluded.conflicted
+                    """,
+                    (key, original, corrected, count, dictation_id, now_iso, status, conflicted),
+                )
+                conn.commit()
+                return {"original": original, "corrected": corrected, "confirmations": count,
+                        "status": status, "conflicted": bool(conflicted)}
+            finally:
+                conn.close()
+
+    def set_variant_pending(self, original: str, reason: str) -> None:
+        """Keep a confirmed variant aside until the user validates or refuses it."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    "UPDATE variant_observations SET status='pending', reason=?, updated_at=? WHERE original_key=?",
+                    (reason, datetime.now(timezone.utc).isoformat(), original.strip().casefold()),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def get_variant_observation(self, original: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT original, corrected, confirmations, status, reason, conflicted, updated_at "
+                    "FROM variant_observations WHERE original_key=?",
+                    (original.strip().casefold(),),
+                ).fetchone()
+                return dict(row) if row else None
+            finally:
+                conn.close()
+
+    def _reject_variant(self, conn: Any, original: str, corrected: str) -> None:
+        conn.execute(
+            """
+            INSERT INTO variant_observations
+                (original_key, original, corrected, confirmations, last_dictation_id, updated_at, status, reason, conflicted)
+            VALUES (?, ?, ?, 0, '', ?, 'rejected', '', 0)
+            ON CONFLICT(original_key) DO UPDATE SET original=excluded.original, corrected=excluded.corrected,
+                confirmations=0, updated_at=excluded.updated_at, status='rejected', reason=''
+            """,
+            (original.strip().casefold(), original.strip(), corrected.strip(), datetime.now(timezone.utc).isoformat()),
+        )
+
+    def reject_variant(self, original: str, corrected: Optional[str] = None) -> None:
+        """Refuse a variant: the same correction is no longer counted."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                if corrected is None:
+                    row = conn.execute(
+                        "SELECT corrected FROM variant_observations WHERE original_key=?",
+                        (original.strip().casefold(),),
+                    ).fetchone()
+                    if not row:
+                        return
+                    corrected = row["corrected"]
+                self._reject_variant(conn, original, corrected)
+                conn.commit()
+            finally:
+                conn.close()
+
+    def list_variant_observations(self) -> List[Dict[str, Any]]:
+        """Variants being counted or waiting for validation (refused ones are left out)."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT original, corrected, confirmations, status, reason, updated_at FROM variant_observations "
+                    "WHERE status != 'rejected' ORDER BY updated_at DESC"
+                ).fetchall()
+                return [dict(r) for r in rows]
+            finally:
+                conn.close()
+
+    def forget_variant_observations(self, original: Optional[str] = None) -> int:
+        """Forget one pending variant (by its misheard form), or all of them."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                if original is None:
+                    cur = conn.execute("DELETE FROM variant_observations WHERE status != 'rejected'")
+                else:
+                    cur = conn.execute(
+                        "DELETE FROM variant_observations WHERE original_key=?", (original.strip().casefold(),)
+                    )
+                conn.commit()
+                return cur.rowcount
             finally:
                 conn.close()
 
@@ -1868,6 +2156,18 @@ class DatabaseManager:
             try:
                 row = conn.execute("SELECT * FROM recoverable_dictations WHERE id=?", (rec_id,)).fetchone()
                 return dict(row) if row else None
+            finally:
+                conn.close()
+
+    def is_audio_referenced(self, audio_path: str) -> bool:
+        """True when a history entry, a meeting or a recovery entry already uses this recording."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                return any(
+                    conn.execute(f"SELECT 1 FROM {table} WHERE audio_path=? LIMIT 1", (audio_path,)).fetchone()
+                    for table in ("history", "conferences", "recoverable_dictations")
+                )
             finally:
                 conn.close()
 

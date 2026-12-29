@@ -63,7 +63,7 @@ class InstallScriptTests(unittest.TestCase):
     def test_uninstall_removes_task_and_folder(self):
         script = ub.build_uninstall_script()
         self.assertIn("Unregister-ScheduledTask", script)
-        self.assertIn("Remove-Item -LiteralPath $dir -Recurse -Force", script)
+        self.assertIn("Remove-Folder $dir", script)
 
     @unittest.skipUnless(sys.platform == "win32", "PowerShell")
     def test_scripts_are_valid_powershell(self):
@@ -94,7 +94,7 @@ class TaskDetectionTests(unittest.TestCase):
         self.assertEqual(ub.parse_task_command("<Task/>"), "")
 
     def test_legacy_task_is_outdated_and_native_task_is_current(self):
-        target = Path(r"C:\Program Files\Kaona Speech\UipiBridge\KaonaUipiBridge.exe")
+        target = Path(r"C:\Program Files\Kaolu Voice\UipiBridge\KaonaUipiBridge.exe")
         with mock.patch.object(ub, "bridge_install_path", return_value=target):
             self.assertFalse(ub.is_task_command_current(ub.parse_task_command(LEGACY_TASK_XML)))
             self.assertFalse(ub.is_task_command_current(""))

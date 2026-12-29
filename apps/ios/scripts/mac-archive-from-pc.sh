@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Depuis le PC (Git Bash) : archive App Store de Kaona Flow iPhone sur le Mac.
+# Depuis le PC (Git Bash) : archive App Store de Kaolu Voice iPhone sur le Mac.
 #
 #   apps/ios/scripts/mac-archive-from-pc.sh archive [build] [ref]
 #   apps/ios/scripts/mac-archive-from-pc.sh export  [build] [ref]
