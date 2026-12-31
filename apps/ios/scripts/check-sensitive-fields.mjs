@@ -74,6 +74,19 @@ if (rule) {
     check(isSensitive(secure, ct) === want, `isSensitiveInputField(${secure}, ${ct}) should be ${want}`);
   }
 }
+// 1 bis. The key that goes to the next keyboard, where a password manager shows its suggestions: sign-in fields
+// only, never a password field, and it reads and writes nothing.
+const wants = funcBody(shared, "wantsPasswordsKey");
+check(
+  wants && /if isSensitive \{ return false \}/.test(wants) && /case "username", "email": return true/.test(wants) &&
+    /case "": return isEmailKeyboard/.test(wants),
+  "wantsPasswordsKey: user name and e-mail fields only"
+);
+check(
+  /case \.globeSwitch, \.passwordsSwitch:\n\s*coordinator\?\.proxyAdvanceInputMode\?\(\)\n/.test(keyboard),
+  "the passwords key only goes to the next keyboard"
+);
+
 const persist = funcBody(shared, "persistCursorContextForCrossProcess");
 check(
   persist && /dictationTargetIsSensitiveField = sensitive/.test(persist) && /sensitive \? "" : before/.test(persist),

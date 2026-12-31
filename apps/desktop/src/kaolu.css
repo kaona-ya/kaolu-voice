@@ -1,0 +1,178 @@
+/* What Kaolu Voice adds around the shared kit (vendor/kaolu-ui). Loaded after it. */
+
+:root {
+  --ku-font: var(--k-font);
+}
+
+/* ── Sidebar ── */
+.kaona__side {
+  container-type: inline-size;
+}
+.kaona__side.is-rail {
+  container-type: normal;
+}
+.kaona__side .brand {
+  padding: 8px 8px 16px;
+}
+.kaona__side.is-rail .brand {
+  display: none;
+}
+.kaona__side .ku-side__nav {
+  overflow-y: auto;
+  overflow-x: clip;
+  scrollbar-width: none;
+}
+.kaona__side .ku-row {
+  flex: none;
+}
+.kaona__side :is(.side__ask, .side__local) {
+  margin-bottom: 10px;
+}
+.side__local + .ku-side__nav {
+  margin-top: 0;
+}
+.kaona__side .side__local svg {
+  color: var(--ku-ok);
+}
+/* A recording is red whatever the accent. */
+.side__open-btn.is-listening,
+.side__open-btn.is-listening:hover {
+  background: color-mix(in srgb, #ef4444 20%, var(--ku-glass));
+}
+.side__open-btn.is-listening svg {
+  color: var(--ku-danger);
+}
+html[data-theme="light"] .side__open-btn.is-listening {
+  color: #991b1b;
+}
+.kaona__side.is-rail .k-keys {
+  display: none;
+}
+/* A narrow sidebar keeps the whole label and leaves the keys out. */
+@container (max-width: 236px) {
+  .side__open-btn .k-keys {
+    display: none;
+  }
+}
+.kaona__side.is-rail .nav__count {
+  position: absolute;
+  top: 1px;
+  inset-inline-end: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+}
+/* An update waits: a plain dot. */
+.ku-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: auto;
+  border-radius: 50%;
+  background: #fbbf24;
+}
+.is-rail .ku-dot {
+  position: absolute;
+  top: 7px;
+  inset-inline-end: 7px;
+}
+
+/* ── Buttons and fields the kit does not have ── */
+.ku-btn--small {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+}
+.ku-field {
+  width: 220px;
+  max-width: 100%;
+  height: var(--ku-btn-h);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--ku-r);
+  outline: 0;
+  background: rgba(var(--ku-ink), 0.055);
+  box-shadow: inset 0 0 0 1px rgba(var(--ku-ink), 0.09);
+  color: var(--ku-fg);
+  font: 400 13px/18px var(--ku-font);
+}
+.ku-field::placeholder {
+  color: var(--ku-dim);
+}
+.ku-field:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ku-accent);
+}
+.ku-field--wide {
+  flex: 1;
+  min-width: 0;
+}
+.ku-flag {
+  width: 24px;
+  height: 16px;
+  border-radius: 3px;
+}
+.ku-code-say {
+  min-height: 18px;
+  margin: 6px 0 0;
+  color: var(--ku-muted);
+  font: 400 12px/18px var(--ku-font);
+}
+.ku-code-say.is-bad {
+  color: var(--ku-danger);
+}
+
+/* ── Settings ── */
+/* As wide as the page; centred on very large windows, where a switch would be too far from its text. */
+.vk-set {
+  width: 100%;
+  max-width: 1200px;
+  margin-inline: auto;
+}
+.vk-set__h1 {
+  margin: 0 0 6px;
+  padding: 0 4px;
+  color: var(--ku-fg);
+  font: 700 22px/28px var(--ku-font);
+  letter-spacing: -0.02em;
+}
+/* Settings built from their own blocks, inside a card or a folded line. */
+.vk-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding-bottom: 4px;
+}
+.vk-account {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 0;
+}
+.vk-sep {
+  padding-block: 12px;
+  border-top: 1px solid var(--ku-line);
+}
+.vk-sounds {
+  padding: 12px 0;
+}
+.vk-select {
+  width: 288px;
+  max-width: 100%;
+}
+.vk-select--short {
+  width: 92px;
+}
+.ku-set .kselect__btn {
+  height: var(--ku-btn-h);
+  min-height: var(--ku-btn-h);
+  border-radius: var(--ku-r);
+  background: var(--ku-glass);
+  box-shadow: var(--ku-glass-edge);
+}
+
+/* The language wheel of the welcome tour, as wide as its column. */
+.vk-tour-wheel .ku-wheel-slot {
+  display: block;
+  width: 100%;
+}

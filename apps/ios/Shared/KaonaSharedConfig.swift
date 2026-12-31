@@ -2038,6 +2038,19 @@ public enum KaonaSharedConfig {
         }
     }
 
+    /// A sign-in field, where the person may want their password manager. iOS shows its suggestions above its own
+    /// keyboard only, and gives other keyboards no way to show them or to fill a field: the keyboard offers a key that
+    /// goes to the next one. iOS already replaces this keyboard by its own in a password field, a user name field, and an
+    /// e-mail field beside a password: the key is left for an address asked for on its own.
+    public static func wantsPasswordsKey(isEmailKeyboard: Bool, textContentTypeRaw: String?, isSensitive: Bool) -> Bool {
+        if isSensitive { return false }
+        switch textContentTypeRaw ?? "" {
+        case "username", "email": return true
+        case "": return isEmailKeyboard
+        default: return false
+        }
+    }
+
     /// Set by the keyboard right before a dictation starts, read by the app when the text comes
     /// back: dictations into a password or one-time-code field never reach the history, the memory,
     /// Kaolu Account sync or the clipboard. Fails closed: an unreadable flag counts as sensitive only

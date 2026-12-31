@@ -127,7 +127,8 @@ android {
 tasks.named("preBuild") { dependsOn(generateNetworkSecurityConfig) }
 
 dependencies {
-    // Pure Android SDK & Kotlin stdlib — zero proprietary or bloated external dependencies
+    // Android SDK, Kotlin stdlib, and the look of the password suggestions in the keyboard (AndroidX, Apache 2.0).
+    implementation("androidx.autofill:autofill:1.1.0")
     // Tests only (JVM, never in the app): Kaolu Clipboard pairing and payload helpers.
     testImplementation("junit:junit:4.13.2")
     // The real org.json for the JVM tests (android.jar only has stubs): relay list parsing.

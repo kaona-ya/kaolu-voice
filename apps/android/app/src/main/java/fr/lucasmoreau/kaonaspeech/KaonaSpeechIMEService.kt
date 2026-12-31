@@ -1,11 +1,13 @@
 package fr.lucasmoreau.kaonaspeech
 
+import android.annotation.TargetApi
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -13,9 +15,12 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -50,6 +55,9 @@ class KaonaSpeechIMEService : InputMethodService() {
     private lateinit var autoLearnLabel: TextView
     private lateinit var autoLearnAddBtn: TextView
     private lateinit var autoLearnDismissBtn: FrameLayout
+
+    /** The password manager's suggestions. They may come before the keys are drawn. */
+    private val suggestions by lazy { KaonaInlineSuggestions(this) }
 
     /** The field that received the last dictation: the only one read afterwards. */
     private val dictated = KaonaDictatedField()
@@ -91,6 +99,7 @@ class KaonaSpeechIMEService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        if (!restarting) suggestions.clear()
         knowWhoListens()
         val isPassword = isPasswordField(attribute)
         val to = KaonaFieldDictation.Field(
@@ -113,7 +122,18 @@ class KaonaSpeechIMEService : InputMethodService() {
         stopIfStaysClosed()
     }
 
+    @TargetApi(Build.VERSION_CODES.R)
+    override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest =
+        suggestions.request(KaonaConfigStore.getAppearance(this).isLightSurface)
+
+    @TargetApi(Build.VERSION_CODES.R)
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+        suggestions.show(response)
+        return true
+    }
+
     override fun onFinishInput() {
+        suggestions.clear()
         knowWhoListens()
         if (dictation.mayComeBack(SystemClock.uptimeMillis())) stopIfStaysClosed() else leaveField(toPassword = false)
         super.onFinishInput()
@@ -250,6 +270,16 @@ class KaonaSpeechIMEService : InputMethodService() {
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        )
+
+        // Password manager's suggestions, in every field where it has some
+        (suggestions.row.parent as? ViewGroup)?.removeView(suggestions.row)
+        root.addView(
+            suggestions.row,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(KaonaInlineSuggestions.HEIGHT)
             ).apply { bottomMargin = dp(10) }
         )
 

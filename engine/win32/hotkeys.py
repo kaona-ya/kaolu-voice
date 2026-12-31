@@ -178,7 +178,8 @@ while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
         while not self._stop_event.is_set():
             try:
                 # The venv's python.exe is a launcher that re-spawns the real interpreter, so terminate()
-                # would only kill the launcher. The child is stdlib-only: run the base interpreter directly.
+                # would only kill the launcher. The child is stdlib-only: run the base interpreter directly,
+                # which in the installed app is "Kaolu Voice Engine.exe", like the engine itself.
                 interpreter = getattr(sys, "_base_executable", None) or sys.executable
                 proc = subprocess.Popen(
                     [interpreter, "-u", "-c", child_code, str(os.getpid())],

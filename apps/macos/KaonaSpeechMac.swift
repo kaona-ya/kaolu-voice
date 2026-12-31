@@ -296,9 +296,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 resized.unlockFocus()
                 button.image = resized
             } else {
-                button.title = "◉ Kaona"
+                button.title = "◉ Kaolu"
             }
-            button.toolTip = "Kaolu Voice — Maintenir Option Droite (ou Option+Espace) pour dicter"
+            button.toolTip = "Kaolu Voice"
         }
 
         let menu = NSMenu()
@@ -326,7 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         polish.state = polishWithPC ? .on : .off
         polishItem = polish
         menu.addItem(polish)
-        let configItem = NSMenuItem(title: "Adresse du PC Kaona…", action: #selector(openSettingsWindow), keyEquivalent: ",")
+        let configItem = NSMenuItem(title: "Adresse du PC Kaolu…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         menu.addItem(configItem)
 
         menu.addItem(NSMenuItem.separator())
@@ -564,7 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettingsWindow() {
         let alert = NSAlert()
-        alert.messageText = "Kaolu Voice — Serveur Moteur IA"
+        alert.messageText = "Kaolu Voice"
         alert.informativeText = "URL du serveur Kaolu Voice (PC sur LAN ou Tailscale) :"
         alert.addButton(withTitle: "Enregistrer")
         alert.addButton(withTitle: "Annuler")

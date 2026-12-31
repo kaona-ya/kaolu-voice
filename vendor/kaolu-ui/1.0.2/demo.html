@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" data-ku-window="sheet">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Kaolu UI 1.0.2</title>
+<link rel="stylesheet" href="kaolu-ui.css">
+<link rel="stylesheet" href="demo.css">
+</head>
+<body>
+<div class="demo-window">
+  <aside class="ku-side" id="side">
+    <button class="ku-btn ku-btn--accent ku-side__cta" type="button" data-rail-tip="Main action"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.8"/><circle cx="12" cy="12" r="3"/></svg><span class="ku-label">Main action</span></button>
+    <nav class="ku-side__nav" id="nav"></nav>
+    <div class="ku-foot" id="foot">
+      <button class="ku-btn ku-foot__settings" type="button" data-rail-tip="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span class="ku-label">Settings</span></button>
+      <button class="ku-btn ku-foot__help" type="button" data-ku-tip="Shortcuts" data-ku-tip-side="top" aria-label="Shortcuts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.8"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4"/><path d="M12 16.6h.01"/></svg></button>
+      <button class="ku-btn ku-foot__quit" type="button" data-ku-tip-side="top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v8"/><path d="M6.7 6.8a7.5 7.5 0 1 0 10.6 0"/></svg><span class="ku-label"></span></button>
+    </div>
+    <div class="ku-edge" id="edge" aria-label="Width of the sidebar"></div>
+  </aside>
+  <main class="ku-main demo-main" id="main">
+    <div class="ku-set">
+      <h2 class="ku-set__title">Startup</h2>
+      <section class="ku-card">
+        <div class="ku-set__row"><div class="ku-set__text"><b>Open at sign-in</b><small>The app is ready as soon as the computer is</small></div><div class="ku-set__end"><button class="ku-btn" type="button">Button</button><button class="ku-btn ku-btn--accent" type="button">Accent</button></div></div>
+      </section>
+      <h2 class="ku-set__title">Appearance</h2>
+      <section class="ku-card">
+        <div class="ku-set__row"><div class="ku-set__text"><b>Language</b></div><div class="ku-set__end"><div id="language"></div></div></div>
+        <div class="ku-set__row"><div class="ku-set__text"><b>Theme</b></div><div class="ku-set__end"><div id="theme"></div></div></div>
+        <div class="ku-set__row ku-set__row--stack"><div class="ku-set__text"><b>Window style</b></div><div id="window-style"></div></div>
+        <div class="ku-set__row"><div class="ku-set__text"><b>Accent colour</b></div><div class="ku-set__end"><div id="accent"></div></div></div>
+      </section>
+      <h2 class="ku-set__title">General</h2>
+      <section class="ku-card">
+        <div class="ku-set__row ku-set__row--stack"><div class="ku-set__text"><b>Kaolu ID code</b><small id="code-say">Try 482913, or any other six digits</small></div><div class="ku-set__end"><div id="code"></div><button class="ku-btn" type="button" id="paste">Paste the right code</button></div></div>
+        <div class="ku-set__row ku-set__row--stack"><div class="ku-set__text"><b>Code of another device</b><small>Try K7QMX4TR</small></div><div class="ku-set__end"><div id="code8"></div></div></div>
+        <details class="ku-fold"><summary><div class="ku-set__text"><b>Rare settings</b><small>Folded on one row</small></div></summary><div class="ku-fold__in">Content</div></details>
+      </section>
+      <div class="ku-set__last"><button class="ku-btn ku-btn--danger" type="button">Report a Bug</button></div>
+    </div>
+  </main>
+</div>
+<script src="kaolu-ui.js"></script>
+<script src="demo.js"></script>
+</body>
+</html>

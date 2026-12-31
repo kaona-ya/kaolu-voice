@@ -577,6 +577,7 @@ def detect_conversational_speaker_clues(
     if not segments:
         return []
 
+    # Holds the names set aside by the user, in lower case (« marc »).
     dismissed = dismissed_ids or set()
     existing_participants_low = {p.lower().strip() for p in (participants or []) if p}
     self_speaker_low = (participants[0].lower().strip() if participants and participants[0] else "vous")
@@ -685,7 +686,7 @@ def detect_conversational_speaker_clues(
                             target_cid = nb.get("speaker_cluster_id") or "spk_1"
                             break
                 sug_id = f"sug_{target_cid or target_spk}_{candidate_name.lower()}"
-                if sug_id not in dismissed and sug_id not in seen_sug_ids and target_spk.lower() != candidate_name.lower():
+                if candidate_name.lower() not in dismissed and sug_id not in seen_sug_ids and target_spk.lower() != candidate_name.lower():
                     seen_sug_ids.add(sug_id)
                     suggestions.append(
                         {
@@ -716,7 +717,7 @@ def detect_conversational_speaker_clues(
                         target_spk = spk or generic_remote_speakers[0][0]
                         target_cid = seg.get("speaker_cluster_id") or "spk_1"
                         sug_id = f"sug_{target_cid}_{candidate_name.lower()}"
-                        if sug_id not in dismissed and sug_id not in seen_sug_ids and target_spk.lower() != candidate_name.lower():
+                        if candidate_name.lower() not in dismissed and sug_id not in seen_sug_ids and target_spk.lower() != candidate_name.lower():
                             seen_sug_ids.add(sug_id)
                             suggestions.append(
                                 {
@@ -812,7 +813,7 @@ def detect_conversational_speaker_clues(
             if best_vp:
                 vp_name = best_vp["speaker_name"].strip()
                 sug_id = f"sug_vp_{cid_val}_{vp_name.lower()}"
-                if sug_id not in dismissed and sug_id not in seen_sug_ids and target_spk.lower() != vp_name.lower():
+                if vp_name.lower() not in dismissed and sug_id not in seen_sug_ids and target_spk.lower() != vp_name.lower():
                     seen_sug_ids.add(sug_id)
                     suggestions.append(
                         {
@@ -893,6 +894,8 @@ def build_compacted_conference(
             seg_item["translated_text"] = seg["translated_text"]
         if seg.get("translated_lang"):
             seg_item["translated_lang"] = seg["translated_lang"]
+        if seg.get("translations"):
+            seg_item["translations"] = seg["translations"]
         clean_segments.append(seg_item)
 
     # Full chronological transcript
@@ -1185,7 +1188,7 @@ def build_conference_llm_prompt(
         f"TITRE INITIAL : {title}\n"
         f"INTERLOCUTEURS : {', '.join(participants)}\n\n"
         f"TRANSCRIPTION DE LA CONFÉRENCE :\n{trimmed_transcript}\n\n"
-        "Produis maintenant l'objet JSON complet du Mode Compacté en français :"
+        "Produis maintenant l'objet JSON complet du Mode Compacté, dans la langue principale de la transcription :"
     )
     return sys_prompt, user_prompt
 
@@ -1450,7 +1453,7 @@ def build_conference_qa_prompt(
         "Tu es l'assistant d'analyse de conférence de Kaolu Voice.\n"
         "Tu disposes de la synthèse structurée (Mode Compacté) ET de la transcription intégrale horodatée (Mode Entier) d'une conférence.\n"
         "RÈGLES IMPORTANTES :\n"
-        "1. Réponds de manière précise, directe et structurée en français (utilise des listes à tirets `- ` dès que tu énumères plusieurs points).\n"
+        "1. Réponds dans la langue de la question, de manière précise, directe et structurée (utilise des listes à tirets `- ` dès que tu énumères plusieurs points).\n"
         "2. Cite systématiquement les interlocuteurs par leur nom et inclus les horodatages exacts entre crochets (ex: `[04:55 • 15:04:28]` ou `[04:55]`) lorsqu'un passage précis de la conférence le justifie — ces horodatages sont cliquables par l'utilisateur pour écouter l'audio.\n"
         "3. Si l'utilisateur demande de générer un prompt technique, un message récapitulatif (Slack / WhatsApp / Email) ou une liste d'actions, rédige un texte directement prêt à être copié-collé."
     )

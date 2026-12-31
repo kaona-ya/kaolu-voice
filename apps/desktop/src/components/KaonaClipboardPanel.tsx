@@ -46,6 +46,13 @@ function svgDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
+/** A QR code a phone can read from the screen: whole pixels per module, dark on white. */
+const QrCode: React.FC<{ svg: string }> = ({ svg }) => {
+  const modules = Number(/viewBox="0 0 (\d+)/.exec(svg)?.[1]) || 45;
+  const side = modules * Math.max(4, Math.floor(200 / modules));
+  return <img src={svgDataUrl(svg)} alt="" width={side} height={side} className="shrink-0 rounded-lg" />;
+};
+
 function formatSize(bytes: number): string {
   if (!bytes) return "";
   if (bytes < 1024) return `${bytes} B`;
@@ -272,9 +279,9 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
         </div>
 
         {hub && (
-          <div className={`p-3 flex items-center gap-3 ${theme.bgSubtle}`}>
-            {hub.qrSvg && <img src={svgDataUrl(hub.qrSvg)} alt="" className="w-24 h-24 rounded-lg bg-white p-1" />}
-            <p className={`text-xs ${theme.textSecondary}`}>{t("clip.phone.lan")}</p>
+          <div className={`p-3 flex items-center gap-4 flex-wrap ${theme.bgSubtle}`}>
+            {hub.qrSvg && <QrCode svg={hub.qrSvg} />}
+            <p className={`text-xs flex-1 min-w-48 ${theme.textSecondary}`}>{t("clip.phone.lan")}</p>
           </div>
         )}
 
@@ -332,11 +339,9 @@ export const KaonaClipboardPanel: React.FC<{ theme: KaonaClipboardPanelTheme }> 
               </div>
             )}
             {state?.hubRunning && devices.pairing && (
-              <div className={`p-3 flex items-start gap-3 ${theme.bgSubtle}`}>
-                {devices.pairing.qrSvg && (
-                  <img src={svgDataUrl(devices.pairing.qrSvg)} alt="" className="w-24 h-24 rounded-lg bg-white p-1" />
-                )}
-                <div className="space-y-2 flex-1">
+              <div className={`p-3 flex items-start gap-4 flex-wrap ${theme.bgSubtle}`}>
+                {devices.pairing.qrSvg && <QrCode svg={devices.pairing.qrSvg} />}
+                <div className="space-y-2 flex-1 min-w-48">
                   <p className={`text-xs ${theme.textSecondary}`}>
                     {devices.pairing.mode === "qr"
                       ? t("clip.devices.linkShown")

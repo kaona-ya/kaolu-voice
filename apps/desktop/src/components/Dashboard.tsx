@@ -1,4 +1,6 @@
-import { ACCENT_CHOICES, readAccentColor, setAccentColor } from "../accentColor";
+import { ACCENT_CHOICES, applyAccentColor, readAccentColor, setAccentColor } from "../accentColor";
+import { readWindowStyle, saveWindowStyle } from "../windowStyle";
+import type { WindowStyle } from "../../../../vendor/kaolu-ui/1.0.2/kaolu-ui";
 import { version as PACKAGE_VERSION } from "../../package.json";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { CURRENT_OS, IS_LINUX, IS_MAC, IS_WIN, IS_WINDOWS_STORE, osText, shortcutLabel } from "../platform";
@@ -13,10 +15,13 @@ import KaonaClipboardPanel from "./KaonaClipboardPanel";
 import OnboardingTour from "./OnboardingTour";
 import AskMemoryModal from "./AskMemoryModal";
 import {
-  StudioVoiceAndStorageCards,
-  MobileMcpAndOtaCards,
-  HardwareModelsAndDiarizationCards,
-  SovereigntyVaultAndUipiCards,
+  AdminWindowsSettings,
+  AudioStorageSettings,
+  HardwareModelsSettings,
+  McpSettings,
+  MobilePairingSettings,
+  StudioVoiceSettings,
+  VaultSettings,
 } from "./SettingsAdvancedCards";
 import { LocalDictationCard } from "./LocalDictationCard";
 import { PillAppearanceStudioCard } from "./PillAppearanceStudioCard";
@@ -29,65 +34,44 @@ import {
 } from "../i18n/I18nContext";
 import { appLabel, styleDescription, styleName, voiceCommandName } from "../i18n/builtinNames";
 import { useEscapeLayer } from "../escapeLayer";
-import { EmptyMeeting } from "./EmptyMeeting";
+import { HomeDictationCard } from "./HomeDictationCard";
+import { MeetingsPage, type MeetingSetup } from "./MeetingsPage";
 import { SystemNotice } from "./SystemNotice";
 import { BRAND } from "../brand";
-import { speakerName } from "../i18n/speakerName";
-import { LiveConferenceTranscript } from "./LiveConferenceTranscript";
 import {
   AlertTriangle,
-  ArrowLeftRight,
-  Bookmark,
+  AppWindow,
   BookOpen,
   Bug,
   Check,
   CheckCircle2,
-  CircleHelp,
   ClipboardList,
   Clock,
-  Code2,
-  Columns2,
-  Compass,
   Copy,
-  Cpu,
   Download,
   ExternalLink,
   FileText,
-  Fingerprint,
   Flame,
-  Globe,
-  Headphones,
-  KeyRound,
   Languages,
-  Lightbulb,
-  ListChecks,
-  Lock,
-  MessageSquare,
   Mic,
   MicOff,
-  Moon,
-  PanelLeft,
+  Palette,
   Pause,
   Pencil,
   PhoneCall,
-  Pin,
   Play,
   Plus,
+  Power,
   RefreshCw,
   RotateCcw,
-  ScrollText,
   Search,
   Settings,
-  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
-  Square,
-  Star,
   Trash2,
   Upload,
-  User,
   Users,
   Volume2,
-  VolumeX,
   Wand2,
   Wifi,
   WifiOff,
@@ -105,9 +89,7 @@ import {
   showKaonaToast,
 } from "../kaonaKit";
 import { KaonaCheck } from "./KaonaCheck";
-import { WebDictationNotice } from "./WebDictationNotice";
 import {
-  KaonaConfirmLabel,
   KaonaCounter,
   KaonaHighlight,
   KaonaLikeIcon,
@@ -115,9 +97,7 @@ import {
   KaonaSoundSettings,
   KaonaToggleCheckbox,
   deleteWithUndo,
-  kaonaThemeRipple,
   playKaonaLike,
-  runKaonaConfirm,
   useKaonaCascade,
 } from "./KaonaMotionKit";
 import {
@@ -141,14 +121,12 @@ import {
 import type { EngineSetupState } from "../api";
 import { setPreviewNonAdmin, useAdminMode } from "../adminMode";
 import { KaonaSelect } from "./KaonaSelect";
-import { LanguageFlag } from "./LanguageFlag";
-import { ThemePreview, type ThemePreviewColors } from "./ThemePreview";
-import { RailTooltip } from "./RailTooltip";
+import { FlagArt, KuAccents, KuWheel, KuWindowStyle, SetFold, SetRow, SetSwitch, SetTitle } from "./KaoluUi";
+import { SIDEBAR_WIDTH, VoiceSidebar } from "./VoiceSidebar";
 import { WindowResizeHandles } from "./WindowResizeHandles";
 import { ShortcutKeys } from "./ShortcutKeys";
 import { SHORTCUT_DEFAULTS, SHORTCUT_DEFAULTS_MAC, shortcutDefault } from "../shortcutDefaults";
 import { API_BASE } from "../services";
-import { Segmented } from "./Segmented";
 import { AppShortcutsHost, AppShortcutsList, WisprFlowNotice } from "./AppShortcuts";
 
 import { EngineSetupCard } from "./EngineSetupCard";
@@ -195,43 +173,43 @@ const KAONA_THEMES: Array<{
   id: string;
   i18nKey: "kaona-dark" | "oled-black" | "violet-studio" | "warm-amber" | "frosted-slate" | "light-cream";
   swatchBg: string;
-  preview: ThemePreviewColors;
+  accent: string;
 }> = [
   {
     id: "default",
     i18nKey: "kaona-dark",
     swatchBg: "#0b0c10",
-    preview: { bg: "#0b0c10", side: "#15161b", card: "#17181e", line: "rgba(255,255,255,0.12)", fg: "#f3f4f8", accent: "#e3e6ec" },
+    accent: "#e3e6ec",
   },
   {
     id: "oled",
     i18nKey: "oled-black",
     swatchBg: "#000000",
-    preview: { bg: "#000000", side: "#0b0b0d", card: "#0d0d10", line: "rgba(255,255,255,0.12)", fg: "#f3f4f8", accent: "#c4a8ff" },
+    accent: "#c4a8ff",
   },
   {
     id: "violet",
     i18nKey: "violet-studio",
     swatchBg: "#110d1b",
-    preview: { bg: "#110d1b", side: "#1b1429", card: "#1f1833", line: "rgba(208,188,255,0.22)", fg: "#f6f2ff", accent: "#c4a8ff" },
+    accent: "#c4a8ff",
   },
   {
     id: "warm",
     i18nKey: "warm-amber",
     swatchBg: "#13100d",
-    preview: { bg: "#13100d", side: "#1d1813", card: "#221c16", line: "rgba(255,238,218,0.16)", fg: "#f9f3ec", accent: "#c4a8ff" },
+    accent: "#c4a8ff",
   },
   {
     id: "glass",
     i18nKey: "frosted-slate",
     swatchBg: "#080a10",
-    preview: { bg: "#080a10", side: "#131724", card: "#171c2c", line: "rgba(255,255,255,0.2)", fg: "#f3f4f8", accent: "#c4a8ff" },
+    accent: "#c4a8ff",
   },
   {
     id: "light",
     i18nKey: "light-cream",
     swatchBg: "#d3d6dd",
-    preview: { bg: "#d3d6dd", side: "#dde0e6", card: "#e9ebef", line: "rgba(28,32,42,0.16)", fg: "#1c1e24", accent: "#8f6fe0" },
+    accent: "#8f6fe0",
   },
 ];
 
@@ -239,13 +217,17 @@ const KAONA_THEMES: Array<{
 const ENGINE_START_MS = 20000;
 const ENGINE_LOST_MS = 5000;
 
-type SettingsSectionId = "appearance" | "audio" | "shortcuts" | "voice_commands" | "account";
+// Shortcuts shown by the ? button of the sidebar.
+const GUIDE_SHORTCUTS = [
+  "shortcut_ptt",
+  "shortcut_handsfree",
+  "shortcut_selection_rewrite",
+  "shortcut_quick_rephrase",
+  "shortcut_vision_aware",
+  "shortcut_conference_bookmark",
+  "shortcut_paste_last",
+];
 
-// Default sidebar width. A label longer than the sidebar wraps onto a second line (never cut); the
-// handle on its edge widens it up to 340 px.
-const SIDEBAR_DEFAULT_WIDTH = 280;
-// Width of the collapsed sidebar (a rail of icons).
-const SIDEBAR_RAIL_WIDTH = 68;
 // Below this width the sidebar stays folded to its rail (same breakpoint as the narrow rules in index.css).
 const NARROW_VIEWPORT_QUERY = "(max-width: 700px)";
 const INSP_DEFAULT_WIDTH = 282;
@@ -276,7 +258,24 @@ export const Dashboard: React.FC = () => {
     t,
   } = useI18n();
   const [activeTab, setActiveTab] = useState<TabId>("home");
-  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("appearance");
+  const contentRef = useRef<HTMLDivElement>(null);
+  const settingsPage = useRef<HTMLDivElement>(null);
+  // Line of Settings to show at once (data-setting), unfolded when it is a folded one.
+  const [settingLine, setSettingLine] = useState<{ id: string } | null>(null);
+  const openSetting = (id: string) => {
+    setActiveTab("settings");
+    setSettingLine({ id });
+  };
+  useEffect(() => {
+    const row = settingLine && settingsPage.current?.querySelector<HTMLElement>(`[data-setting="${settingLine.id}"]`);
+    if (!row) return;
+    if (row instanceof HTMLDetailsElement) row.open = true;
+    row.scrollIntoView({ block: row instanceof HTMLDetailsElement ? "start" : "center" });
+  }, [settingLine]);
+  useEffect(() => {
+    if (activeTab !== "settings") contentRef.current?.scrollTo({ top: 0 });
+  }, [activeTab]);
+  const [windowStyle, setWindowStyle] = useState<WindowStyle>(() => readWindowStyle());
   const [kaonaTheme, setKaonaTheme] = useState<string>(() => {
     const saved = localStorage.getItem("kaona_theme") || "default";
     return KAONA_THEMES.some((t) => t.id === saved) ? saved : "default";
@@ -302,14 +301,9 @@ export const Dashboard: React.FC = () => {
   const [netBanner, setNetBanner] = useState<"offline" | "restored" | null>(
     typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : null
   );
-  const [sideWidth, setSideWidth] = useState<number>(() => {
-    const w = Number(localStorage.getItem("kaona_side_width"));
-    // 248 was the old default (kept by its double-click reset): it cut the longest labels.
-    return w >= 200 && w <= 340 && w !== 248 ? w : SIDEBAR_DEFAULT_WIDTH;
-  });
-  const [sideCollapsedPref, setSideCollapsed] = useState<boolean>(
-    () => localStorage.getItem("kaona_side_collapsed") === "1"
-  );
+  // Width and folding of the sidebar: chosen with the mouse, kept by the shared kit (VoiceSidebar).
+  const [sideWidth, setSideWidth] = useState<number>(SIDEBAR_WIDTH.usual);
+  const [sideCollapsedPref, setSideCollapsed] = useState<boolean>(false);
   // Narrow window (phone width): the sidebar always shows as the icon rail, whatever the saved choice.
   const [narrowViewport, setNarrowViewport] = useState<boolean>(
     () => typeof window.matchMedia === "function" && window.matchMedia(NARROW_VIEWPORT_QUERY).matches
@@ -322,26 +316,6 @@ export const Dashboard: React.FC = () => {
     return () => mq.removeEventListener("change", onChange);
   }, []);
   const sideCollapsed = sideCollapsedPref || narrowViewport;
-  const toggleSideCollapsed = React.useCallback(() => {
-    setSideCollapsed((prev) => {
-      const next = !prev;
-      localStorage.setItem("kaona_side_collapsed", next ? "1" : "0");
-      return next;
-    });
-  }, []);
-  const sideRef = useRef<HTMLElement | null>(null);
-  // Ctrl B (Cmd B on macOS) folds and unfolds the sidebar, from anywhere but a rich text field.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!(IS_MAC ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey || e.repeat) return;
-      if (e.key.toLowerCase() !== "b") return;
-      if ((e.target as HTMLElement | null)?.isContentEditable) return;
-      e.preventDefault();
-      toggleSideCollapsed();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [toggleSideCollapsed]);
   // Windows: the window is transparent and the page draws its rounded shape (square once maximized).
   const [windowMaximized, setWindowMaximized] = useState(false);
   useEffect(() => window.kaonaElectron?.onDashboardMaximized?.(setWindowMaximized), []);
@@ -418,6 +392,12 @@ export const Dashboard: React.FC = () => {
     }
   }, [kaonaTheme]);
 
+  /** The colours of a theme while the wheel turns, before it is chosen. */
+  const showKaonaTheme = (themeId: string) => {
+    if (themeId === "default") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = themeId;
+  };
+
   const selectKaonaTheme = (themeId: string) => {
     if (!KAONA_THEMES.some((t) => t.id === themeId)) return;
     setKaonaTheme(themeId);
@@ -427,13 +407,6 @@ export const Dashboard: React.FC = () => {
       body: JSON.stringify({ ui_theme: themeId === "light" ? "light" : "dark" }),
     }).catch(() => {});
   };
-
-  const cycleKaonaTheme = () => {
-    const idx = KAONA_THEMES.findIndex((t) => t.id === kaonaTheme);
-    const next = KAONA_THEMES[(idx + 1) % KAONA_THEMES.length];
-    selectKaonaTheme(next.id);
-  };
-  const toggleTheme = cycleKaonaTheme;
 
   const toggleLivingCover = () => {
     setLivingCoverOn((prev) => {
@@ -506,31 +479,15 @@ export const Dashboard: React.FC = () => {
     if (activeTab === "clipboard") setClipUnseen(0);
   }, [activeTab]);
 
-  const handleStartSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const target = e.currentTarget;
-    target.setPointerCapture?.(e.pointerId);
-    const rtl = document.documentElement.dir === "rtl";
-    const onMove = (ev: PointerEvent) => {
-      // The sidebar starts after the window's 8 px margin, on the right in right-to-left languages.
-      const edge = rtl ? window.innerWidth - ev.clientX : ev.clientX;
-      const nextW = Math.max(200, Math.min(340, Math.round(edge - 12)));
-      setSideWidth(nextW);
-      localStorage.setItem("kaona_side_width", String(nextW));
-    };
-    const onUp = () => {
-      target.removeEventListener("pointermove", onMove);
-      target.removeEventListener("pointerup", onUp);
-      target.removeEventListener("pointercancel", onUp);
-    };
-    target.addEventListener("pointermove", onMove);
-    target.addEventListener("pointerup", onUp);
-    target.addEventListener("pointercancel", onUp);
-  };
-
   const [engineState, setEngineState] = useState<string>("idle");
   const [engineMode, setEngineMode] = useState<string>("dictation");
+  // Bars are only drawn by the tour; the card of Home gets the level without drawing the page again.
   const [liveBars, setLiveBars] = useState<number[]>(Array(16).fill(0.08));
+  const voiceLevelRef = useRef<((level: number) => void) | null>(null);
+  const [liveWords, setLiveWords] = useState("");
+  const listeningRef = useRef(false);
+  const meetingModeRef = useRef(false);
+  const onboardingOpenRef = useRef(false);
 
   // Version & Update checker state
   const [versionInfo, setVersionInfo] = useState<{
@@ -661,50 +618,21 @@ export const Dashboard: React.FC = () => {
   } | null>(null);
   // Bumped whenever a learned variant may have changed, so the settings card reloads its lists.
   const [variantsTick, setVariantsTick] = useState(0);
-  const [sandboxText, setSandboxText] = useState<string>("");
   const [recoverableList, setRecoverableList] = useState<any[]>([]);
   const [retrievingId, setRetrievingId] = useState<string | null>(null);
 
   // Mode Conférence & Réunions (Mode Compacté + Mode Entier + Côte-à-Côte)
   const [conferences, setConferences] = useState<ConferenceItem[]>([]);
   const [activeConferenceId, setActiveConferenceId] = useState<string | null>(null);
-  const [confViewMode, setConfViewMode] = useState<"compacted" | "full" | "split">("compacted");
-  const [confTitleInput, setConfTitleInput] = useState<string>("");
-  const [confParticipantsInput, setConfParticipantsInput] = useState<string[]>(["Vous", "Interlocuteur 2"]);
-  const [newParticipantDraft, setNewParticipantDraft] = useState<string>("");
-  const [liveActiveSpeaker, setLiveActiveSpeaker] = useState<string | null>(null);
-  const [confSpeakerFilter, setConfSpeakerFilter] = useState<string>("all");
-  const [renamingSpeaker, setRenamingSpeaker] = useState<string | null>(null);
-  const [renameSpeakerDraft, setRenameSpeakerDraft] = useState<string>("");
-  const [editingSegmentId, setEditingSegmentId] = useState<string | null>(null);
-  const [editingSegmentText, setEditingSegmentText] = useState<string>("");
-  const [showImportTranscriptModal, setShowImportTranscriptModal] = useState<boolean>(false);
-  const [importTranscriptText, setImportTranscriptText] = useState<string>("");
-  const [enrichingConferenceId, setEnrichingConferenceId] = useState<string | null>(null);
-  const [confCopiedBadge, setConfCopiedBadge] = useState<string | null>(null);
-  const [confSearchQuery, setConfSearchQuery] = useState<string>("");
-  const [confQaQuestion, setConfQaQuestion] = useState<string>("");
-  const [askingConfQa, setAskingConfQa] = useState<boolean>(false);
-  const [confQaAnswers, setConfQaAnswers] = useState<
-    Record<string, Array<{ question: string; answer: string; provider: string; latency_ms: number }>>
-  >({});
-  const [loopbackStatus, setLoopbackStatus] = useState<any>(null);
-  const confAudioRef = useRef<HTMLAudioElement | null>(null);
+  const recordingSeenRef = useRef<string | null>(null);
+  const [meetingSetup, setMeetingSetup] = useState<MeetingSetup>({ title: "", people: "" });
+  const [translateProgress, setTranslateProgress] = useState<{ id: string; done: number; total: number } | null>(null);
 
   // v2.4.0: Global Cross-Device Memory (`Ctrl+K`), Non-Blocking Glassmorphism Onboarding & Hybrid Notes
   const [askMemoryOpen, setAskMemoryOpen] = useState<boolean>(false);
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(false);
   const onboardingCheckedRef = useRef<boolean>(false);
-  const [confHumanNotesDraft, setConfHumanNotesDraft] = useState<string>("");
-  const [savingHumanNotes, setSavingHumanNotes] = useState<boolean>(false);
-  const [enrichingHybridNotes, setEnrichingHybridNotes] = useState<boolean>(false);
-  const [humanNotesSavedFlash, setHumanNotesSavedFlash] = useState<boolean>(false);
-
-  // Conference Bilingual / Translation state
-  const [confLangView, setConfLangView] = useState<"original" | "translated" | "bilingual">("bilingual");
-  const [translatingConfId, setTranslatingConfId] = useState<string | null>(null);
-  const [confTranslateError, setConfTranslateError] = useState<{ confId: string; message: string } | null>(null);
-  const [confTargetLang, setConfTargetLang] = useState<string>("fr");
+  onboardingOpenRef.current = onboardingOpen;
 
   // Automatic Call Detection state
   const [detectedCall, setDetectedCall] = useState<{
@@ -712,33 +640,15 @@ export const Dashboard: React.FC = () => {
     window_title?: string;
   } | null>(null);
 
-  // Vision-Aware (`Alt+!`) & Voice Commands Catalog & Conference Multi-Format Export state
+  // Vision-Aware (`Alt+!`) & Voice Commands Catalog
   const [voiceCommandsCatalog, setVoiceCommandsCatalog] = useState<any[]>([]);
   const [lastVisionCapture, setLastVisionCapture] = useState<any>(null);
-  const [showExportConfDrawer, setShowExportConfDrawer] = useState<boolean>(false);
-  const [exportConfFormat, setExportConfFormat] = useState<string>("md_complete");
-  const [exportIncludeTimestamps, setExportIncludeTimestamps] = useState<boolean>(true);
-  const [exportLangMode, setExportLangMode] = useState<"bilingual" | "original" | "translated">("bilingual");
-  const [exportIncludeCompacted, setExportIncludeCompacted] = useState<boolean>(true);
-  const [exportIncludeFull, setExportIncludeFull] = useState<boolean>(true);
-  const [exportingConf, setExportingConf] = useState<boolean>(false);
-  const [exportedConfResult, setExportedConfResult] = useState<{
-    filename: string;
-    mime_type: string;
-    content: string;
-    saved_path?: string;
-  } | null>(null);
-  const [exportCopied, setExportCopied] = useState<boolean>(false);
-  const [editingSuggestionId, setEditingSuggestionId] = useState<string | null>(null);
-  const [editingSuggestionCustomName, setEditingSuggestionCustomName] = useState<string>("");
 
-  // v2.1.0: Context Basket (`Alt+Shift+!`), Voiceprints, Conference Bookmarks (`Alt+B`),
+  // v2.1.0: Context Basket (`Alt+Shift+!`), Voiceprints
   const [contextBasket, setContextBasket] = useState<ContextBasketItem[]>([]);
   const [newBasketText, setNewBasketText] = useState<string>("");
   const [newBasketLabel, setNewBasketLabel] = useState<string>("");
   const [voiceprints, setVoiceprints] = useState<SpeakerVoiceprint[]>([]);
-  const [bookmarkNoteDraft, setBookmarkNoteDraft] = useState<string>("");
-  const [bookmarkFlash, setBookmarkFlash] = useState<string | null>(null);
 
   const handleAddContextBasketItem = async (captureSelection: boolean = false) => {
     try {
@@ -784,112 +694,6 @@ export const Dashboard: React.FC = () => {
       await apiFetch(`/api/voiceprints/${encodeURIComponent(speakerName)}`, { method: "DELETE" });
       setVoiceprints((prev) => prev.filter((vp) => vp.speaker_name !== speakerName));
     } catch {}
-  };
-
-  const handleAddConferenceBookmark = async (noteOverride?: string) => {
-    const noteText = (noteOverride !== undefined ? noteOverride : bookmarkNoteDraft).trim();
-    try {
-      const res = await apiFetch<any>("/api/conferences/bookmark", {
-        method: "POST",
-        body: JSON.stringify({ note: noteText }),
-      });
-      if (res?.ok && res?.bookmark) {
-        setBookmarkNoteDraft("");
-        const tsLbl = res.bookmark.timestamp_label || res.bookmark.timestamp || "00:00";
-        setBookmarkFlash(t("meet.bookmarkedAt", { time: tsLbl }));
-        window.setTimeout(() => setBookmarkFlash(null), 2500);
-        refreshConferences();
-      }
-    } catch {}
-  };
-
-  const handleConfirmSpeakerSuggestion = async (
-    confId: string,
-    oldSpeaker: string,
-    newName: string,
-    clusterId?: string | null
-  ) => {
-    const cleanNew = (newName || "").trim();
-    if (!confId || !cleanNew) return;
-    try {
-      const updated = await apiFetch<ConferenceItem>(`/api/conferences/${confId}/confirm-speaker`, {
-        method: "POST",
-        body: JSON.stringify({
-          old_speaker: oldSpeaker,
-          new_name: cleanNew,
-          cluster_id: clusterId || null,
-        }),
-      });
-      if (updated?.id) {
-        setConferences((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      }
-      setEditingSuggestionId(null);
-      setEditingSuggestionCustomName("");
-    } catch {}
-  };
-
-  const handleDismissSpeakerSuggestion = async (
-    confId: string,
-    suggestedName: string,
-    targetSpeaker?: string
-  ) => {
-    if (!confId || !suggestedName) return;
-    try {
-      const updated = await apiFetch<ConferenceItem>(
-        `/api/conferences/${confId}/dismiss-speaker-suggestion`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            suggested_name: suggestedName,
-            target_speaker: targetSpeaker || null,
-          }),
-        }
-      );
-      if (updated?.id) {
-        setConferences((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      }
-    } catch {}
-  };
-
-  const handleExportConference = async (
-    confId: string,
-    fmtOverride?: string,
-    triggerDownload: boolean = true
-  ): Promise<boolean> => {
-    if (!confId) return false;
-    let ok = false;
-    const fmt = fmtOverride || exportConfFormat;
-    if (fmtOverride) setExportConfFormat(fmtOverride);
-    setExportingConf(true);
-    try {
-      const res = await apiFetch<any>(`/api/conferences/${confId}/export`, {
-        method: "POST",
-        body: JSON.stringify({
-          export_format: fmt,
-          include_timestamps: exportIncludeTimestamps,
-          lang_mode: exportLangMode,
-          include_compacted: exportIncludeCompacted,
-          include_full: exportIncludeFull,
-        }),
-      });
-      if (res?.ok && res?.content !== undefined) {
-        ok = true;
-        setExportedConfResult(res);
-        if (triggerDownload) {
-          const blob = new Blob([res.content], { type: res.mime_type || "text/plain;charset=utf-8" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = res.filename || `conference.${fmt}`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-        }
-      }
-    } catch {}
-    setExportingConf(false);
-    return ok;
   };
 
   const handleToggleVoiceCommand = async (cmdId: string, enabled: boolean) => {
@@ -997,7 +801,6 @@ export const Dashboard: React.FC = () => {
       setDiarizationInfo(st.diarization || null);
       setOllamaStatus(st.ollama);
       setLlmStatus(st.llm_status || null);
-      setLoopbackStatus(st.loopback || null);
       if (st.detected_call?.app_name) {
         setDetectedCall(st.detected_call);
       }
@@ -1010,12 +813,6 @@ export const Dashboard: React.FC = () => {
           localStorage.getItem("kaona_onboarding_seen") !== "1"
         ) {
           setOnboardingOpen(true);
-        }
-        const customSelf = (st.settings.user_display_name || "").trim();
-        if (customSelf) {
-          setConfParticipantsInput((prev) =>
-            prev[0] === "Vous" ? [customSelf, ...prev.slice(1)] : prev
-          );
         }
       }
       setMaskedKeys(st.api_keys || {});
@@ -1149,6 +946,10 @@ export const Dashboard: React.FC = () => {
           } else if (data.type === "state_changed") {
             setEngineState(data.state === "injected" || data.state === "cancelled" ? "idle" : data.state);
             if (data.mode) setEngineMode(data.mode);
+            if (data.mode) meetingModeRef.current = data.mode === "conference";
+            // The last words stay on screen until the next dictation.
+            if (data.state === "listening" && !listeningRef.current) setLiveWords("");
+            listeningRef.current = data.state === "listening";
             if (data.state === "injected" || data.recoverable?.id) {
               refreshHistory();
             }
@@ -1161,9 +962,13 @@ export const Dashboard: React.FC = () => {
           } else if (data.type === "context_updated" || data.type === "mode_promoted") {
             if (data.mode) setEngineMode(data.mode);
           } else if (data.type === "audio_level") {
-            if (Array.isArray(data.bars)) setLiveBars(data.bars);
+            // Room noise reads up to about .09.
+            voiceLevelRef.current?.(Math.max(0, ((Number(data.rms) || 0) - 0.09) / 0.91));
+            if (onboardingOpenRef.current && Array.isArray(data.bars)) setLiveBars(data.bars);
+          } else if (data.type === "live_transcript") {
+            if (data.text && !meetingModeRef.current) setLiveWords(String(data.text));
           } else if (data.type === "dictation_live_text" && typeof data.text === "string") {
-            setSandboxText(data.text);
+            setLiveWords(data.text);
           } else if (data.type === "mobile_home_autoflush" && typeof data.summary === "string") {
             // Phone back home and synced: a system notification (was a PowerShell toast).
             try {
@@ -1191,7 +996,7 @@ export const Dashboard: React.FC = () => {
             } catch {}
           } else if (data.type === "history_updated") {
             if (data.entry?.polished_text) {
-              setSandboxText(data.entry.polished_text);
+              setLiveWords(data.entry.polished_text);
             }
             refreshHistory();
           } else if (data.type === "watchdog_event") {
@@ -1220,14 +1025,22 @@ export const Dashboard: React.FC = () => {
               setStyles(data.styles);
             }
           } else if (
+            data.type === "conference_translate_progress"
+          ) {
+            setTranslateProgress({ id: data.conference_id, done: data.done, total: data.total });
+          } else if (
             data.type === "conference_updated" ||
             data.type === "conference_segment" ||
             data.type === "conference_completed" ||
             data.type === "conference_deleted" ||
             data.type === "conference_bookmark_added"
           ) {
-            if (data.conference?.id) {
-              setActiveConferenceId(data.conference.id);
+            // A new recording and a finished one come to the front; any other change leaves the open meeting.
+            const meeting = data.conference;
+            if (meeting?.id) {
+              const isNew = meeting.status === "recording" && recordingSeenRef.current !== meeting.id;
+              if (isNew) recordingSeenRef.current = meeting.id;
+              if (isNew || data.type === "conference_completed") setActiveConferenceId(meeting.id);
             }
             refreshConferences();
           } else if (data.type === "context_basket_updated") {
@@ -1260,11 +1073,6 @@ export const Dashboard: React.FC = () => {
             loadAll(true);
           } else if (data.type === "uipi_bridge_updated") {
             if (data.status) setUipiBridgeInfo(data.status);
-          } else if (data.type === "conference_speaker_changed") {
-            setLiveActiveSpeaker(data.active_speaker || null);
-            if (Array.isArray(data.participants)) {
-              setConfParticipantsInput(data.participants);
-            }
           }
         } catch {}
       };
@@ -1426,7 +1234,7 @@ export const Dashboard: React.FC = () => {
       setUpdateError("");
       setUpdateOffer(availableUpdate);
     }
-    document.querySelector(".kaona__main")?.scrollTo({ top: 0, behavior: "smooth" });
+    contentRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   // Windows, Linux : sans le moteur qui installe la mise à jour, la page de l'appli s'ouvre dans le navigateur.
@@ -1950,105 +1758,10 @@ export const Dashboard: React.FC = () => {
   };
 
   // ------------------------------------------------------------------
-  // Mode Conférence & Réunions Handlers
+  // Meetings
   // ------------------------------------------------------------------
-  const formatSecMMSS = (sec: number): string => {
-    const s = Math.max(0, Math.round(sec || 0));
-    const mm = Math.floor(s / 60);
-    const ss = s % 60;
-    return `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
-  };
-
-  const formatConferenceWallClock = (
-    createdAtIso: string | undefined,
-    offsetSec: number = 0,
-    explicitClock?: string | null
-  ): string | null => {
-    if (explicitClock && explicitClock.trim()) return explicitClock.trim();
-    if (!createdAtIso) return null;
-    try {
-      const baseMs = new Date(createdAtIso).getTime();
-      if (Number.isNaN(baseMs)) return null;
-      const d = new Date(baseMs + Math.max(0, offsetSec || 0) * 1000);
-      return d.toLocaleTimeString("fr-FR", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      });
-    } catch {
-      return null;
-    }
-  };
-
-  const seekConferenceAudioTo = (sec: number) => {
-    const el = confAudioRef.current;
-    if (!el) return;
-    try {
-      el.currentTime = Math.max(0, sec || 0);
-      el.play().catch(() => {});
-    } catch {}
-  };
-
-  const handleAskConferenceQuestion = async (confId: string, customQuestion?: string) => {
-    const q = (customQuestion ?? confQaQuestion).trim();
-    if (!q || askingConfQa) return;
-    setAskingConfQa(true);
-    if (!customQuestion) setConfQaQuestion("");
-    try {
-      const res = await apiFetch<{
-        question: string;
-        answer: string;
-        provider: string;
-        latency_ms: number;
-      }>(`/api/conferences/${confId}/ask`, {
-        method: "POST",
-        body: JSON.stringify({ question: q }),
-      });
-      if (res?.answer) {
-        setConfQaAnswers((prev) => ({
-          ...prev,
-          [confId]: [res, ...(prev[confId] || [])].slice(0, 8),
-        }));
-      }
-    } catch {
-      // Ignore error
-    } finally {
-      setAskingConfQa(false);
-    }
-  };
-
-  const renderQaAnswerWithTimestamps = (answerText: string) => {
-    const parts = answerText.split(/(\[\d{1,2}:\d{2}(?:\s*•\s*[^\]]+)?\])/g);
-    return parts.map((part, idx) => {
-      const m = part.match(/^\[(\d{1,2}):(\d{2})(?:\s*•\s*([^\]]+))?\]$/);
-      if (m) {
-        const sec = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
-        return (
-          <button
-            key={idx}
-            type="button"
-            onClick={() => seekConferenceAudioTo(sec)}
-            className="k-liquid k-liquid--sm inline-flex items-center gap-1 cursor-pointer transition k-liquid--accent"
-            title={t("bk.listen")}
-          >
-            <span className="k-lab">▶ {m[1]}:{m[2]}
-            {m[3] ? ` • ${m[3].trim()}` : ""}</span>
-          </button>
-        );
-      }
-      return <React.Fragment key={idx}>{part}</React.Fragment>;
-    });
-  };
-
   // Escape closes what was opened last: a window, a drawer, or the edit in progress.
   useEscapeLayer(bugModalOpen, () => setBugModalOpen(false));
-  useEscapeLayer(activeTab === "conference" && showImportTranscriptModal, () => setShowImportTranscriptModal(false));
-  useEscapeLayer(activeTab === "conference" && showExportConfDrawer, () => setShowExportConfDrawer(false));
-  useEscapeLayer(activeTab === "conference" && editingSegmentId !== null, () => setEditingSegmentId(null));
-  useEscapeLayer(activeTab === "conference" && renamingSpeaker !== null, () => {
-    setRenameSpeakerDraft("");
-    setRenamingSpeaker(null);
-  });
   useEscapeLayer(activeTab === "styles" && showNewStyleForm, () => setShowNewStyleForm(false));
   useEscapeLayer(activeTab === "styles" && editingStyleId !== null, () => setEditingStyleId(null));
   useEscapeLayer(activeTab === "home" && editingHistoryId !== null, () => setEditingHistoryId(null));
@@ -2057,12 +1770,6 @@ export const Dashboard: React.FC = () => {
     () => conferences.find((c) => c.id === activeConferenceId) || conferences[0] || null,
     [conferences, activeConferenceId]
   );
-  // Nothing heard, nothing written: the tools of a meeting would work on nothing.
-  const emptyMeeting =
-    activeConference?.status === "completed" &&
-    !(activeConference.segments || []).length &&
-    !activeConference.full_transcript?.trim() &&
-    !activeConference.human_notes?.trim();
   // The conference being recorded, whichever one is open in the detail panel.
   const recordingConference = React.useMemo(
     () =>
@@ -2072,67 +1779,31 @@ export const Dashboard: React.FC = () => {
     [conferences, activeConferenceId]
   );
 
-  useEffect(() => {
-    setConfHumanNotesDraft(activeConference?.human_notes || "");
-  }, [activeConference?.id]);
-
-  const handleSaveHumanNotes = async (overrideNotes?: string) => {
-    if (!activeConference?.id || savingHumanNotes) return;
-    const textVal = overrideNotes !== undefined ? overrideNotes : confHumanNotesDraft;
-    setSavingHumanNotes(true);
-    try {
-      const saved = await apiFetch<ConferenceItem>(
-        `/api/conferences/${activeConference.id}/human-notes`,
-        {
-          method: "PUT",
-          body: JSON.stringify({ human_notes: textVal }),
-        }
-      );
-      if (saved?.id) {
-        setConferences((prev) => prev.map((c) => (c.id === saved.id ? saved : c)));
-        setHumanNotesSavedFlash(true);
-        window.setTimeout(() => setHumanNotesSavedFlash(false), 1800);
-      }
-    } catch {} finally {
-      setSavingHumanNotes(false);
-    }
-  };
-
-  const handleEnrichHybridNotes = async () => {
-    if (!activeConference?.id || enrichingHybridNotes) return;
-    setEnrichingHybridNotes(true);
-    try {
-      const saved = await apiFetch<ConferenceItem>(
-        `/api/conferences/${activeConference.id}/hybrid-notes`,
-        {
-          method: "POST",
-          body: JSON.stringify({ human_notes: confHumanNotesDraft }),
-        }
-      );
-      if (saved?.id) {
-        setConferences((prev) => prev.map((c) => (c.id === saved.id ? saved : c)));
-      }
-    } catch (err: any) {
-      alert(err?.message || t("mn.failed"));
-    } finally {
-      setEnrichingHybridNotes(false);
-    }
-  };
+  const replaceMeeting = useCallback(
+    (m: ConferenceItem) => setConferences((prev) => prev.map((c) => (c.id === m.id ? m : c))),
+    []
+  );
+  // The engine names the owner of the microphone « Vous »; expected names are shared by the other voices.
+  const expectedPeople = [(settings.user_display_name || "").trim() || "Vous", ...new Set(meetingSetup.people.split(",").map((x) => x.trim()).filter(Boolean))];
+  if (expectedPeople.length === 1) expectedPeople.push("Interlocuteur 2");
 
   const handleStartConference = async () => {
     playSoundCue("start");
     const res = await apiFetch<ConferenceItem>("/api/conferences/start", {
       method: "POST",
       body: JSON.stringify({
-        title: confTitleInput.trim() || t("meet.defaultTitle"),
-        participants: confParticipantsInput.length > 0 ? confParticipantsInput : ["Vous", "Interlocuteur 2"],
+        title: meetingSetup.title.trim() || t("meet.defaultTitle"),
+        title_by_user: Boolean(meetingSetup.title.trim()),
+        participants: expectedPeople,
       }),
     });
     if (res?.id) {
+      recordingSeenRef.current = res.id;
       setActiveConferenceId(res.id);
+      setMeetingSetup({ title: "", people: "" });
     }
-    setLiveActiveSpeaker(null);
-    loadAll();
+    void loadAll();
+    await refreshConferences();
   };
 
   const handleStopConference = async () => {
@@ -2143,148 +1814,8 @@ export const Dashboard: React.FC = () => {
     if (res?.id) {
       setActiveConferenceId(res.id);
     }
-    setConfViewMode("compacted");
-    loadAll();
-  };
-
-  const handleSetLiveSpeaker = async (speaker: string | null) => {
-    setLiveActiveSpeaker(speaker);
-    await apiFetch("/api/conferences/speaker", {
-      method: "POST",
-      body: JSON.stringify({ speaker: speaker || "auto" }),
-    });
-  };
-
-  const handleAddParticipantInput = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const clean = newParticipantDraft.trim();
-    if (!clean) return;
-    if (!confParticipantsInput.includes(clean)) {
-      const next = [...confParticipantsInput, clean];
-      setConfParticipantsInput(next);
-      if (engineState === "listening" && engineMode === "conference") {
-        handleSetLiveSpeaker(clean);
-      }
-    }
-    setNewParticipantDraft("");
-  };
-
-  const handleRemoveParticipantInput = (name: string) => {
-    if (confParticipantsInput.length <= 1) return;
-    setConfParticipantsInput((prev) => prev.filter((p) => p !== name));
-  };
-
-  const handleRenameConferenceTitle = async (conf: ConferenceItem, newTitle: string) => {
-    const clean = newTitle.replace(/\s+/g, " ").trim();
-    if (!clean || clean === conf.title) return;
-    await apiFetch(`/api/conferences/${conf.id}`, {
-      method: "PUT",
-      body: JSON.stringify({ title: clean }),
-    });
-    loadAll();
-  };
-
-  const handleRenameSpeakerInConference = async (conf: ConferenceItem, oldName: string, newName: string) => {
-    const clean = newName.trim();
-    setRenamingSpeaker(null);
-    setRenameSpeakerDraft("");
-    if (!clean || clean === oldName || clean === speakerName(oldName, t)) return;
-    await apiFetch(`/api/conferences/${conf.id}`, {
-      method: "PUT",
-      body: JSON.stringify({ rename_speaker: { old: oldName, new: clean } }),
-    });
-    loadAll();
-  };
-
-  const handleCycleSegmentSpeaker = async (conf: ConferenceItem, segId: string) => {
-    const parts = conf.participants?.length > 0 ? conf.participants : ["Vous", "Interlocuteur 2"];
-    const nextSegments = conf.segments.map((seg) => {
-      if (seg.id !== segId) return seg;
-      const idx = parts.indexOf(seg.speaker);
-      const nextSp = parts[(idx + 1) % parts.length];
-      return { ...seg, speaker: nextSp };
-    });
-    await apiFetch(`/api/conferences/${conf.id}`, {
-      method: "PUT",
-      body: JSON.stringify({ segments: nextSegments }),
-    });
-    loadAll();
-  };
-
-  const handleSaveSegmentEdit = async (conf: ConferenceItem, segId: string) => {
-    const clean = editingSegmentText.trim();
-    setEditingSegmentId(null);
-    setEditingSegmentText("");
-    if (!clean) return;
-    const nextSegments = conf.segments.map((seg) =>
-      seg.id === segId ? { ...seg, text: clean } : seg
-    );
-    await apiFetch(`/api/conferences/${conf.id}`, {
-      method: "PUT",
-      body: JSON.stringify({ segments: nextSegments }),
-    });
-    loadAll();
-  };
-
-  const handleEnrichConference = async (confId: string) => {
-    setEnrichingConferenceId(confId);
-    try {
-      await apiFetch(`/api/conferences/${confId}/enrich`, { method: "POST" });
-      await loadAll();
-    } finally {
-      setEnrichingConferenceId(null);
-    }
-  };
-
-  const handleReconstructConference = async (confId: string) => {
-    setEnrichingConferenceId(confId);
-    try {
-      await apiFetch(`/api/conferences/${confId}/reconstruct`, { method: "POST" });
-      await loadAll();
-    } finally {
-      setEnrichingConferenceId(null);
-    }
-  };
-
-  const handleTranslateConference = async (confId: string, targetLang?: string) => {
-    const lang = targetLang || confTargetLang || "fr";
-    setTranslatingConfId(confId);
-    setConfTranslateError(null);
-    try {
-      await apiFetch(`/api/conferences/${confId}/translate`, {
-        method: "POST",
-        body: JSON.stringify({ target_lang: lang }),
-      });
-      await loadAll();
-      if (confLangView === "original") {
-        setConfLangView("bilingual");
-      }
-    } catch (err: any) {
-      // E.g. no API key nor Ollama: the engine says so (engine/brain/llm_polish.py, TranslationUnavailable).
-      setConfTranslateError({ confId, message: err?.message || t("tr.failed") });
-    } finally {
-      setTranslatingConfId(null);
-    }
-  };
-
-  const handleCreateConferenceFromText = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!importTranscriptText.trim()) return;
-    const created = await apiFetch<ConferenceItem>("/api/conferences/from-text", {
-      method: "POST",
-      body: JSON.stringify({
-        title: confTitleInput.trim() || t("meet.defaultTitle"),
-        participants: confParticipantsInput,
-        raw_transcript: importTranscriptText.trim(),
-      }),
-    });
-    setImportTranscriptText("");
-    setShowImportTranscriptModal(false);
-    if (created?.id) {
-      setActiveConferenceId(created.id);
-      setConfViewMode("compacted");
-    }
-    loadAll();
+    void loadAll();
+    await refreshConferences();
   };
 
   const handleDeleteConference = async (confId: string, title: string) => {
@@ -2294,13 +1825,7 @@ export const Dashboard: React.FC = () => {
     const synced = !account || Boolean(account.connected && account.sync_meetings_notes);
     if (!window.confirm(t(synced ? "confirm.meetingDeleteSynced" : "confirm.meetingDelete", { title }))) return;
     await apiFetch(`/api/conferences/${confId}`, { method: "DELETE" });
-    loadAll();
-  };
-
-  const copyConferenceText = async (text: string, badgeKey: string) => {
-    await navigator.clipboard.writeText(text);
-    setConfCopiedBadge(badgeKey);
-    setTimeout(() => setConfCopiedBadge(null), 1800);
+    await refreshConferences();
   };
 
   const openExternalUrl = (url: string) => {
@@ -2410,11 +1935,11 @@ export const Dashboard: React.FC = () => {
   const textMuted = isDark ? "text-[#7d8299]" : "text-[#5f626c]";
   // Main button: the app colour as a faint fill and a thin edge, never a solid block.
   // A shortcut as the text shows it; an empty setting means no shortcut.
-  const scShown = (v?: string) => shortcutLabel(v) || t("settings.shortcuts.none");
   // Shortcuts set in Settings: a combination added to an action must not duplicate one of them.
   const builtinShortcutOwners = Object.keys(SHORTCUT_DEFAULTS)
     .filter((k) => typeof settings[k] === "string" && settings[k])
     .map((k) => ({ id: `setting:${k}`, label: t(`sc.${k}` as TranslationKey), combo: String(settings[k]) }));
+  const pttShown = shortcutLabel(settings.shortcut_ptt || shortcutDefault("shortcut_ptt"));
   const btnPrimary = "k-liquid k-liquid--accent k-liquid--sm";
   const btnSecondary = "k-liquid k-liquid--sm";
   const calloutLumen = isDark
@@ -2423,6 +1948,83 @@ export const Dashboard: React.FC = () => {
   const inputStyle = isDark
     ? "bg-white/[0.04] border border-white/[0.12] text-[#f3f4f8] placeholder:text-[#7d8299] focus:border-(--kg-tint)"
     : "bg-black/45 border border-white/[0.14] text-[#1c1e24] placeholder:text-[#6b6e78] focus:border-(--kg-tint)";
+
+  // A newer version is installed from here, over the current one, then Kaolu Voice restarts.
+  // Shown on top of a page, and beside the button in Settings > Updates.
+  const updateNotice = (updateOffer || updateBanner) && (
+        <div className="space-y-2">
+          {updateOffer && (
+            <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 text-xs ${calloutLumen}`}>
+              <div className="flex items-center gap-2 min-w-0">
+                <RefreshCw className={`w-4 h-4 text-[#68bdb0] shrink-0 ${updatePhase === "downloading" || updatePhase === "installing" ? "animate-spin" : ""}`} />
+                <div className="min-w-0">
+                  <div className="font-medium">
+                    {updatePhase === "downloading"
+                      ? t("updates.downloading", { version: updateOffer.version, pct: updatePct })
+                      : updatePhase === "installing"
+                        ? t("updates.installing", { version: updateOffer.version })
+                        : t("updates.offer", { version: updateOffer.version, current: versionInfo.version })}
+                  </div>
+                  {updatePhase === "error" && <div className="text-red-400 mt-0.5 break-words">{updateError}</div>}
+                  {updatePhase === "idle" && updateOffer.notes && (
+                    <div className={`${textSecondary} mt-0.5 line-clamp-2`}>{updateOffer.notes}</div>
+                  )}
+                </div>
+              </div>
+              {(updatePhase === "idle" || updatePhase === "error") && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={engineMissing ? handleOpenDownloadPage : handleInstallUpdateNow}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${btnSecondary}`}
+                  >
+                    <span className="k-lab">{engineMissing ? t("updates.download") : t("updates.installNow")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUpdateOffer(null)}
+                    className={`${textSecondary} hover:underline text-xs cursor-pointer`}
+                  >
+                    {t("updates.later")}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {updateBanner && (
+            <div className={`p-3.5 rounded-xl border flex items-center justify-between text-xs ${calloutLumen}`}>
+              <div className="flex items-center gap-2">
+                {updateSearchFailed ? (
+                  <WifiOff className={`w-4 h-4 shrink-0 ${textSecondary}`} />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-[#68bdb0] shrink-0" />
+                )}
+                <span className="font-medium">{updateBanner}</span>
+              </div>
+              <button
+                onClick={() => setUpdateBanner(null)}
+                className={`${textSecondary} hover:underline text-xs cursor-pointer`}
+              >
+                {t("common.close")}
+              </button>
+            </div>
+          )}
+
+        </div>
+  );
+
+  const advancedCard = {
+    isDark,
+    bgCard,
+    bgSubtle,
+    textPrimary,
+    textSecondary,
+    btnPrimary,
+    btnSecondary,
+    settings,
+    onUpdateSetting: handleUpdateSetting,
+  };
 
   const geminiConfigured = Boolean(maskedKeys["GEMINI_API_KEY"]?.configured);
   const geminiKeyFormatInvalid = Boolean(
@@ -2437,7 +2039,7 @@ export const Dashboard: React.FC = () => {
     <div
       className={`kaona-shell${activeTab === "home" ? " has-insp" : ""}${sideCollapsed ? " is-rail" : ""}${IS_MAC ? " is-mac" : ""}`}
       style={{
-        ["--side-w" as any]: `${sideCollapsed ? SIDEBAR_RAIL_WIDTH : sideWidth}px`,
+        ["--side-w" as any]: sideCollapsed ? "var(--ku-rail-w)" : `${sideWidth}px`,
         ["--insp-w" as any]: `${inspWidth}px`,
       }}
     >
@@ -2547,39 +2149,40 @@ export const Dashboard: React.FC = () => {
         )}
       </div>
 
-      {/* ─── LEFT SIDEBAR (.kaona__side) ─── */}
-      <aside className="kaona__side" ref={sideRef}>
-        {/* Top-left: the Kaolu Voice app icon + wordmark, as in Kaolu Capture (no version clutter) */}
-        <div className="brand app-drag-region" data-no-i18n="true">
-          <img
-            src="./kaona-flow.png"
-            alt=""
-            className="brand__dot object-contain"
-          />
-          <span className="brand__name">
-            {BRAND.brand} <span className="brand__light">{BRAND.app.slice(BRAND.brand.length + 1)}</span>
-          </span>
-        </div>
-
-        {/* Primary Quick Dictation CTA (s4·c3 breathing wave while listening only) */}
-        <button
-          type="button"
-          className={`side__open-btn app-no-drag ${
-            engineState === "listening" ? "is-listening kf-rec-live" : ""
-          }`}
-          title={
-            engineState === "listening" && engineMode === "conference"
-              ? t("conf.endHint")
-              : t("home.startDictation", { shortcut: shortcutLabel(settings.shortcut_ptt || shortcutDefault("shortcut_ptt")) })
-          }
-          aria-label={
+      <VoiceSidebar
+        items={[
+          { id: "home", label: t("nav.home"), icon: Clock, badge: history.length },
+          { id: "conference", label: t("nav.conference"), icon: Users, badge: conferences.length },
+          { id: "styles", label: t("nav.styles"), icon: Wand2, badge: styles.length },
+          { id: "dictionary", label: t("nav.dictionary"), icon: BookOpen, badge: dictionary.length },
+          { id: "snippets", label: t("nav.snippets"), icon: Zap, badge: snippets.length },
+          { id: "notes", label: t("nav.notes"), icon: FileText, badge: notes.length },
+          ...(window.kaonaElectron?.clipboard
+            ? [{ id: "clipboard", label: t("nav.clipboard"), icon: ClipboardList, received: clipUnseen }]
+            : []),
+        ]}
+        active={activeTab === "audio" ? "settings" : activeTab}
+        onTab={(id) => setActiveTab(id as TabId)}
+        dictation={{
+          state: engineState === "listening" ? "listening" : engineDown || engineMissing ? "off" : "ready",
+          text:
             engineState === "listening"
               ? engineMode === "conference"
                 ? t("conf.end")
                 : t("home.stopDictation")
-              : t("home.startDictation", { shortcut: shortcutLabel(settings.shortcut_ptt || shortcutDefault("shortcut_ptt")) })
-          }
-          onClick={async () => {
+              : engineDown || engineMissing
+                ? t("eng.stopped")
+                : engineWaiting
+                  ? t("eng.connecting")
+                  : t("status.ready"),
+          title:
+            engineState === "listening"
+              ? engineMode === "conference"
+                ? t("conf.end")
+                : t("home.stopDictation")
+              : t("home.startDictation", { shortcut: pttShown }),
+          keys: engineWaiting ? "" : pttShown,
+          onClick: async () => {
             if (engineState === "listening" && engineMode === "conference") {
               await handleStopConference();
             } else if (engineState === "listening") {
@@ -2591,170 +2194,26 @@ export const Dashboard: React.FC = () => {
               playSoundCue("start");
               await apiFetch("/api/dictation/toggle-handsfree", { method: "POST" });
             }
-          }}
-        >
-          {engineState === "listening" ? (
-            <>
-              <Square className="h-3.5 w-3.5 fill-current text-red-300" />
-              <span>{engineMode === "conference" ? t("conf.end") : t("home.stopDictation")}</span>
-            </>
-          ) : (
-            <>
-              {engineDown || engineMissing ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-              <span>
-                {engineDown || engineMissing ? t("eng.stopped") : engineWaiting ? t("eng.connecting") : t("status.ready")}
-              </span>
-            </>
-          )}
-          {engineWaiting ? null : (
-            <ShortcutKeys value={shortcutLabel(settings.shortcut_ptt || shortcutDefault("shortcut_ptt"))} />
-          )}
-        </button>
-
-        {/* Global Cross-Device Vocal Memory Trigger (`Ctrl+K`) */}
-        <button
-          type="button"
-          onClick={() => setAskMemoryOpen(true)}
-          title={t("nav.askMemoryHint")}
-          aria-label={t("nav.askMemory")}
-          data-tour="ask-memory"
-          data-rail-tip={sideCollapsed ? t("nav.askMemory") : undefined}
-          className="side__ask app-no-drag"
-        >
-          <span>
-            <Search />
-            <span className="truncate">{t("nav.askMemory")}</span>
-          </span>
-          <ShortcutKeys value={IS_MAC ? "⌘K" : "Ctrl+K"} />
-        </button>
-
-        {Boolean(settings.strict_local_only) && (
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab("settings");
-              setSettingsSection("account");
-            }}
-            title={t("adv.airGappedActive")}
-            aria-label={t("nav.strictLocal")}
-            data-rail-tip={sideCollapsed ? t("nav.strictLocal") : undefined}
-            className="side__ask side__ask--local app-no-drag"
-          >
-            <span><Lock /><span className="truncate">{t("nav.strictLocal")}</span></span>
-          </button>
-        )}
-
-        {/* Grouped Sidebar Navigation Links */}
-        <nav className="nav app-no-drag">
-          <div className="nav__title">{t("nav.section.dictation")}</div>
-
-          {[
-            { id: "home", label: t("nav.home"), icon: Clock, badge: history.length || undefined },
-            { id: "conference", label: t("nav.conference"), icon: Users, badge: conferences.length || undefined },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id as TabId)}
-                data-kaona-action={`nav:${item.id}`}
-                data-kaona-label={item.label}
-                data-kaona-survol=""
-                data-rail-tip={sideCollapsed ? item.label : undefined}
-                aria-label={sideCollapsed ? item.label : undefined}
-                aria-current={active ? "page" : undefined}
-                className={`nav__item ${active ? "is-active" : ""}`}
-              >
-                <Icon className="nav__icon h-4 w-4 shrink-0" />
-                <span className="nav__label">{item.label}</span>
-                {item.badge !== undefined &&
-                  ("keys" in item && item.keys ? <ShortcutKeys value={String(item.badge)} /> : <small>{item.badge}</small>)}
-              </button>
-            );
-          })}
-
-          {[
-            { id: "styles", label: t("nav.styles"), icon: Wand2, badge: styles.length || undefined },
-            { id: "dictionary", label: t("nav.dictionary"), icon: BookOpen, badge: dictionary.length || undefined },
-            { id: "snippets", label: t("nav.snippets"), icon: Zap, badge: snippets.length || undefined },
-            { id: "notes", label: t("nav.notes"), icon: FileText, badge: notes.length || undefined },
-            ...(window.kaonaElectron?.clipboard
-              ? [{ id: "clipboard", label: t("nav.clipboard"), icon: ClipboardList, badge: undefined as number | undefined }]
-              : []),
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id as TabId)}
-                data-kaona-action={`nav:${item.id}`}
-                data-kaona-label={item.label}
-                data-kaona-survol=""
-                data-rail-tip={sideCollapsed ? item.label : undefined}
-                aria-label={sideCollapsed ? item.label : undefined}
-                aria-current={active ? "page" : undefined}
-                className={`nav__item ${active ? "is-active" : ""}`}
-                data-kaona-clip-target={item.id === "clipboard" ? "" : undefined}
-              >
-                <Icon className="nav__icon h-4 w-4 shrink-0" />
-                <span className="nav__label">{item.label}</span>
-                {item.id === "clipboard" ? (
-                  <KaonaCounter value={clipUnseen} hideZero className="nav__count" title={t("clip.badge.received")} />
-                ) : (
-                  item.badge !== undefined && <small>{item.badge}</small>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Sidebar footer: Settings, fold the sidebar (Ctrl B) */}
-        <div className="side__foot app-no-drag">
-          <button
-            type="button"
-            onClick={() => setActiveTab("settings")}
-            data-kaona-action="nav:settings"
-            data-kaona-label={t("nav.settings")}
-            data-kaona-survol=""
-            data-rail-tip={sideCollapsed ? t("nav.settings") : undefined}
-            aria-label={sideCollapsed ? t("nav.settings") : undefined}
-            className={`nav__item ${activeTab === "settings" || activeTab === "audio" ? "is-active" : ""}`}
-          >
-            <Settings className="nav__icon h-4 w-4 shrink-0" />
-            <span className="nav__label">{t("nav.settings")}</span>
-          </button>
-          <button
-            type="button"
-            className="side-iconbtn side-fold"
-            onClick={toggleSideCollapsed}
-            title={sideCollapsed ? undefined : `${t("side.collapse")} (${IS_MAC ? "⌘B" : "Ctrl+B"})`}
-            aria-label={sideCollapsed ? t("side.expand") : t("side.collapse")}
-            aria-expanded={!sideCollapsed}
-            data-rail-tip={sideCollapsed ? `${t("side.expand")} (${IS_MAC ? "⌘B" : "Ctrl+B"})` : undefined}
-          >
-            <PanelLeft />
-          </button>
-        </div>
-      </aside>
-      <RailTooltip root={sideRef} enabled={sideCollapsed} />
-
-      {/* Sidebar Resize Handle */}
-      <div
-        className="side-resize"
-        onPointerDown={handleStartSidebarResize}
-        onDoubleClick={() => {
-          setSideWidth(SIDEBAR_DEFAULT_WIDTH);
-          localStorage.removeItem("kaona_side_width");
+          },
         }}
-        title={t("side.resize")}
+        onAskMemory={() => setAskMemoryOpen(true)}
+        strictLocal={Boolean(settings.strict_local_only)}
+        onStrictLocal={() => openSetting("strict-local")}
+        shortcuts={GUIDE_SHORTCUTS.map((k) => ({ label: t(`sc.${k}` as TranslationKey), keys: shortcutLabel(settings[k] || shortcutDefault(k)) }))}
+        onEditShortcuts={() => openSetting("shortcuts")}
+        onTutorial={() => setOnboardingOpen(true)}
+        onQuit={() => window.kaonaElectron?.quitApp()}
+        updateReady={Boolean(availableUpdate) && !IS_WINDOWS_STORE}
+        rail={sideCollapsed}
+        onLayout={({ width, rail }) => {
+          setSideWidth(width);
+          setSideCollapsed(rail);
+        }}
       />
 
       {/* ─── MAIN WORKSPACE CONTENT (.kaona__main) ─── */}
-      <main className="kaona__main space-y-6">
+      <main className="ku-main kaona__main">
+        <div className={activeTab === "conference" ? "kaona__content is-vm" : "kaona__content space-y-6"} ref={contentRef}>
           {engineDown ? (
             <SystemNotice
               icon={MicOff}
@@ -2836,7 +2295,7 @@ export const Dashboard: React.FC = () => {
                       method: "POST",
                       body: JSON.stringify({
                         title: t("call.title", { app: appLabel }),
-                        participants: confParticipantsInput,
+                        participants: expectedPeople,
                       }),
                     });
                     loadAll();
@@ -2952,65 +2411,7 @@ export const Dashboard: React.FC = () => {
               </div>
             </div>
           )}
-          {/* A newer version: installed from here, over the current one, then Kaolu Voice restarts */}
-          {updateOffer && (
-            <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 text-xs ${calloutLumen}`}>
-              <div className="flex items-center gap-2 min-w-0">
-                <RefreshCw className={`w-4 h-4 text-[#68bdb0] shrink-0 ${updatePhase === "downloading" || updatePhase === "installing" ? "animate-spin" : ""}`} />
-                <div className="min-w-0">
-                  <div className="font-medium">
-                    {updatePhase === "downloading"
-                      ? t("updates.downloading", { version: updateOffer.version, pct: updatePct })
-                      : updatePhase === "installing"
-                        ? t("updates.installing", { version: updateOffer.version })
-                        : t("updates.offer", { version: updateOffer.version, current: versionInfo.version })}
-                  </div>
-                  {updatePhase === "error" && <div className="text-red-400 mt-0.5 break-words">{updateError}</div>}
-                  {updatePhase === "idle" && updateOffer.notes && (
-                    <div className={`${textSecondary} mt-0.5 line-clamp-2`}>{updateOffer.notes}</div>
-                  )}
-                </div>
-              </div>
-              {(updatePhase === "idle" || updatePhase === "error") && (
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={engineMissing ? handleOpenDownloadPage : handleInstallUpdateNow}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${btnSecondary}`}
-                  >
-                    <span className="k-lab">{engineMissing ? t("updates.download") : t("updates.installNow")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUpdateOffer(null)}
-                    className={`${textSecondary} hover:underline text-xs cursor-pointer`}
-                  >
-                    {t("updates.later")}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Update Check Notification Banner */}
-          {updateBanner && (
-            <div className={`p-3.5 rounded-xl border flex items-center justify-between text-xs ${calloutLumen}`}>
-              <div className="flex items-center gap-2">
-                {updateSearchFailed ? (
-                  <WifiOff className={`w-4 h-4 shrink-0 ${textSecondary}`} />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4 text-[#68bdb0] shrink-0" />
-                )}
-                <span className="font-medium">{updateBanner}</span>
-              </div>
-              <button
-                onClick={() => setUpdateBanner(null)}
-                className={`${textSecondary} hover:underline text-xs cursor-pointer`}
-              >
-                {t("common.close")}
-              </button>
-            </div>
-          )}
+          {activeTab !== "settings" && updateNotice}
 
           {/* Auto-Learn Banner if detected */}
           {autoLearnCandidate && (
@@ -3115,101 +2516,25 @@ export const Dashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* Minimal Quick Dictation Zone */}
-              <div className={`p-4 rounded-2xl border space-y-2.5 ${calloutLumen}`}>
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <span className={`text-xs font-semibold ${textPrimary}`}>{t("home.sandboxTitle")}</span>
-                    <span className={`text-note ${textMuted}`}>
-                      • {shortcutLabel(settings.shortcut_ptt || shortcutDefault("shortcut_ptt"))}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {engineState === "listening" && (
-                      <div className="kf-wave-draw flex items-center gap-1 h-7 px-3 py-1 rounded-full bg-[#141413] border border-white/10">
-                        {liveBars.slice(0, 10).map((b, i) => (
-                          <span
-                            key={i}
-                            style={{
-                              height: "16px",
-                              transform: `scaleY(${Math.max(0.24, Math.min(1, b)).toFixed(3)})`,
-                              animationDelay: `${i * 18}ms`,
-                            }}
-                            className="kf-wave-bar w-1 rounded-full bg-(--kg-tint)"
-                          />
-                        ))}
-                      </div>
-                    )}
-                    {sandboxText.trim() && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={async (e) => {
-                            const btnEl = e.currentTarget;
-                            await navigator.clipboard.writeText(sandboxText);
-                            playKaonaSound("copy");
-                            flyToClipboardChip(btnEl);
-                            setCopiedId("__sandbox__");
-                            setTimeout(() => setCopiedId(null), 1500);
-                          }}
-                          className={`px-2.5 py-1.5 rounded-xl text-note font-medium flex items-center gap-1 cursor-pointer ${btnSecondary}`}
-                        >
-                          {copiedId === "__sandbox__" ? (
-                            <KaonaCheck className="w-3 h-3 text-[#68bdb0]" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                          <KaonaSwapText className="k-lab" text={copiedId === "__sandbox__" ? t("home.copied") : t("home.copy")} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playKaonaSound("cancel");
-                            setSandboxText("");
-                          }}
-                          className={`px-2.5 py-1.5 rounded-xl text-note cursor-pointer ${btnSecondary}`}
-                        >
-                          <span className="k-lab">{t("home.clear")}</span>
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (engineState === "listening") {
-                          playSoundCue("stop");
-                          await apiFetch("/api/dictation/stop", { method: "POST" });
-                        } else if (engineDown) {
-                          retryEngine();
-                        } else if (!engineMissing && !engineWaiting) {
-                          playSoundCue("start");
-                          await apiFetch("/api/dictation/toggle-handsfree", { method: "POST" });
-                        }
-                      }}
-                      className="k-liquid k-liquid--round cursor-pointer"
-                      aria-pressed={engineState === "listening"}
-                      aria-label={engineState === "listening" ? t("home.stopDictation") : t("home.startDictation", { shortcut: shortcutLabel(settings.shortcut_ptt || shortcutDefault("shortcut_ptt")) })}
-                      title={engineState === "listening" ? t("home.stopDictation") : t("home.startDictation", { shortcut: shortcutLabel(settings.shortcut_ptt || shortcutDefault("shortcut_ptt")) })}
-                    >
-                      {engineState === "listening" ? (
-                        <Square className="fill-current" />
-                      ) : (
-                        <Mic />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <textarea
-                  value={sandboxText}
-                  onChange={(e) => setSandboxText(e.target.value)}
-                  placeholder={t("home.sandboxPlaceholder")}
-                  rows={2}
-                  className={`w-full rounded-xl border focus:outline-none p-3 text-xs resize-none select-text ${bgCard} ${textPrimary}`}
-                />
-                <WebDictationNotice className={textMuted} />
-              </div>
+              <HomeDictationCard
+                listening={engineState === "listening" && engineMode !== "conference"}
+                processing={["processing", "transcribing", "polishing"].includes(engineState)}
+                text={liveWords}
+                shortcut={settings.shortcut_ptt || shortcutDefault("shortcut_ptt")}
+                levelRef={voiceLevelRef}
+                onToggle={async () => {
+                  if (engineState === "listening") {
+                    playSoundCue("stop");
+                    await apiFetch("/api/dictation/stop", { method: "POST" });
+                  } else if (engineDown) {
+                    retryEngine();
+                  } else if (!engineMissing && !engineWaiting) {
+                    playSoundCue("start");
+                    setLiveWords("");
+                    await apiFetch("/api/dictation/toggle-handsfree", { method: "POST" });
+                  }
+                }}
+              />
 
               {/* Search Bar */}
               <div className="flex items-center justify-between gap-4 pt-1">
@@ -3395,1730 +2720,29 @@ export const Dashboard: React.FC = () => {
             </div>
           )}
 
-          {/* =========================================================
-              TAB 2: MODE CONFÉRENCE & RÉUNIONS (Mode Compacté + Mode Entier)
-             ========================================================= */}
           {activeTab === "conference" && (
-            <div className="max-w-6xl mx-auto space-y-5">
-              {/* Top Studio Header & Live Recording Bar */}
-              <div className={`p-5 border space-y-4 ${calloutLumen}`}>
-                <div className="flex items-start justify-between gap-4 flex-wrap">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2.5">
-                      <span className="w-8 h-8 rounded-2xl bg-[#68bdb0]/20 border border-[#68bdb0]/40 flex items-center justify-center text-[#9fd9cf]">
-                        <Users className="w-4 h-4" />
-                      </span>
-                      <div>
-                        <h2 className={`text-xl font-semibold tracking-tight ${textPrimary}`}>
-                          {t("conf.title")}
-                        </h2>
-                        <p className={`text-xs ${textSecondary}`}>
-                          {t("conf.subtitle")}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowImportTranscriptModal((v) => !v)}
-                      className={`px-3.5 py-2 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition ${btnSecondary}`}
-                    >
-                      <FileText className="w-3.5 h-3.5 text-[#9fd9cf]" />
-                      <span className="k-lab">{showImportTranscriptModal ? t("meet.importClose") : t("meet.import")}</span>
-                    </button>
-
-                    {engineState === "listening" && engineMode === "conference" ? (
-                      <button
-                        type="button"
-                        onClick={handleStopConference}
-                        title={t("conf.endHint")}
-                        className="k-liquid k-liquid--sm flex items-center gap-2 cursor-pointer transition k-liquid--accent"
-                      >
-                        <Square className="w-3.5 h-3.5 fill-current" />
-                        <span className="k-lab">{t("conf.end")}</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleStartConference}
-                        className={`flex items-center gap-2 cursor-pointer transition ${btnPrimary}`}
-                      >
-                        <span className="w-2.5 h-2.5 rounded-full bg-[#ef5350] animate-pulse" />
-                        <span className="k-lab">{t("meet.start")}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Conference Setup Row: Title & Interlocuteurs */}
-                <div className="grid grid-cols-12 gap-3 items-center pt-1">
-                  <div className="col-span-5">
-                    <label className={`block text-note font-medium mb-1 ${textSecondary}`}>
-                      {t("meet.titleLabel")}
-                    </label>
-                    <input
-                      type="text"
-                      value={confTitleInput}
-                      onChange={(e) => setConfTitleInput(e.target.value)}
-                      placeholder={t("meet.titlePlaceholder")}
-                      className={`w-full px-3.5 py-2 rounded-xl border text-xs focus:outline-none ${bgSubtle} ${textPrimary}`}
-                    />
-                  </div>
-
-                  <div className="col-span-7">
-                    <label className={`block text-note font-medium mb-1 ${textSecondary}`}>
-                      {t("meet.people")}
-                    </label>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {confParticipantsInput.map((sp) => (
-                        <span
-                          key={sp}
-                          className="k-note"
-                        >
-                          <span className="w-2 h-2 rounded-full bg-[#68bdb0]" />
-                          {speakerName(sp, t)}
-                          {confParticipantsInput.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveParticipantInput(sp)}
-                              className={`-my-1 -me-1.5 flex h-6 w-6 items-center justify-center hover:text-[#ef5350] cursor-pointer ${textMuted}`}
-                              title={t("meet.personRemove")}
-                              aria-label={t("meet.personRemove")}
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          )}
-                        </span>
-                      ))}
-                      <form onSubmit={handleAddParticipantInput} className="inline-flex items-center gap-1">
-                        <input
-                          type="text"
-                          value={newParticipantDraft}
-                          onChange={(e) => setNewParticipantDraft(e.target.value)}
-                          placeholder={t("meet.personAdd")}
-                          className={`min-w-44 max-w-full [field-sizing:content] h-8 px-2.5 rounded-[9px] border text-xs focus:outline-none ${bgSubtle} ${textPrimary}`}
-                        />
-                        <button
-                          type="submit"
-                          title={t("meet.personAdd")}
-                          aria-label={t("meet.personAdd")}
-                          className={`cursor-pointer ${btnSecondary} k-aura--icon`}
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </form>
-                    </div>
-                  </div>
-                </div>
-
-                {/* WASAPI Loopback Dual-Channel System Audio Capture + Live Translation Bar */}
-                <div className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 flex-wrap ${bgSubtle}`}>
-                  <label className={`flex items-center gap-2.5 text-xs cursor-pointer select-none ${textPrimary}`}>
-                    <input
-                      type="checkbox"
-                      checked={settings.conference_capture_system_audio !== false}
-                      onChange={(e) => handleUpdateSetting("conference_capture_system_audio", e.target.checked)}
-                      className="w-4 h-4 rounded cursor-pointer"
-                    />
-                    <span className="font-semibold text-[#9fd9cf]">
-                      <InlineIcon icon={Headphones} />{t("meet.computerAudio")}
-                    </span>
-                  </label>
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <div className="flex items-center gap-1.5 text-note">
-                      <span className={textSecondary}><InlineIcon icon={Languages} size={12} />{t("meet.liveTranslate")}</span>
-                      <KaonaSelect
-                        value={settings.conference_live_translate_to || "fr"}
-                        onChange={(e) =>
-                          handleUpdateSetting("conference_live_translate_to", e.target.value)
-                        }
-                        className={`px-2.5 py-1 rounded-lg border text-note font-medium ${bgCard} ${textPrimary}`}
-                      >
-                        <option value="fr">{t("tr.toFr")}</option>
-                        <option value="en">{t("tr.toEn")}</option>
-                        <option value="es">{t("tr.toEs")}</option>
-                        <option value="de">{t("tr.toDe")}</option>
-                        <option value="off">{t("meet.translateOff")}</option>
-                      </KaonaSelect>
-                    </div>
-                    <span className={`text-note font-mono ${textSecondary}`}>
-                      {t("meet.channels", {
-                        me: speakerName(confParticipantsInput[0] || "Vous", t),
-                        other: speakerName(confParticipantsInput[1] || "Interlocuteur 2", t),
-                      })}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Voiceprint Memory Bar (Inter-Conference Acoustic Speaker Recognition) */}
-                {voiceprints.length > 0 && (
-                  <div className={`px-3.5 py-2 rounded-xl border flex items-center justify-between gap-2 flex-wrap ${bgSubtle}`}>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-note font-semibold text-[#9fd9cf]">
-                        <InlineIcon icon={Fingerprint} size={12} />{t("meet.voices", { n: voiceprints.length })}
-                      </span>
-                      {voiceprints.map((vp) => (
-                        <span
-                          key={vp.speaker_name}
-                          className="k-note"
-                          title={`${vp.f0_hz} Hz`}
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                          <strong>{vp.speaker_name}</strong>
-                          
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteVoiceprint(vp.speaker_name)}
-                            className={`-my-1 -me-1.5 flex h-6 w-6 items-center justify-center hover:text-[#ef5350] cursor-pointer ${textMuted}`}
-                            title={t("meet.voiceForget")}
-                            aria-label={t("meet.voiceForget")}
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                    <span className={`text-note ${textMuted}`}>
-                      {t("meet.voiceHint")}
-                    </span>
-                  </div>
-                )}
-
-                {/* Live Recording Banner when Conference is active */}
-                {engineState === "listening" && engineMode === "conference" && (
-                  <div className="p-3.5 rounded-2xl border border-[#ef5350]/40 bg-[#ef5350]/10 flex items-center justify-between gap-4 flex-wrap">
-                    <div className="flex items-center gap-3">
-                      <span className="w-3 h-3 rounded-full bg-[#ef5350] animate-ping" />
-                      <div>
-                        <div className="text-xs font-semibold text-white">
-                          {t("meet.recording")}
-                        </div>
-                        <div className="text-note text-white/75">
-                          {t("meet.recordingHint")}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Live Voice Bookmark (`Alt+B`) + Live Speaker Selector */}
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => handleAddConferenceBookmark()}
-                        className="k-liquid k-liquid--sm cursor-pointer transition flex items-center gap-1.5 k-liquid--accent"
-                        title={t("meet.bookmarkHint", { shortcut: scShown(settings.shortcut_conference_bookmark) })}
-                      >
-                        <InlineIcon icon={Star} size={12} /><span className="k-lab">{bookmarkFlash || t("meet.bookmark", { shortcut: scShown(settings.shortcut_conference_bookmark) })}</span>
-                      </button>
-
-                      <span className="text-note text-white/80 ml-1">{t("meet.whoSpeaks")}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleSetLiveSpeaker(null)}
-                        className="k-liquid k-liquid--sm cursor-pointer transition" aria-pressed={liveActiveSpeaker === null}
-                      >
-                        <span className="k-lab">{t("meet.autoVoice")}</span>
-                      </button>
-                      {confParticipantsInput.map((sp) => (
-                        <button
-                          key={sp}
-                          type="button"
-                          onClick={() => handleSetLiveSpeaker(sp)}
-                          className="k-liquid k-liquid--sm cursor-pointer transition" aria-pressed={liveActiveSpeaker === sp}
-                        >
-                          <span className="k-lab">{speakerName(sp, t)}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Live transcript: selectable and copyable while the conference keeps recording */}
-                {engineState === "listening" && engineMode === "conference" && (
-                  <LiveConferenceTranscript
-                    segments={recordingConference?.segments || []}
-                    clockOf={(seg) =>
-                      formatConferenceWallClock(recordingConference?.created_at, seg.start_sec, seg.clock_time) ||
-                      formatSecMMSS(seg.start_sec)
-                    }
-                    textPrimary={textPrimary}
-                    textMuted={textMuted}
-                    bgSubtle={bgSubtle}
-                    btnSecondary={btnSecondary}
-                  />
-                )}
-
-                {/* Paste / Compact Raw Transcript Drawer */}
-                {showImportTranscriptModal && (
-                  <div className={`p-4 rounded-2xl border space-y-3.5 ${bgSubtle}`}>
-                    <form onSubmit={handleCreateConferenceFromText} className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className={`text-xs font-semibold ${textPrimary}`}>
-                          {t("meet.pasteTitle")}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setShowImportTranscriptModal(false)}
-                          className={`text-xs cursor-pointer ${textMuted}`}
-                        >
-                          {t("common.close")}
-                        </button>
-                      </div>
-                      <textarea
-                        rows={4}
-                        value={importTranscriptText}
-                        onChange={(e) => setImportTranscriptText(e.target.value)}
-                        placeholder={t("meet.pastePlaceholder")}
-                        className={`w-full p-3 rounded-xl border text-xs leading-relaxed focus:outline-none ${bgCard} ${textPrimary}`}
-                      />
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="submit"
-                          className={`px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${btnPrimary}`}
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                          <span className="k-lab">{t("meet.pasteRun")}</span>
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-                )}
-              </div>
-
-              {/* Main 2-Column Conference Explorer */}
-              <div className="grid grid-cols-12 gap-4 items-start">
-                {/* Left Column: Conferences List */}
-                <div className="col-span-4 space-y-2.5 max-h-[68vh] overflow-y-auto pr-1">
-                  {conferences.length === 0 ? (
-                    <div className={`p-6 rounded-2xl border text-xs text-center ${bgCard} ${textSecondary}`}>
-                      {t("meet.empty")}
-                    </div>
-                  ) : (
-                    conferences.map((conf) => {
-                      const isSelected = activeConference?.id === conf.id;
-                      return (
-                        <div
-                          key={conf.id}
-                          onClick={() => {
-                            setActiveConferenceId(conf.id);
-                            setConfSpeakerFilter("all");
-                          }}
-                          className={`p-4 rounded-2xl border transition cursor-pointer space-y-2 ${
-                            isSelected ? calloutLumen : `${bgCard} ${bgHoverRow}`
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                {conf.status === "recording" && (
-                                  <span className="w-2 h-2 rounded-full bg-[#ef5350] animate-ping shrink-0" />
-                                )}
-                                <div title={conf.title} className={`text-xs font-semibold line-clamp-2 break-words ${textPrimary}`}>
-                                  {conf.title}
-                                </div>
-                              </div>
-                              <div className={`text-note mt-0.5 flex items-center gap-x-3 gap-y-0.5 flex-wrap ${textMuted}`}>
-                                {conf.created_at && (
-                                  <>
-                                    <span className="font-mono text-[#9fd9cf]">
-                                      <InlineIcon icon={Clock} size={12} />{formatConferenceWallClock(conf.created_at, 0)}
-                                    </span>
-                                  </>
-                                )}
-                                <span>{formatSecMMSS(conf.duration_sec)}</span>
-                                <span>{t("common.words", { n: conf.word_count })}</span>
-                                <span>{t("meet.turns", { n: (conf.segments || []).length })}</span>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleDeleteConference(conf.id, conf.title);
-                              }}
-                              className={`k-aura k-aura--sm k-aura--icon k-aura--ghost cursor-pointer ${textMuted}`}
-                              title={t("meet.delete")}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-
-                          {/* Interlocutors Badges */}
-                          <div className="flex items-center gap-1 flex-wrap">
-                            {(conf.participants || []).map((p) => (
-                              <span
-                                key={p}
-                                className="k-count"
-                              >
-                                {speakerName(p, t)}
-                              </span>
-                            ))}
-                          </div>
-
-                          {conf.compacted_data?.context_overview && (
-                            <p className={`text-note line-clamp-2 leading-relaxed ${textSecondary}`}>
-                              {conf.compacted_data.context_overview}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                {/* Right Column: Active Conference Detail (Mode Compacté / Mode Entier / Côte-à-Côte) */}
-                <div className="col-span-8 space-y-4">
-                  {activeConference && emptyMeeting ? (
-                    <EmptyMeeting
-                      meeting={activeConference}
-                      busy={enrichingConferenceId === activeConference.id}
-                      onRetranscribe={() => void handleReconstructConference(activeConference.id)}
-                      className={bgCard}
-                      textPrimary={textPrimary}
-                      textSecondary={textSecondary}
-                      btnSecondary={btnSecondary}
-                    />
-                  ) : activeConference ? (
-                    <div className={`p-5 rounded-2xl border space-y-5 ${bgCard}`}>
-                      {/* Conference Title, Speaker Rename Pills & Audio Player */}
-                      <div className="space-y-3 border-b pb-4 border-white/[0.08]">
-                        <div className="flex items-center justify-between gap-3 flex-wrap">
-                          <div className="basis-full">
-                            <textarea
-                              rows={1}
-                              key={activeConference.id + ":" + activeConference.title}
-                              defaultValue={activeConference.title}
-                              onBlur={(e) => handleRenameConferenceTitle(activeConference, e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Escape") e.currentTarget.value = activeConference.title;
-                                if (e.key === "Enter" || e.key === "Escape") {
-                                  e.preventDefault();
-                                  e.currentTarget.blur();
-                                }
-                              }}
-                              className={`block w-full resize-none [field-sizing:content] text-xl font-semibold bg-transparent border-b border-transparent hover:border-white/20 focus:border-[#68bdb0] focus:outline-none pb-0.5 ${textPrimary}`}
-                              title={t("meet.rename")}
-                            />
-                          </div>
-                          <div className="flex-1 min-w-[240px]">
-                            <div className={`text-note flex items-center gap-x-3 gap-y-0.5 flex-wrap ${textMuted}`}>
-                              {activeConference.created_at && (
-                                <>
-                                  <span className="font-mono text-[#9fd9cf]">
-                                    <InlineIcon icon={Clock} size={12} />{formatConferenceWallClock(activeConference.created_at, 0)} →{" "}
-                                    {formatConferenceWallClock(
-                                      activeConference.created_at,
-                                      activeConference.duration_sec || 0
-                                    )}
-                                  </span>
-                                </>
-                              )}
-                              <span>{t("meet.duration", { time: formatSecMMSS(activeConference.duration_sec) })}</span>
-                              <span>{t("common.words", { n: activeConference.word_count })}</span>
-                              <span>{t("meet.turns", { n: (activeConference.segments || []).length })}</span>
-                            </div>
-                          </div>
-
-                          {/* Mode Switcher Pill: Mode Compacté / Mode Entier / Côte-à-Côte */}
-                          <Segmented<"compacted" | "full" | "split">
-                            value={confViewMode}
-                            onChange={setConfViewMode}
-                            ariaLabel={t("meet.view")}
-                            options={[
-                              { id: "compacted", label: t("meet.viewSummary"), icon: <InlineIcon icon={Sparkles} size={12} /> },
-                              { id: "full", label: t("meet.viewFull"), icon: <InlineIcon icon={ScrollText} size={12} /> },
-                              { id: "split", label: t("meet.viewSplit"), icon: <InlineIcon icon={Columns2} size={12} /> },
-                            ]}
-                          />
-                        </div>
-
-                        {/* Interlocutors Bar (Click to Rename a Speaker across the entire conference) */}
-                        <div className="flex items-center justify-between gap-3 flex-wrap">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className={`text-note ${textMuted}`}>{t("meet.renamePeople")}</span>
-                            {(activeConference.participants || []).map((sp) =>
-                              renamingSpeaker === sp ? (
-                                <form
-                                  key={sp}
-                                  onSubmit={(e) => {
-                                    e.preventDefault();
-                                    handleRenameSpeakerInConference(activeConference, sp, renameSpeakerDraft);
-                                  }}
-                                  className="inline-flex items-center gap-1"
-                                >
-                                  <input
-                                    type="text"
-                                    autoFocus
-                                    value={renameSpeakerDraft}
-                                    onChange={(e) => setRenameSpeakerDraft(e.target.value)}
-                                    onBlur={() =>
-                                      handleRenameSpeakerInConference(activeConference, sp, renameSpeakerDraft)
-                                    }
-                                    className={`w-28 px-2.5 py-0.5 rounded-[9px] border border-[#68bdb0] text-xs focus:outline-none ${bgSubtle} ${textPrimary}`}
-                                  />
-                                </form>
-                              ) : (
-                                <button
-                                  key={sp}
-                                  type="button"
-                                  onClick={() => {
-                                    setRenamingSpeaker(sp);
-                                    setRenameSpeakerDraft(speakerName(sp, t));
-                                  }}
-                                  className="k-liquid k-liquid--sm flex items-center gap-1.5 cursor-pointer transition"
-                                  title={t("meet.renamePerson")}
-                                >
-                                  <span className="w-1.5 h-1.5 rounded-full bg-[#68bdb0]" />
-                                  <span className="k-lab">{speakerName(sp, t)}</span>
-                                </button>
-                              )
-                            )}
-                          </div>
-
-                          {/* Copy & AI Enrichment Actions */}
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                copyConferenceText(activeConference.compacted_summary, "compacted")
-                              }
-                              className={`px-3 py-1.5 text-note font-medium flex items-center gap-1.5 cursor-pointer transition ${btnSecondary}`}
-                            >
-                              {confCopiedBadge === "compacted" ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 text-[#81c784]" /> <span className="k-lab">{t("meet.copiedDone")}</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5" /> <span className="k-lab">{t("meet.copySummary")}</span>
-                                </>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                copyConferenceText(activeConference.full_transcript, "full")
-                              }
-                              className={`px-3 py-1.5 text-note font-medium flex items-center gap-1.5 cursor-pointer transition ${btnSecondary}`}
-                            >
-                              {confCopiedBadge === "full" ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 text-[#81c784]" /> <span className="k-lab">{t("meet.copiedDone")}</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5" /> <span className="k-lab">{t("meet.copyFull")}</span>
-                                </>
-                              )}
-                            </button>
-                            {activeConference.audio_path && (
-                              <button
-                                type="button"
-                                disabled={enrichingConferenceId === activeConference.id}
-                                onClick={() => handleReconstructConference(activeConference.id)}
-                                className={`px-3 py-1.5 text-note font-medium flex items-center gap-1.5 cursor-pointer transition ${btnSecondary}`}
-                                title={t("meet.retranscribeHint")}
-                              >
-                                <RefreshCw
-                                  className={`w-3.5 h-3.5 text-[#9fd9cf] ${
-                                    enrichingConferenceId === activeConference.id ? "animate-spin" : ""
-                                  }`}
-                                />
-                                <span className="k-lab">{t("meet.retranscribe")}</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={enrichingConferenceId === activeConference.id}
-                              onClick={() => handleEnrichConference(activeConference.id)}
-                              className={`px-3 py-1.5 text-note font-medium flex items-center gap-1.5 cursor-pointer transition ${btnSecondary}`}
-                              title={t("meet.refineHint")}
-                            >
-                              <Sparkles
-                                className={`w-3.5 h-3.5 text-[#efefc9] ${
-                                  enrichingConferenceId === activeConference.id ? "animate-spin" : ""
-                                }`}
-                              />
-                              <span className="k-lab">{enrichingConferenceId === activeConference.id
-                                ? t("meet.refining")
-                                : t("meet.refine")}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowExportConfDrawer((prev) => !prev);
-                                if (!showExportConfDrawer) {
-                                  handleExportConference(activeConference.id, exportConfFormat, false);
-                                }
-                              }}
-                              className="k-liquid k-liquid--sm flex items-center gap-1.5 cursor-pointer transition k-liquid--accent"
-                              title={t("meet.exportHint")}
-                            >
-                              <FileText className="w-3.5 h-3.5" />
-                              <span className="k-lab">{t("meet.export")}</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Smart Speaker Identification Suggestion Banner (Conversational & Acoustic Diarization) */}
-                        {(activeConference.compacted_data?.speaker_suggestions || []).length > 0 && (
-                          <div className="space-y-2 pt-1">
-                            {(activeConference.compacted_data?.speaker_suggestions || []).map((sug) => {
-                              const isEditingCustom = editingSuggestionId === sug.id;
-                              return (
-                                <div
-                                  key={sug.id}
-                                  className="p-3.5 rounded-2xl border border-[#efefc9]/45 bg-[#efefc9]/[0.08] flex items-center justify-between gap-3 flex-wrap shadow-sm"
-                                >
-                                  <div className="space-y-0.5 flex-1 min-w-[260px]">
-                                    <div className="text-xs font-semibold text-[#efefc9] flex items-center gap-2 flex-wrap">
-                                      <span>
-                                        <InlineIcon icon={Lightbulb} size={12} />{t("meet.sugQuestion", {
-                                          name: sug.suggested_name,
-                                          current: speakerName(sug.target_speaker, t),
-                                        })}
-                                      </span>
-                                      <span className="k-count">
-                                        {t("meet.sugConfidence", { n: Math.round((sug.confidence || 0.9) * 100) })}
-                                      </span>
-                                    </div>
-                                    <div className={`text-note ${textSecondary}`}>
-                                      {sug.reason} —{" "}
-                                      <span className="italic opacity-90">{t("common.quote", { text: sug.evidence_quote })}</span>
-                                    </div>
-                                  </div>
-
-                                  {isEditingCustom ? (
-                                    <form
-                                      onSubmit={(e) => {
-                                        e.preventDefault();
-                                        handleConfirmSpeakerSuggestion(
-                                          activeConference.id,
-                                          sug.target_speaker,
-                                          editingSuggestionCustomName,
-                                          sug.cluster_id
-                                        );
-                                      }}
-                                      className="flex items-center gap-1.5"
-                                    >
-                                      <input
-                                        type="text"
-                                        autoFocus
-                                        value={editingSuggestionCustomName}
-                                        onChange={(e) => setEditingSuggestionCustomName(e.target.value)}
-                                        placeholder={t("meet.sugName")}
-                                        className={`w-36 px-2.5 py-1 rounded-xl border border-[#efefc9] text-xs focus:outline-none ${bgCard} ${textPrimary}`}
-                                      />
-                                      <button
-                                        type="submit"
-                                        className="k-liquid k-liquid--sm cursor-pointer k-liquid--accent"
-                                      >
-                                        <span className="k-lab">{t("common.confirm")}</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setEditingSuggestionId(null)}
-                                        className={`px-2.5 py-1 rounded-xl text-xs cursor-pointer ${btnSecondary}`}
-                                      >
-                                        <span className="k-lab">{t("common.cancel")}</span>
-                                      </button>
-                                    </form>
-                                  ) : (
-                                    <div className="flex items-center gap-1.5 shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleConfirmSpeakerSuggestion(
-                                            activeConference.id,
-                                            sug.target_speaker,
-                                            sug.suggested_name,
-                                            sug.cluster_id
-                                          )
-                                        }
-                                        className="k-liquid k-liquid--sm flex items-center gap-1.5 cursor-pointer transition k-liquid--accent"
-                                      >
-                                        <Check className="w-3.5 h-3.5 text-emerald-700" />
-                                        <span className="k-lab">{t("meet.sugConfirm", { name: sug.suggested_name })}</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setEditingSuggestionId(sug.id);
-                                          setEditingSuggestionCustomName(sug.suggested_name);
-                                        }}
-                                        className={`px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition ${btnSecondary}`}
-                                        title={t("meet.sugOtherHint")}
-                                      >
-                                        <InlineIcon icon={Pencil} size={12} /><span className="k-lab">{t("meet.sugOther")}</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleDismissSpeakerSuggestion(
-                                            activeConference.id,
-                                            sug.suggested_name,
-                                            sug.target_speaker
-                                          )
-                                        }
-                                        className="k-liquid k-liquid--sm cursor-pointer transition"
-                                        title={t("meet.sugIgnore")}
-                                      >
-                                        <span className="k-lab">{t("common.ignore")}</span>
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {/* Comprehensive 8-Format Conference Export Drawer */}
-                        {showExportConfDrawer && (
-                          <div className={`p-4 rounded-2xl border border-[#efefc9]/40 bg-[#efefc9]/[0.05] space-y-3.5`}>
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <div>
-                                <div className="text-xs font-semibold text-[#efefc9] flex items-center gap-2">
-                                  <span><InlineIcon icon={Download} />{t("exp.title")}</span>
-                                  
-                                </div>
-                                <div className={`text-note ${textSecondary}`}>
-                                  {t("exp.hint")}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setShowExportConfDrawer(false)}
-                                className={`text-xs px-2.5 py-1 rounded-lg cursor-pointer ${btnSecondary}`}
-                              >
-                                <span className="k-lab">{t("common.close")}</span>
-                              </button>
-                            </div>
-
-                            {/* 8 Format Selector Cards */}
-                            <div className="grid grid-cols-4 gap-2">
-                              {[
-                                {
-                                  id: "md_complete",
-                                  ext: ".MD",
-                                  title: t("exp.mdFull"),
-                                  desc: t("exp.mdFullDesc"),
-                                },
-                                {
-                                  id: "md_compacted",
-                                  ext: ".MD",
-                                  title: t("exp.mdSum"),
-                                  desc: t("exp.mdSumDesc"),
-                                },
-                                {
-                                  id: "txt_full",
-                                  ext: ".TXT",
-                                  title: t("exp.txt"),
-                                  desc: t("exp.txtDesc"),
-                                },
-                                {
-                                  id: "txt_compacted",
-                                  ext: ".TXT",
-                                  title: t("exp.txtSum"),
-                                  desc: t("exp.txtSumDesc"),
-                                },
-                                {
-                                  id: "srt",
-                                  ext: ".SRT",
-                                  title: t("exp.srt"),
-                                  desc: t("exp.srtDesc"),
-                                },
-                                {
-                                  id: "csv",
-                                  ext: ".CSV",
-                                  title: t("exp.csv"),
-                                  desc: t("exp.csvDesc"),
-                                },
-                                {
-                                  id: "html",
-                                  ext: ".HTML",
-                                  title: t("exp.html"),
-                                  desc: t("exp.htmlDesc"),
-                                },
-                                {
-                                  id: "json",
-                                  ext: ".JSON",
-                                  title: t("exp.json"),
-                                  desc: t("exp.jsonDesc"),
-                                },
-                              ].map((fmt) => {
-                                const isSel = exportConfFormat === fmt.id;
-                                return (
-                                  <button
-                                    key={fmt.id}
-                                    type="button"
-                                    onClick={() =>
-                                      handleExportConference(activeConference.id, fmt.id, false)
-                                    }
-                                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-1 ${
-                                      isSel
-                                        ? "border-[#efefc9] bg-[#efefc9]/15 text-white shadow-sm"
-                                        : `${bgCard} ${bgHoverRow} ${textPrimary}`
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between gap-1">
-                                      <span className="text-note font-semibold">
-                                        {fmt.title}
-                                      </span>
-                                      <span className="text-note px-1.5 py-0.5 rounded bg-white/10 font-mono text-[#efefc9] shrink-0">
-                                        {fmt.ext}
-                                      </span>
-                                    </div>
-                                    <div className={`text-note leading-snug ${textSecondary}`}>
-                                      {fmt.desc}
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            {/* Export Customization Options */}
-                            <div className={`p-3 rounded-xl border flex items-center justify-between gap-3 flex-wrap ${bgCard}`}>
-                              <div className="flex items-center gap-4 flex-wrap text-xs">
-                                <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                                  <input
-                                    type="checkbox"
-                                    checked={exportIncludeTimestamps}
-                                    onChange={(e) => {
-                                      setExportIncludeTimestamps(e.target.checked);
-                                    }}
-                                    className="w-3.5 h-3.5 rounded cursor-pointer"
-                                  />
-                                  <span>{t("exp.times")}</span>
-                                </label>
-                                <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                                  <input
-                                    type="checkbox"
-                                    checked={exportIncludeCompacted}
-                                    onChange={(e) => setExportIncludeCompacted(e.target.checked)}
-                                    className="w-3.5 h-3.5 rounded cursor-pointer"
-                                  />
-                                  <span>{t("exp.withSummary")}</span>
-                                </label>
-                                <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                                  <input
-                                    type="checkbox"
-                                    checked={exportIncludeFull}
-                                    onChange={(e) => setExportIncludeFull(e.target.checked)}
-                                    className="w-3.5 h-3.5 rounded cursor-pointer"
-                                  />
-                                  <span>{t("exp.withFull")}</span>
-                                </label>
-                                <KaonaSelect
-                                  value={exportLangMode}
-                                  onChange={(e) =>
-                                    setExportLangMode(
-                                      e.target.value as "bilingual" | "original" | "translated"
-                                    )
-                                  }
-                                  className={`px-2.5 py-1 rounded-lg border text-note ${bgSubtle} ${textPrimary}`}
-                                >
-                                  <option value="bilingual">{t("exp.both")}</option>
-                                  <option value="original">{t("exp.original")}</option>
-                                  <option value="translated">{t("exp.translated")}</option>
-                                </KaonaSelect>
-                              </div>
-
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  disabled={exportingConf}
-                                  onClick={async () => {
-                                    if (exportedConfResult?.content) {
-                                      await navigator.clipboard.writeText(exportedConfResult.content);
-                                      setExportCopied(true);
-                                      setTimeout(() => setExportCopied(false), 2000);
-                                    } else {
-                                      await handleExportConference(
-                                        activeConference.id,
-                                        exportConfFormat,
-                                        false
-                                      );
-                                    }
-                                  }}
-                                  className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${btnSecondary}`}
-                                >
-                                  {exportCopied ? (
-                                    <>
-                                      <Check className="w-3.5 h-3.5 text-emerald-400" /> <span className="k-lab">{t("common.copied")}</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Copy className="w-3.5 h-3.5" /> <span className="k-lab">{t("exp.copy")}</span>
-                                    </>
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={exportingConf}
-                                  onClick={(e) => {
-                                    // s6·c4 — Export: the button works, then green with a drawn check (confirm).
-                                    const confId = activeConference.id;
-                                    void runKaonaConfirm(
-                                      e.currentTarget,
-                                      async () => {
-                                        if (!(await handleExportConference(confId, exportConfFormat, true))) {
-                                          throw new Error("export failed");
-                                        }
-                                      },
-                                      { sound: true }
-                                    );
-                                  }}
-                                  className="k-liquid k-liquid--sm flex items-center gap-1.5 cursor-pointer transition k-liquid--accent"
-                                >
-                                  <KaonaConfirmLabel className="k-lab">
-                                    <Download className="w-3.5 h-3.5 shrink-0" />
-                                    {t("exp.download")}
-                                  </KaonaConfirmLabel>
-                                </button>
-                              </div>
-                            </div>
-
-                            {exportedConfResult && (
-                              <div className="space-y-1">
-                                <div className="flex items-center justify-between text-note text-[#9fd9cf] font-mono">
-                                  <span>{t("exp.preview", { file: exportedConfResult.filename })}</span>
-                                  {exportedConfResult.saved_path && (
-                                    <span>{t("exp.savedIn", { path: exportedConfResult.saved_path })}</span>
-                                  )}
-                                </div>
-                                <textarea
-                                  readOnly
-                                  rows={6}
-                                  value={exportedConfResult.content}
-                                  className={`w-full p-3 rounded-xl border font-mono text-note leading-relaxed select-text focus:outline-none ${bgCard} ${textPrimary}`}
-                                />
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* Language & Translation Switcher Bar: Version Originale ↔ Version Traduite ↔ Bilingue */}
-                        <div className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 flex-wrap ${bgSubtle}`}>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className={`text-note font-medium mr-1 ${textSecondary}`}>
-                              <InlineIcon icon={Languages} size={12} />{t("tr.view")}
-                            </span>
-                            {[
-                              { id: "original", label: t("exp.original"), icon: Globe },
-                              { id: "translated", label: t("exp.translated"), icon: Languages },
-                              { id: "bilingual", label: t("exp.both"), icon: ArrowLeftRight },
-                            ].map((lv) => (
-                              <button
-                                key={lv.id}
-                                type="button"
-                                onClick={() =>
-                                  setConfLangView(lv.id as "original" | "translated" | "bilingual")
-                                }
-                                className={`px-2.5 py-1 text-note font-medium cursor-pointer transition ${
-                                  confLangView === lv.id ? btnPrimary : btnSecondary
-                                }`}
-                              >
-                                <InlineIcon icon={lv.icon} size={12} />
-                                <span className="k-lab">{lv.label}</span>
-                              </button>
-                            ))}
-                            {(activeConference.segments || []).some((s) => s.translated_text) && (
-                              <span className="k-state">
-                                {t("tr.count", {
-                                  n: (activeConference.segments || []).filter((s) => s.translated_text).length,
-                                })}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <KaonaSelect
-                              value={confTargetLang}
-                              onChange={(e) => setConfTargetLang(e.target.value)}
-                              className={`px-2.5 py-1 rounded-[9px] border text-note font-medium ${bgCard} ${textPrimary}`}
-                            >
-                              <option value="fr">{t("tr.toFr")}</option>
-                              <option value="en">{t("tr.toEn")}</option>
-                              <option value="es">{t("tr.toEs")}</option>
-                              <option value="de">{t("tr.toDe")}</option>
-                            </KaonaSelect>
-                            <button
-                              type="button"
-                              disabled={translatingConfId === activeConference.id}
-                              onClick={() =>
-                                handleTranslateConference(activeConference.id, confTargetLang)
-                              }
-                              className={`px-3 py-1 text-note font-semibold flex items-center gap-1.5 cursor-pointer transition ${btnSecondary}`}
-                              title={t("tr.hint")}
-                            >
-                              <RefreshCw
-                                className={`w-3 h-3 text-[#9fd9cf] ${
-                                  translatingConfId === activeConference.id ? "animate-spin" : ""
-                                }`}
-                              />
-                              <span className="k-lab">{translatingConfId === activeConference.id
-                                ? t("tr.running")
-                                : t("tr.run")}</span>
-                            </button>
-                            {confTranslateError?.confId === activeConference.id && (
-                              <span role="alert" className="basis-full text-note text-red-400">
-                                {confTranslateError.message}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Audio Player if conference was recorded from microphone */}
-                        {activeConference.audio_path && (
-                          <div className="pt-1">
-                            <audio
-                              ref={confAudioRef}
-                              controls
-                              src={`${ENGINE_HTTP}/${activeConference.audio_path}`}
-                              className="w-full h-8 opacity-90"
-                            />
-                          </div>
-                        )}
-
-                        {/* Interactive Q&A / Chat with this Conference */}
-                        <div className={`p-3.5 rounded-2xl border space-y-2.5 ${bgSubtle}`}>
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="text-xs font-semibold text-[#9fd9cf] flex items-center gap-1.5">
-                              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                              {t("qa.title")}
-                            </span>
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {[
-                                {
-                                  label: t("qa.short"),
-                                  icon: ClipboardList,
-                                  q: t("qa.shortQ"),
-                                },
-                                {
-                                  label: t("qa.actions"),
-                                  icon: ListChecks,
-                                  q: t("qa.actionsQ"),
-                                },
-                                {
-                                  label: t("qa.prompt"),
-                                  icon: Code2,
-                                  q: t("qa.promptQ"),
-                                },
-                                {
-                                  label: t("qa.message"),
-                                  icon: MessageSquare,
-                                  q: t("qa.messageQ"),
-                                },
-                              ].map((preset) => (
-                                <button
-                                  key={preset.label}
-                                  type="button"
-                                  disabled={askingConfQa}
-                                  onClick={() => handleAskConferenceQuestion(activeConference.id, preset.q)}
-                                  className="k-liquid k-liquid--sm cursor-pointer transition"
-                                >
-                                  <InlineIcon icon={preset.icon} size={12} />
-                                  <span className="k-lab">{preset.label}</span>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              handleAskConferenceQuestion(activeConference.id);
-                            }}
-                            className="flex items-center gap-2"
-                          >
-                            <input
-                              type="text"
-                              value={confQaQuestion}
-                              onChange={(e) => setConfQaQuestion(e.target.value)}
-                              placeholder={t("qa.placeholder")}
-                              className={`flex-1 px-3.5 py-2 rounded-xl border text-xs focus:outline-none focus:border-[#68bdb0] ${bgCard} ${textPrimary}`}
-                            />
-                            <button
-                              type="submit"
-                              disabled={askingConfQa || !confQaQuestion.trim()}
-                              className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer transition ${btnPrimary}`}
-                            >
-                              <span className="k-lab">{askingConfQa ? t("mn.merging") : t("meet.askSend")}</span>
-                            </button>
-                          </form>
-
-                          {/* Q&A Answers History for this Conference */}
-                          {(confQaAnswers[activeConference.id] || []).length > 0 && (
-                            <div className="space-y-2 pt-1 max-h-60 overflow-y-auto pr-1">
-                              {(confQaAnswers[activeConference.id] || []).map((qa, qi) => (
-                                <div
-                                  key={qi}
-                                  className={`p-3 rounded-xl border space-y-1.5 text-xs ${bgCard}`}
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-semibold text-[#efefc9]">
-                                      <InlineIcon icon={CircleHelp} size={12} />{qa.question}
-                                    </span>
-                                    <div className="flex items-center gap-2">
-                                      <span className={`text-note font-mono ${textMuted}`}>
-                                        {qa.provider} • {qa.latency_ms} ms
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => copyConferenceText(qa.answer, "compacted")}
-                                        className={`px-2 py-0.5 text-note border cursor-pointer ${btnSecondary}`}
-                                      >
-                                        <span className="k-lab">{t("common.copy")}</span>
-                                      </button>
-                                    </div>
-                                  </div>
-                                  <div
-                                    className={`text-xs leading-relaxed whitespace-pre-wrap ${textPrimary}`}
-                                  >
-                                    {renderQaAnswerWithTimestamps(qa.answer)}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* NOTES HYBRIDES : vos notes brutes + Enrichissement IA horodaté */}
-                      <div className={`p-4 rounded-2xl border space-y-3 ${bgCard}`}>
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div>
-                            <div className={`text-xs font-semibold flex items-center gap-1.5 ${textPrimary}`}>
-                              <FileText className="w-3.5 h-3.5 text-(--kg-tint-ink)" />
-                              <span>{t("mn.title")}</span>
-                            </div>
-                            <div className={`text-note mt-0.5 ${textSecondary}`}>
-                              {t("mn.hint")}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {humanNotesSavedFlash && (
-                              <span className="text-note text-[#68bdb0] font-medium">{t("mn.saved")}</span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleSaveHumanNotes()}
-                              disabled={savingHumanNotes}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${btnSecondary}`}
-                            >
-                              <span className="k-lab">{savingHumanNotes ? "…" : t("mn.save")}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleEnrichHybridNotes}
-                              disabled={enrichingHybridNotes}
-                              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${btnPrimary}`}
-                            >
-                              {enrichingHybridNotes ? (
-                                <>
-                                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                  <span className="k-lab">{t("mn.merging")}</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Sparkles className="w-3.5 h-3.5" />
-                                  <span className="k-lab">{t("mn.merge")}</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        </div>
-
-                        <textarea
-                          rows={3}
-                          value={confHumanNotesDraft}
-                          onChange={(e) => setConfHumanNotesDraft(e.target.value)}
-                          onBlur={() => {
-                            if (confHumanNotesDraft !== (activeConference.human_notes || "")) {
-                              handleSaveHumanNotes(confHumanNotesDraft);
-                            }
-                          }}
-                          placeholder={t("mn.placeholder")}
-                          className={`w-full p-3 rounded-xl border text-xs leading-relaxed focus:outline-none focus:border-(--kg-tint)/50 ${bgSubtle} ${textPrimary}`}
-                        />
-
-                        {activeConference.granola_summary && (
-                          <div className={`p-3.5 rounded-xl border space-y-2 ${calloutLumen}`}>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-[#9fd9cf] flex items-center gap-1.5">
-                                <Sparkles className="w-3.5 h-3.5" />
-                                <span>{t("mn.result")}</span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  copyConferenceText(activeConference.granola_summary || "", "compacted")
-                                }
-                                className={`px-2.5 py-1 rounded-lg text-note border cursor-pointer ${btnSecondary}`}
-                              >
-                                <span className="k-lab">{t("common.copy")}</span>
-                              </button>
-                            </div>
-                            <div className={`text-xs leading-relaxed whitespace-pre-wrap ${textPrimary}`}>
-                              {renderQaAnswerWithTimestamps(activeConference.granola_summary)}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* CONTENT BODY: COMPACTED / FULL / SPLIT */}
-                      <div
-                        className={
-                          confViewMode === "split"
-                            ? "grid grid-cols-12 gap-4 items-start"
-                            : "space-y-4"
-                        }
-                      >
-                        {/* =================================================
-                            PANE A: MODE COMPACTÉ (Grandes lignes & Contexte)
-                           ================================================= */}
-                        {(confViewMode === "compacted" || confViewMode === "split") && (
-                          <div
-                            className={`${
-                              confViewMode === "split" ? "col-span-6" : "w-full"
-                            } space-y-4 max-h-[58vh] overflow-y-auto pr-1`}
-                          >
-                            {/* 0. Moments Marqués / Temps Forts (`Alt+B` ou bouton sur la pilule) */}
-                            <div className="p-4 rounded-2xl border border-[#ffca28]/35 bg-[#ffca28]/[0.07] space-y-2.5">
-                              <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <span className="text-xs font-semibold text-[#ffca28] flex items-center gap-1.5">
-                                  <Bookmark className="w-3.5 h-3.5 fill-current" />
-                                  <span>
-                                    {t("bk.title", { n: (activeConference.compacted_data?.bookmarks || []).length })}
-                                  </span>
-                                </span>
-                                <div className="flex items-center gap-1.5">
-                                  <input
-                                    type="text"
-                                    value={bookmarkNoteDraft}
-                                    onChange={(e) => setBookmarkNoteDraft(e.target.value)}
-                                    placeholder={t("bk.note")}
-                                    className={`w-48 px-2.5 py-1 rounded-lg border text-note focus:outline-none ${bgCard} ${textPrimary}`}
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => handleAddConferenceBookmark()}
-                                    className="k-liquid k-liquid--sm cursor-pointer transition k-liquid--accent"
-                                  >
-                                    <span className="k-lab">{t("meet.bookmark", { shortcut: scShown(settings.shortcut_conference_bookmark) })}</span>
-                                  </button>
-                                </div>
-                              </div>
-
-                              {(activeConference.compacted_data?.bookmarks || []).length === 0 ? (
-                                <p className={`text-note ${textSecondary}`}>
-                                  {shortcutLabel(settings.shortcut_conference_bookmark)
-                                    ? t("bk.empty", { shortcut: scShown(settings.shortcut_conference_bookmark) })
-                                    : t("bk.emptyNoKey")}
-                                </p>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  {(activeConference.compacted_data?.bookmarks || []).map((bm) => (
-                                    <div
-                                      key={bm.id}
-                                      className={`p-2.5 rounded-xl border flex items-start justify-between gap-2 text-xs ${bgCard}`}
-                                    >
-                                      <div className="space-y-0.5">
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              seekConferenceAudioTo(
-                                                bm.timestamp_sec ?? bm.offset_sec ?? 0
-                                              )
-                                            }
-                                            className="k-liquid k-liquid--sm cursor-pointer transition k-liquid--accent"
-                                            title={t("bk.listen")}
-                                          >
-                                            <span className="k-lab">▶ [
-                                            {bm.timestamp_label ||
-                                              bm.timestamp ||
-                                              formatSecMMSS(bm.timestamp_sec ?? bm.offset_sec ?? 0)}
-                                            ]</span>
-                                          </button>
-                                          {(bm.created_at || bm.wall_clock) && (
-                                            <span className={`text-note font-mono ${textMuted}`}>
-                                              <InlineIcon icon={Clock} size={11} />{bm.created_at || bm.wall_clock}
-                                            </span>
-                                          )}
-                                          {bm.speaker && (
-                                            <span className="text-note font-semibold text-[#9fd9cf]">
-                                              {speakerName(bm.speaker, t)}
-                                            </span>
-                                          )}
-                                          {bm.note && (
-                                            <span className="text-note font-semibold text-[#efefc9]">
-                                              — {bm.note}
-                                            </span>
-                                          )}
-                                        </div>
-                                        {bm.excerpt && (
-                                          <div className={`text-note italic ${textSecondary}`}>
-                                            {t("common.quote", { text: bm.excerpt })}
-                                          </div>
-                                        )}
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* 1. Contexte & Cadre de la conférence */}
-                            <div className={`p-4 rounded-2xl border space-y-2.5 ${bgSubtle}`}>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-semibold text-[#9fd9cf] flex items-center gap-1.5">
-                                  <Compass className="w-3.5 h-3.5 shrink-0" />
-                                  {t("sum.context")}
-                                </span>
-                                {(activeConference.compacted_data?.topics || []).length > 0 && (
-                                  <div className="flex items-center gap-1 flex-wrap">
-                                    {(activeConference.compacted_data.topics || []).map((t) => (
-                                      <span
-                                        key={t}
-                                        className="k-note"
-                                      >
-                                        {t}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                              <p className={`text-xs leading-relaxed ${textPrimary}`}>
-                                {activeConference.compacted_data?.context_overview ||
-                                  t("sum.noContext")}
-                              </p>
-                            </div>
-
-                            {/* 2. Grandes lignes & Points clés */}
-                            {(activeConference.compacted_data?.key_points || []).length > 0 && (
-                              <div className={`p-4 rounded-2xl border space-y-2.5 ${bgSubtle}`}>
-                                <div className="text-xs font-semibold text-[#efefc9] flex items-center gap-1.5">
-                                  <Pin className="w-3.5 h-3.5 shrink-0" />
-                                  {t("sum.key")}
-                                </div>
-                                <ul className="space-y-2">
-                                  {(activeConference.compacted_data.key_points || []).map((pt, i) => (
-                                    <li
-                                      key={i}
-                                      className={`text-xs leading-relaxed flex items-start gap-2 ${textPrimary}`}
-                                    >
-                                      <span className="text-[#68bdb0] font-bold mt-0.5">•</span>
-                                      <span>{pt}</span>
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-
-                            {/* 3. Positions & Synthèse par interlocuteur */}
-                            {activeConference.compacted_data?.by_speaker &&
-                              Object.keys(activeConference.compacted_data.by_speaker).length > 0 && (
-                                <div className={`p-4 rounded-2xl border space-y-3 ${bgSubtle}`}>
-                                  <div className="text-xs font-semibold text-[#9fd9cf] flex items-center gap-1.5">
-                                    <Users className="w-3.5 h-3.5 shrink-0" />
-                                    {t("sum.byPerson")}
-                                  </div>
-                                  <div className="grid grid-cols-1 gap-2.5">
-                                    {Object.entries(activeConference.compacted_data.by_speaker).map(
-                                      ([sp, bullets]) => {
-                                        const st = (
-                                          activeConference.compacted_data?.speaker_stats || []
-                                        ).find((s) => s.speaker === sp);
-                                        return (
-                                          <div
-                                            key={sp}
-                                            className={`p-3 rounded-xl border space-y-1.5 ${bgCard}`}
-                                          >
-                                            <div className="flex items-center justify-between">
-                                              <span className={`text-xs font-semibold ${textPrimary}`}>
-                                                <InlineIcon icon={User} size={12} />{speakerName(sp, t)}
-                                              </span>
-                                              {st && (
-                                                <span className={`text-note ${textMuted}`}>
-                                                  {t("meet.turns", { n: st.turns })} • {t("common.words", { n: st.words })}
-                                                </span>
-                                              )}
-                                            </div>
-                                            <ul className="space-y-1">
-                                              {(bullets || []).map((b, bi) => (
-                                                <li
-                                                  key={bi}
-                                                  className={`text-xs leading-relaxed flex items-start gap-1.5 ${textSecondary}`}
-                                                >
-                                                  <span className="text-[#9fd9cf]">▸</span>
-                                                  <span>{b}</span>
-                                                </li>
-                                              ))}
-                                            </ul>
-                                          </div>
-                                        );
-                                      }
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-
-                            {/* 4. Décisions, Chantiers & Actions à suivre */}
-                            {(activeConference.compacted_data?.action_items || []).length > 0 && (
-                              <div className="p-4 rounded-2xl border border-[#81c784]/35 bg-[#2e7d32]/10 space-y-2">
-                                <div className="text-xs font-semibold text-[#81c784] flex items-center gap-1.5">
-                                  <ListChecks className="w-3.5 h-3.5 shrink-0" />
-                                  {t("sum.actions")}
-                                </div>
-                                <ul className="space-y-1.5">
-                                  {(activeConference.compacted_data.action_items || []).map(
-                                    (act, ai) => (
-                                      <li
-                                        key={ai}
-                                        className={`text-xs leading-relaxed flex items-start gap-2 ${textPrimary}`}
-                                      >
-                                        <CheckCircle2 className="w-3.5 h-3.5 text-[#81c784] shrink-0 mt-0.5" />
-                                        <span>{act}</span>
-                                      </li>
-                                    )
-                                  )}
-                                </ul>
-                              </div>
-                            )}
-
-                            {/* Translated Summary Card when available and confLangView !== "original" */}
-                            {confLangView !== "original" &&
-                              activeConference.compacted_data?.translated_summary && (
-                                <div className="p-4 rounded-2xl border border-[#68bdb0]/40 bg-[#68bdb0]/10 space-y-2">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs font-semibold text-[#9fd9cf] flex items-center gap-1.5">
-                                      <Languages className="w-3.5 h-3.5 shrink-0" />
-                                      {t("tr.summary", {
-                                        lang: (activeConference.compacted_data?.translated_lang || "fr").toUpperCase(),
-                                      })}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        copyConferenceText(
-                                          activeConference.compacted_data?.translated_summary || "",
-                                          "compacted"
-                                        )
-                                      }
-                                      className={`px-2.5 py-0.5 text-note border cursor-pointer ${btnSecondary}`}
-                                    >
-                                      <span className="k-lab">{t("tr.copySummary")}</span>
-                                    </button>
-                                  </div>
-                                  <div
-                                    className={`text-xs leading-relaxed whitespace-pre-wrap ${textPrimary}`}
-                                  >
-                                    {activeConference.compacted_data.translated_summary}
-                                  </div>
-                                </div>
-                              )}
-
-                            {/* 5. Fil de la discussion compacté (sans hésitations ni redites) */}
-                            {(activeConference.compacted_data?.compacted_turns || []).length > 0 && (
-                              <div className={`p-4 rounded-2xl border space-y-2.5 ${bgSubtle}`}>
-                                <div className="text-xs font-semibold text-[#9fd9cf] flex items-center justify-between">
-                                  <span><InlineIcon icon={MessageSquare} />{t("sum.thread")}</span>
-                                  <span className={`text-note font-normal ${textMuted}`}>
-                                    {t("sum.threadHint")}
-                                  </span>
-                                </div>
-                                <div className="space-y-2">
-                                  {(activeConference.compacted_data.compacted_turns || []).map(
-                                    (turn, ti) => {
-                                      const turnClock = formatConferenceWallClock(
-                                        activeConference.created_at,
-                                        turn.start_sec || 0,
-                                        turn.clock_time
-                                      );
-                                      const hasTrans = Boolean(
-                                        turn.translated_text && turn.translated_text !== turn.text
-                                      );
-                                      return (
-                                        <div
-                                          key={ti}
-                                          className={`p-2.5 rounded-xl border text-xs leading-relaxed space-y-1 ${bgCard}`}
-                                        >
-                                          <div className="flex items-center justify-between gap-2 mb-0.5">
-                                            <div className="flex items-center gap-1.5">
-                                              <span className="font-semibold text-[#9fd9cf]">
-                                                [{speakerName(turn.speaker, t)}]
-                                              </span>
-                                              {hasTrans && (
-                                                <span className="k-count">
-                                                  {(turn.detected_lang || "ORIG").toUpperCase()} →{" "}
-                                                  {(turn.translated_lang || "FR").toUpperCase()}
-                                                </span>
-                                              )}
-                                            </div>
-                                            {(turn.timestamp || turnClock) && (
-                                              <button
-                                                type="button"
-                                                onClick={() => seekConferenceAudioTo(turn.start_sec || 0)}
-                                                className={`k-liquid k-liquid--sm cursor-pointer transition ${textMuted}`}
-                                                title={t("bk.listen")}
-                                              >
-                                                <span className="k-lab">{turn.timestamp || formatSecMMSS(turn.start_sec || 0)}
-                                                {turnClock ? ` • ${turnClock}` : ""}</span>
-                                              </button>
-                                            )}
-                                          </div>
-                                          {confLangView === "translated" && hasTrans ? (
-                                            <div className={textPrimary}>{turn.translated_text}</div>
-                                          ) : confLangView === "bilingual" && hasTrans ? (
-                                            <div className="space-y-1">
-                                              <div className={textPrimary}>{turn.text}</div>
-                                              <div className="pl-2.5 border-l-2 border-[#68bdb0]/60 text-note text-[#9fd9cf]">
-                                                <InlineIcon icon={Languages} size={12} />{turn.translated_text}
-                                              </div>
-                                            </div>
-                                          ) : (
-                                            <div className={textPrimary}>{turn.text}</div>
-                                          )}
-                                        </div>
-                                      );
-                                    }
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* =================================================
-                            PANE B: MODE ENTIER (Transcription intégrale)
-                           ================================================= */}
-                        {(confViewMode === "full" || confViewMode === "split") && (
-                          <div
-                            className={`${
-                              confViewMode === "split" ? "col-span-6" : "w-full"
-                            } space-y-3 max-h-[58vh] overflow-y-auto pr-1`}
-                          >
-                            {/* Speaker Filter & Search Bar */}
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <button
-                                  type="button"
-                                  onClick={() => setConfSpeakerFilter("all")}
-                                  className={`px-2.5 py-1 text-note font-medium cursor-pointer transition ${
-                                    confSpeakerFilter === "all" ? btnPrimary : btnSecondary
-                                  }`}
-                                >
-                                  <span className="k-lab">{t("full.all", { n: (activeConference.segments || []).length })}</span>
-                                </button>
-                                {(activeConference.participants || []).map((sp) => {
-                                  const count = (activeConference.segments || []).filter(
-                                    (s) => s.speaker === sp
-                                  ).length;
-                                  return (
-                                    <button
-                                      key={sp}
-                                      type="button"
-                                      onClick={() => setConfSpeakerFilter(sp)}
-                                      className={`px-2.5 py-1 text-note font-medium cursor-pointer transition ${
-                                        confSpeakerFilter === sp ? btnPrimary : btnSecondary
-                                      }`}
-                                    >
-                                      <span className="k-lab">{speakerName(sp, t)} ({count})</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <input
-                                  type="text"
-                                  value={confSearchQuery}
-                                  onChange={(e) => setConfSearchQuery(e.target.value)}
-                                  placeholder={t("full.search")}
-                                  className={`w-56 px-2.5 py-1 rounded-[9px] border text-note focus:outline-none focus:border-[#68bdb0] ${bgSubtle} ${textPrimary}`}
-                                />
-                              </div>
-                            </div>
-                            <div className={`text-note ${textMuted}`}>
-                              {t("full.hint")}
-                            </div>
-
-                            {/* Full Chronological Segments */}
-                            <div className="space-y-2">
-                              {(activeConference.segments || [])
-                                .filter((seg) =>
-                                  confSpeakerFilter === "all"
-                                    ? true
-                                    : seg.speaker === confSpeakerFilter
-                                )
-                                .filter((seg) => {
-                                  const q = confSearchQuery.trim().toLowerCase();
-                                  if (!q) return true;
-                                  const startClock = formatConferenceWallClock(
-                                    activeConference.created_at,
-                                    seg.start_sec,
-                                    seg.clock_time
-                                  );
-                                  return (
-                                    (seg.text || "").toLowerCase().includes(q) ||
-                                    (seg.translated_text || "").toLowerCase().includes(q) ||
-                                    (seg.speaker || "").toLowerCase().includes(q) ||
-                                    formatSecMMSS(seg.start_sec).includes(q) ||
-                                    (startClock || "").toLowerCase().includes(q)
-                                  );
-                                })
-                                .map((seg) => {
-                                  const startClock = formatConferenceWallClock(
-                                    activeConference.created_at,
-                                    seg.start_sec,
-                                    seg.clock_time
-                                  );
-                                  const endClock = formatConferenceWallClock(
-                                    activeConference.created_at,
-                                    seg.end_sec,
-                                    seg.end_clock_time
-                                  );
-                                  const hasTrans = Boolean(
-                                    seg.translated_text && seg.translated_text !== seg.text
-                                  );
-                                  return (
-                                  <div
-                                    key={seg.id}
-                                    className={`p-3.5 rounded-2xl border space-y-1.5 transition ${bgSubtle}`}
-                                  >
-                                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                                      <div className="flex items-center gap-2 flex-wrap">
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleCycleSegmentSpeaker(activeConference, seg.id)
-                                          }
-                                          className="k-liquid k-liquid--sm cursor-pointer transition k-liquid--accent"
-                                          title={t("full.switch")}
-                                        >
-                                          <span className="k-lab">{speakerName(seg.speaker, t)}</span>
-                                        </button>
-                                        {hasTrans && (
-                                          <span className="k-count">
-                                            {(seg.detected_lang || "ORIG").toUpperCase()} →{" "}
-                                            {(seg.translated_lang || "FR").toUpperCase()}
-                                          </span>
-                                        )}
-                                        <button
-                                          type="button"
-                                          onClick={() => seekConferenceAudioTo(seg.start_sec)}
-                                          className={`k-liquid k-liquid--sm flex items-center gap-1.5 cursor-pointer transition ${textMuted}`}
-                                          title={t("bk.listen")}
-                                        >
-                                          <span className="k-lab">
-                                            {formatSecMMSS(seg.start_sec)} → {formatSecMMSS(seg.end_sec)}
-                                          </span>
-                                          {startClock && (
-                                            <>
-                                              <span className="k-lab opacity-50">•</span>
-                                              <span className="k-lab text-[#9fd9cf] font-semibold">
-                                                <InlineIcon icon={Clock} size={12} />{startClock}
-                                                {endClock && endClock !== startClock
-                                                  ? ` → ${endClock}`
-                                                  : ""}
-                                              </span>
-                                            </>
-                                          )}
-                                        </button>
-                                      </div>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setEditingSegmentId(seg.id);
-                                          setEditingSegmentText(seg.text);
-                                        }}
-                                        className={`text-note hover:underline cursor-pointer ${textMuted}`}
-                                      >
-                                        {t("common.edit")}
-                                      </button>
-                                    </div>
-
-                                    {editingSegmentId === seg.id ? (
-                                      <div className="space-y-2 pt-1">
-                                        <textarea
-                                          rows={3}
-                                          value={editingSegmentText}
-                                          onChange={(e) => setEditingSegmentText(e.target.value)}
-                                          className={`w-full p-2.5 rounded-xl border text-xs leading-relaxed focus:outline-none ${bgCard} ${textPrimary}`}
-                                        />
-                                        <div className="flex justify-end gap-1.5">
-                                          <button
-                                            type="button"
-                                            onClick={() => setEditingSegmentId(null)}
-                                            className={`px-3 py-1 text-note cursor-pointer ${btnSecondary}`}
-                                          >
-                                            <span className="k-lab">{t("common.cancel")}</span>
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              handleSaveSegmentEdit(activeConference, seg.id)
-                                            }
-                                            className={`px-3 py-1 text-note font-semibold cursor-pointer ${btnPrimary}`}
-                                          >
-                                            <span className="k-lab">{t("full.save")}</span>
-                                          </button>
-                                        </div>
-                                      </div>
-                                    ) : confLangView === "translated" && hasTrans ? (
-                                      <p
-                                        onClick={() => {
-                                          setEditingSegmentId(seg.id);
-                                          setEditingSegmentText(seg.text);
-                                        }}
-                                        className={`text-xs leading-relaxed cursor-text ${textPrimary}`}
-                                      >
-                                        {seg.translated_text}
-                                      </p>
-                                    ) : confLangView === "bilingual" && hasTrans ? (
-                                      <div className="space-y-1.5">
-                                        <p
-                                          onClick={() => {
-                                            setEditingSegmentId(seg.id);
-                                            setEditingSegmentText(seg.text);
-                                          }}
-                                          className={`text-xs leading-relaxed cursor-text ${textPrimary}`}
-                                        >
-                                          {seg.text}
-                                        </p>
-                                        <div className="p-2 rounded-xl border border-[#68bdb0]/35 bg-[#68bdb0]/10 text-xs text-[#9fd9cf] leading-relaxed">
-                                          <span className="font-semibold mr-1.5">
-                                            <InlineIcon icon={Languages} size={12} />{t("tr.label", { lang: (seg.translated_lang || "FR").toUpperCase() })}
-                                          </span>
-                                          <span>{seg.translated_text}</span>
-                                        </div>
-                                      </div>
-                                    ) : (
-                                      <p
-                                        onClick={() => {
-                                          setEditingSegmentId(seg.id);
-                                          setEditingSegmentText(seg.text);
-                                        }}
-                                        className={`text-xs leading-relaxed cursor-text ${textPrimary}`}
-                                      >
-                                        {seg.text}
-                                      </p>
-                                    )}
-                                  </div>
-                                  );
-                                })}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            </div>
+            <MeetingsPage
+              meetings={conferences}
+              active={activeConference}
+              live={recordingConference}
+              onPick={setActiveConferenceId}
+              onReplace={replaceMeeting}
+              refresh={refreshConferences}
+              setup={meetingSetup}
+              onSetup={setMeetingSetup}
+              peopleExpected={expectedPeople}
+              onStart={handleStartConference}
+              onStop={handleStopConference}
+              settings={settings}
+              onSetting={handleUpdateSetting}
+              keys={maskedKeys}
+              ollama={Boolean(ollamaStatus?.available)}
+              voices={voiceprints}
+              onForgetVoice={handleDeleteVoiceprint}
+              onDelete={(m) => void handleDeleteConference(m.id, m.title)}
+              markShortcut={shortcutLabel(settings.shortcut_conference_bookmark || "")}
+              progress={translateProgress}
+            />
           )}
 
           {/* =========================================================
@@ -5907,532 +3531,449 @@ export const Dashboard: React.FC = () => {
           )}
 
           {/* =========================================================
-              TAB 8: SETTINGS (APPEARANCE & LANGUAGE, AUDIO, SHORTCUTS, VOICE COMMANDS, ACCOUNT & API KEYS)
+              SETTINGS: one page, in the order common to the Kaolu apps
              ========================================================= */}
           {(activeTab === "settings" || activeTab === "audio") && (
-            <div className="max-w-4xl mx-auto space-y-5">
-              {/* Header */}
-              <div className="flex items-center justify-between flex-wrap gap-3">
-                <div>
-                  <h2 className={`text-xl font-semibold ${textPrimary}`}>{t("settings.title")}</h2>
-                  <p className={`text-xs mt-0.5 ${textSecondary}`}>{t("settings.subtitle")}</p>
-                </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  {IS_WINDOWS_STORE ? (
-                    <span className={`px-3.5 py-2 rounded-xl text-xs font-medium border ${bgSubtle} ${textSecondary}`}>
-                      {t("settings.storeVersion", { version: versionInfo.version })} · {t("settings.storeManaged")}
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleCheckUpdate}
-                      disabled={checkingUpdate}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 cursor-pointer ${btnSecondary}`}
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
-                      <span className="k-lab">{t("settings.checkUpdate", { version: versionInfo.version })}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setBugModalOpen(true)}
-                    title={t("bug.btn")}
-                    aria-label={t("bug.btn")}
-                    className={`k-liquid k-liquid--sm flex items-center gap-2 cursor-pointer transition `}
-                  >
-                    <Bug className="w-3.5 h-3.5 shrink-0" />
-                    <span className="k-lab">{t("bug.btn")}</span>
-                  </button>
-                </div>
+            <div className="ku-set vk-set" ref={settingsPage}>
+              <h1 className="vk-set__h1">{t("settings.title")}</h1>
+
+              {/* ─── 1. Startup ─── */}
+              <SetTitle icon={Power}>{t("settings.startup.startupSystemTray")}</SetTitle>
+              <div className="ku-card">
+                {IS_WINDOWS_STORE ? (
+                  // Store build: start-up apps are Windows' choice (no Startup shortcut written).
+                  <SetRow id="launch" title={t("settings.pill.openAtLogin")} note={t("settings.storeStartup")} />
+                ) : (
+                  <SetSwitch
+                    id="launch"
+                    title={t("settings.pill.openAtLogin")}
+                    checked={Boolean(settings.open_at_login)}
+                    onChange={(on) => handleUpdateSetting("open_at_login", on)}
+                  />
+                )}
+                <SetSwitch
+                  id="minimized"
+                  title={t("settings.startup.startMinimizedInSystemTray")}
+                  checked={settings.start_minimized !== false}
+                  onChange={(on) => handleUpdateSetting("start_minimized", on)}
+                />
+                {/* Window behaviour, kept by the main process (electron/window-prefs.cjs) */}
+                {windowPrefs && (
+                  <>
+                    <SetSwitch
+                      id="background"
+                      title={t("settings.window.closeToBackground")}
+                      note={windowPrefs.trayAvailable ? t(IS_MAC ? "settings.window.trayHintMac" : "settings.window.trayHint") : undefined}
+                      checked={windowPrefs.closeToBackground}
+                      onChange={(on) => updateWindowPrefs({ closeToBackground: on })}
+                    />
+                    <SetSwitch
+                      id="dock"
+                      title={t(IS_MAC ? "settings.window.hideDockMac" : "settings.window.hideTaskbar")}
+                      note={windowPrefs.trayAvailable ? undefined : t("settings.window.noTray")}
+                      checked={windowPrefs.hideFromDockWhenMinimized && windowPrefs.trayAvailable}
+                      disabled={!windowPrefs.trayAvailable}
+                      onChange={(on) => updateWindowPrefs({ hideFromDockWhenMinimized: on })}
+                    />
+                  </>
+                )}
               </div>
 
-              {/* Settings sections */}
-              <Segmented<SettingsSectionId>
-                className="k-seg--wide"
-                ariaLabel={t("nav.settings")}
-                value={settingsSection}
-                options={[
-                  { id: "appearance", icon: <Sparkles className="w-3.5 h-3.5" />, label: t("settings.tab.appearance") },
-                  { id: "audio", icon: <Mic className="w-3.5 h-3.5" />, label: t("settings.tab.audio") },
-                  { id: "shortcuts", icon: <Zap className="w-3.5 h-3.5" />, label: t("settings.tab.shortcuts") },
-                  { id: "voice_commands", icon: <Volume2 className="w-3.5 h-3.5" />, label: t("settings.tab.voice_commands") },
-                  { id: "account", icon: <KeyRound className="w-3.5 h-3.5" />, label: t("settings.tab.account") },
-                ]}
-                onChange={setSettingsSection}
-              />
+              {/* ─── 2. Language and look ─── */}
+              <SetTitle icon={Palette}>{t("ku.look")}</SetTitle>
+              <div className="ku-card">
+                <SetRow id="language" title={t("settings.lang.title")}>
+                  <KuWheel
+                    label={t("settings.lang.title")}
+                    value={uiLanguageSetting}
+                    items={[
+                      { id: "auto", name: t("ku.system"), note: getLanguageOption(detectedSystemLang).nativeName },
+                      ...UI_LANGUAGES.map((l) => ({ id: l.code, name: l.nativeName, alt: l.englishName })),
+                    ]}
+                    art={<FlagArt />}
+                    onChange={(id) => setUiLanguage(id as UiLanguageSetting)}
+                  />
+                </SetRow>
+                <SetRow id="theme" title={t("settings.theme.title")}>
+                  <KuWheel
+                    label={t("settings.theme.title")}
+                    value={kaonaTheme}
+                    items={KAONA_THEMES.map((th) => ({
+                      id: th.id,
+                      name: t(`theme.${th.i18nKey}.label` as TranslationKey),
+                      art: window.KaoluUI.themeChip(th.swatchBg, th.accent),
+                    }))}
+                    onTick={showKaonaTheme}
+                    onChange={selectKaonaTheme}
+                  />
+                </SetRow>
+                <SetRow id="window" title={t("ku.window")} stack>
+                  <KuWindowStyle
+                    label={t("ku.window")}
+                    value={windowStyle}
+                    labels={{
+                      sheet: [t("ku.window.sheet"), t("ku.window.sheetNote")],
+                      full: [t("ku.window.full"), t("ku.window.fullNote")],
+                      concentric: [t("ku.window.concentric"), t("ku.window.concentricNote")],
+                    }}
+                    onChange={(id) => setWindowStyle(saveWindowStyle(id))}
+                  />
+                </SetRow>
+                <SetRow id="accent" title={t("settings.accent.title")}>
+                  <KuAccents
+                    label={t("settings.accent.title")}
+                    value={accentHex}
+                    choices={ACCENT_CHOICES}
+                    names={{ ...Object.fromEntries(ACCENT_CHOICES.map((c) => [c.id, t(c.labelKey)])), custom: t("ku.accentCustom") }}
+                    onInput={(hex) => applyAccentColor(hex)}
+                    onChange={(hex) => {
+                      setAccentHex(hex);
+                      setAccentColor(hex);
+                    }}
+                  />
+                </SetRow>
+                <SetSwitch
+                  id="animated-background"
+                  title={t("settings.animBg.title")}
+                  note={t("settings.animBg.desc")}
+                  checked={livingCoverOn}
+                  onChange={toggleLivingCover}
+                />
+                <SetSwitch
+                  id="calm"
+                  title={t("settings.calm.title")}
+                  note={t("settings.calm.desc")}
+                  checked={calmMode}
+                  onChange={toggleCalmMode}
+                  testId="kaona-calm-toggle"
+                />
+              </div>
 
-              {/* ─── SECTION 1: APPEARANCE & LANGUAGE ─── */}
-              {settingsSection === "appearance" && (
-                <div className="space-y-4">
-                  {/* Startup & System Tray */}
-                  <div className={`p-5 rounded-2xl border space-y-3 ${bgCard}`}>
-                    <div>
-                      <h3 className={`text-sm font-semibold ${textPrimary}`}>
-                        {t("settings.startup.startupSystemTray")}
-                      </h3>
-                      <p className={`text-xs mt-0.5 ${textSecondary}`}>
-                        {t("settings.startup.automaticallyLaunchKaoluVoiceWhen")}
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {IS_WINDOWS_STORE ? (
-                        // Store build: start-up apps are Windows' choice (no Startup shortcut written).
-                        <p className={`p-3 rounded-xl border text-xs ${bgSubtle} ${textSecondary}`}>
-                          {t("settings.storeStartup")}
-                        </p>
-                      ) : (
-                        <label
-                          className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${
-                            Boolean(settings.open_at_login) ? calloutLumen : `${bgSubtle} ${textPrimary}`
-                          }`}
-                        >
-                          <KaonaToggleCheckbox
-                            checked={Boolean(settings.open_at_login)}
-                            onChange={(e) => handleUpdateSetting("open_at_login", e.target.checked)}
-                            className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint) shrink-0"
-                          />
-                          <span>{t("settings.pill.openAtLogin")}</span>
-                        </label>
+              {/* ─── 3. Dictation ─── */}
+              <SetTitle icon={Mic}>{t("ku.dictation")}</SetTitle>
+              <div className="ku-card">
+                <SetRow
+                  id="audio"
+                  title={t("settings.audio.micLabel")}
+                  note={`${audioData?.status?.active_device?.name || "Auto"} · ${mmInfo?.sample_rate_hz || 48000} Hz`}
+                >
+                  <KaonaSelect
+                    value={settings.preferred_mic_substring || "auto"}
+                    onChange={(e) => handleUpdateSetting("preferred_mic_substring", e.target.value)}
+                    className="vk-select"
+                    aria-label={t("settings.audio.micLabel")}
+                  >
+                    <option value="auto">{t("settings.audio.micAuto")}</option>
+                    {(audioData?.devices || []).map((dev: any) => (
+                      <option key={dev.index} value={dev.name}>
+                        {dev.name} ({dev.default_samplerate} Hz)
+                      </option>
+                    ))}
+                  </KaonaSelect>
+                  <button
+                    type="button"
+                    className="ku-btn ku-btn--icon"
+                    aria-label={t("settings.audio.refresh")}
+                    data-ku-tip={t("settings.audio.refresh")}
+                    data-ku-tip-side="top"
+                    onClick={async () => {
+                      await apiFetch("/api/audio/reopen", { method: "POST" }).catch(() => {});
+                      refreshAudioDevices();
+                    }}
+                  >
+                    <RefreshCw />
+                  </button>
+                </SetRow>
+                <SetRow
+                  id="model"
+                  title={t("settings.audio.modelLabel")}
+                  note={
+                    !whisperStatus?.loaded
+                      ? t("wh.idle")
+                      : `${/cpu/i.test(whisperStatus.device || "") ? t("wh.cpu") : t("wh.gpu")} · ${whisperStatus.model_name || "large-v3-turbo"}`
+                  }
+                >
+                  <KaonaSelect
+                    value={settings.whisper_model || "large-v3-turbo"}
+                    onChange={(e) => handleUpdateSetting("whisper_model", e.target.value)}
+                    className="vk-select"
+                    aria-label={t("settings.audio.modelLabel")}
+                  >
+                    <option value="large-v3-turbo">
+                      {osText(
+                        "Large-v3-Turbo (CUDA GPU) / Small Int8 (CPU)",
+                        "Large-v3-Turbo (Apple Silicon MLX)",
+                        "Large-v3-Turbo (CUDA GPU) / Small Int8 (CPU)"
                       )}
+                    </option>
+                    <option value="small">Small Int8 (~460 MB • CPU/GPU)</option>
+                    <option value="base">Base Int8 (~145 MB • CPU)</option>
+                  </KaonaSelect>
+                  <button
+                    type="button"
+                    className={`ku-btn${whisperStatus?.loaded ? "" : " ku-btn--accent"}`}
+                    onClick={async () => {
+                      await apiFetch(whisperStatus?.loaded ? "/api/whisper/unload" : "/api/whisper/preload", { method: "POST" });
+                      loadCore();
+                    }}
+                  >
+                    {whisperStatus?.loaded ? t("settings.audio.unload") : t("settings.audio.preload")}
+                  </button>
+                </SetRow>
+                <SetRow id="dictation-language" title={t("settings.pipeline.dictLang")}>
+                  <KaonaSelect
+                    value={settings.whisper_language || "auto"}
+                    onChange={(e) => handleUpdateSetting("whisper_language", e.target.value)}
+                    className="vk-select"
+                    aria-label={t("settings.pipeline.dictLang")}
+                  >
+                    <option value="auto">{t("set.langAuto")}</option>
+                    <option value="fr+en">FR+EN · Français + English</option>
+                    <option value="en">EN · English</option>
+                    <option value="fr">FR · Français</option>
+                    <option value="es">ES · Español</option>
+                    <option value="de">DE · Deutsch</option>
+                    <option value="it">IT · Italiano</option>
+                    <option value="pt">PT · Português</option>
+                    <option value="nl">NL · Nederlands</option>
+                    <option value="pl">PL · Polski</option>
+                    <option value="tr">TR · Türkçe</option>
+                    <option value="ru">RU · Русский</option>
+                    <option value="ar">AR · العربية</option>
+                    <option value="sv">SV · Svenska</option>
+                    <option value="ja">JA · 日本語</option>
+                    <option value="ko">KO · 한국어</option>
+                    <option value="zh">ZH · 中文</option>
+                  </KaonaSelect>
+                </SetRow>
+                <SetRow id="keyboard" title={t("settings.pipeline.kbLayout")}>
+                  <KaonaSelect
+                    value={settings.keyboard_layout || "qwerty"}
+                    onChange={(e) => handleUpdateSetting("keyboard_layout", e.target.value)}
+                    className="vk-select"
+                    aria-label={t("settings.pipeline.kbLayout")}
+                  >
+                    <option value="qwerty">QWERTY (International / US)</option>
+                    <option value="azerty">AZERTY (FR / BE)</option>
+                  </KaonaSelect>
+                </SetRow>
+                <SetRow id="pipeline" title={t("settings.pipeline.mode")}>
+                  <KaonaSelect
+                    value={settings.pipeline_mode || "hybrid_turbo"}
+                    onChange={(e) => handleUpdateSetting("pipeline_mode", e.target.value)}
+                    className="vk-select"
+                    aria-label={t("settings.pipeline.mode")}
+                  >
+                    <option value="hybrid_turbo">{t("set.pipe.hybrid_turbo")}</option>
+                    <option value="multimodal_audio">{t("set.pipe.multimodal_audio")}</option>
+                    <option value="local_offline">{t("set.pipe.local_offline")}</option>
+                  </KaonaSelect>
+                </SetRow>
+                <SetFold id="cleanup" title={t("settings.localDict.title")} note={t("settings.localDict.desc")}>
+                  <LocalDictationCard
+                    isDark={isDark}
+                    bgSubtle={bgSubtle}
+                    textPrimary={textPrimary}
+                    textSecondary={textSecondary}
+                    btnPrimary={btnPrimary}
+                    btnSecondary={btnSecondary}
+                    settings={settings}
+                    ollamaStatus={ollamaStatus}
+                    historyRevision={`${history.length}:${history[0]?.id ?? ""}`}
+                    learnedRevision={String(variantsTick)}
+                    onUpdateSetting={handleUpdateSetting}
+                    onUpdateSettings={handleUpdateSettings}
+                  />
+                </SetFold>
+              </div>
 
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${
-                          settings.start_minimized !== false ? calloutLumen : `${bgSubtle} ${textPrimary}`
-                        }`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.start_minimized !== false}
-                          onChange={(e) => handleUpdateSetting("start_minimized", e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint) shrink-0"
-                        />
-                        <span>
-                          {t("settings.startup.startMinimizedInSystemTray")}
-                        </span>
-                      </label>
-
-                      {/* Window behaviour, kept by the main process (electron/window-prefs.cjs) */}
-                      {windowPrefs && (
-                        <>
-                          <label
-                            className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${
-                              windowPrefs.closeToBackground ? calloutLumen : `${bgSubtle} ${textPrimary}`
-                            }`}
-                          >
-                            <KaonaToggleCheckbox
-                              checked={windowPrefs.closeToBackground}
-                              onChange={(e) => updateWindowPrefs({ closeToBackground: e.target.checked })}
-                              className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint) shrink-0"
-                            />
-                            <span>{t("settings.window.closeToBackground")}</span>
-                          </label>
-                          <label
-                            className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs select-none ${
-                              windowPrefs.trayAvailable ? "cursor-pointer" : "opacity-60 cursor-not-allowed"
-                            } ${windowPrefs.hideFromDockWhenMinimized && windowPrefs.trayAvailable ? calloutLumen : `${bgSubtle} ${textPrimary}`}`}
-                            title={windowPrefs.trayAvailable ? undefined : t("settings.window.noTray")}
-                          >
-                            <KaonaToggleCheckbox
-                              checked={windowPrefs.hideFromDockWhenMinimized && windowPrefs.trayAvailable}
-                              disabled={!windowPrefs.trayAvailable}
-                              onChange={(e) => updateWindowPrefs({ hideFromDockWhenMinimized: e.target.checked })}
-                              className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint) shrink-0"
-                            />
-                            <span>{t(IS_MAC ? "settings.window.hideDockMac" : "settings.window.hideTaskbar")}</span>
-                          </label>
-                        </>
-                      )}
-                    </div>
-                    {windowPrefs && (
-                      <p className={`text-note ${textSecondary}`}>
-                        {windowPrefs.trayAvailable
-                          ? t(IS_MAC ? "settings.window.trayHintMac" : "settings.window.trayHint")
-                          : t("settings.window.noTray")}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Application Language */}
-                  <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-                    <div className="flex items-start justify-between gap-3 flex-wrap">
-                      <div>
-                        <h3 className={`text-sm font-semibold ${textPrimary}`}>
-                          {t("settings.lang.title")}
-                        </h3>
-                        <p className={`text-xs mt-0.5 ${textSecondary}`}>
-                          {t("settings.lang.desc")}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setUiLanguage("auto")}
-                        className="k-liquid k-liquid--sm flex items-center gap-2 transition cursor-pointer" aria-pressed={uiLanguageSetting === "auto"}
-                      >
-                        <Globe className="w-3.5 h-3.5 shrink-0" />
-                        <span className="k-lab">
-                          {t("settings.lang.auto", {
-                            detected: getLanguageOption(detectedSystemLang).nativeName,
-                          })}
-                        </span>
-                        {uiLanguageSetting === "auto" && (
-                          <Check className={`w-3.5 h-3.5 ${isDark ? "text-(--kg-tint-ink)" : "text-[#6d28d9]"}`} />
-                        )}
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-3 min-[1700px]:grid-cols-5 auto-rows-fr gap-2">
-                      {UI_LANGUAGES.map((opt) => {
-                        const isSelected =
-                          uiLanguageSetting === opt.code ||
-                          (uiLanguageSetting === "auto" && lang === opt.code);
-                        const isExplicit = uiLanguageSetting === opt.code;
-                        return (
-                          <button
-                            key={opt.code}
-                            type="button"
-                            onClick={() => setUiLanguage(opt.code as UiLanguageSetting)}
-                            className={`px-3 py-2.5 min-h-[54px] rounded-xl border text-left flex items-center justify-between gap-2 transition cursor-pointer ${
-                              isExplicit
-                                ? isDark
-                                  ? "border-(--kg-tint)/65 bg-(--kg-tint)/15 text-[#f3f4f8]"
-                                  : "border-[#14151a] bg-[#14151a]/5 text-[#14151a]"
-                                : isSelected
-                                ? isDark
-                                  ? "border-[#68bdb0]/45 bg-[#68bdb0]/10 text-[#f3f4f8]"
-                                  : "border-[#68bdb0]/60 bg-[#68bdb0]/10 text-[#14151a]"
-                                : `${bgSubtle} ${textPrimary} ${bgHoverRow}`
-                            }`}
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="w-[30px] h-5 shrink-0 rounded-[4px] overflow-hidden ring-1 ring-current/20 flex">
-                                <LanguageFlag code={opt.code} className="w-full h-full block" />
-                              </span>
-                              <div className="min-w-0">
-                                <div className="text-xs font-semibold truncate">
-                                  {opt.nativeName}
-                                </div>
-                                <div className={`text-note truncate ${textMuted}`}>
-                                  {opt.englishName}
-                                </div>
-                              </div>
-                            </div>
-                            {isSelected && (
-                              <Check
-                                className={`w-3.5 h-3.5 shrink-0 ${
-                                  isExplicit ? "text-(--kg-tint-ink)" : "text-[#68bdb0]"
-                                }`}
-                              />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Interface Theme (Moved from top-right window bar) */}
-                  <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-                    <div>
-                      <h3 className={`text-sm font-semibold ${textPrimary}`}>
-                        {t("settings.theme.title")}
-                      </h3>
-                      <p className={`text-xs mt-0.5 ${textSecondary}`}>
-                        {t("settings.theme.desc")}
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                      {KAONA_THEMES.map((th) => {
-                        const active = kaonaTheme === th.id;
-                        return (
-                          <button
-                            key={th.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={(e) => {
-                              // The new theme opens in a circle from the card (themeRipple).
-                              if (th.id === kaonaTheme) return;
-                              kaonaThemeRipple(e.currentTarget, () => selectKaonaTheme(th.id), th.swatchBg);
-                            }}
-                            className="k-liquid k-opt cursor-pointer"
-                          >
-                            <span className="k-lab">
-                              <ThemePreview colors={th.preview} className="k-themeprev" />
-                              <span className="min-w-0 text-left">
-                                <span className="block text-xs font-medium">
-                                  {t(`theme.${th.i18nKey}.label` as TranslationKey)}
-                                </span>
-                                <span className={`block text-note ${textSecondary}`}>
-                                  {t(`theme.${th.i18nKey}.desc` as TranslationKey)}
-                                </span>
-                              </span>
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Accent colour: independent of the theme, drives the app tint everywhere. */}
-                    <div className="pt-3.5 border-t border-white/10 space-y-2.5">
-                      <div>
-                        <div className={`text-xs font-semibold ${textPrimary}`}>{t("settings.accent.title")}</div>
-                        <div className={`text-note ${textSecondary}`}>{t("settings.accent.desc")}</div>
-                      </div>
-                      <div className="k-accent-row" role="radiogroup" aria-label={t("settings.accent.title")}>
-                        {ACCENT_CHOICES.map((c) => (
-                          <button
-                            key={c.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={accentHex === c.hex}
-                            aria-label={t(c.labelKey)}
-                            title={t(c.labelKey)}
-                            className="k-accent-dot"
-                            style={c.hex ? ({ "--dot": c.hex } as React.CSSProperties) : undefined}
-                            onClick={() => {
-                              setAccentHex(c.hex);
-                              setAccentColor(c.hex);
-                            }}
-                          />
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Animated background: off until the user turns it on. */}
-                    <div
-                      className={`pt-3.5 border-t flex items-center justify-between gap-4 ${
-                        isDark ? "border-white/10" : "border-white/10"
-                      }`}
+              <div className="ku-card">
+                <SetSwitch
+                  id="live-typing"
+                  title={t("settings.options.liveCursorTyping")}
+                  note={t("settings.options.liveCursorTypingDesc")}
+                  checked={Boolean(settings.live_cursor_typing)}
+                  onChange={(on) => handleUpdateSetting("live_cursor_typing", on)}
+                />
+                <SetSwitch
+                  id="self-repair"
+                  title={t("settings.options.selfRepair")}
+                  checked={settings.resolve_backtracking !== false}
+                  onChange={(on) => handleUpdateSetting("resolve_backtracking", on)}
+                />
+                <SetSwitch
+                  id="intonation"
+                  title={t("settings.options.intonation")}
+                  checked={settings.detect_intonation !== false}
+                  onChange={(on) => handleUpdateSetting("detect_intonation", on)}
+                />
+                <SetSwitch
+                  id="tap"
+                  title={t("settings.options.tapToggle")}
+                  checked={settings.tap_ptt_to_toggle !== false}
+                  onChange={(on) => handleUpdateSetting("tap_ptt_to_toggle", on)}
+                />
+                <SetSwitch
+                  id="notepad"
+                  title={t("settings.options.floatingNotepad")}
+                  checked={settings.unfocused_floating_notepad !== false}
+                  onChange={(on) => handleUpdateSetting("unfocused_floating_notepad", on)}
+                />
+                <SetSwitch
+                  id="calls"
+                  title={t("ku.calls")}
+                  checked={settings.auto_detect_calls !== false}
+                  onChange={(on) => handleUpdateSetting("auto_detect_calls", on)}
+                />
+                <SetSwitch
+                  id="whisper"
+                  title={t("settings.options.whisperMode")}
+                  checked={Boolean(settings.whispering_mode)}
+                  onChange={(on) => handleUpdateSetting("whispering_mode", on)}
+                />
+                <SetSwitch
+                  id="duck"
+                  title={t("settings.options.autoDuck")}
+                  checked={Boolean(settings.auto_duck_audio)}
+                  onChange={(on) => handleUpdateSetting("auto_duck_audio", on)}
+                >
+                  {Boolean(settings.auto_duck_audio) && (
+                    <KaonaSelect
+                      value={String(settings.auto_duck_level ?? 0.15)}
+                      onChange={(e) => handleUpdateSetting("auto_duck_level", parseFloat(e.target.value))}
+                      className="vk-select vk-select--short"
+                      aria-label={t("settings.options.autoDuck")}
                     >
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-xl bg-(--kg-tint)/15 border border-(--kg-tint)/30 flex items-center justify-center text-(--kg-tint-ink) shrink-0">
-                          <Sparkles className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <div className={`text-xs font-semibold ${textPrimary}`}>
-                            {t("settings.animBg.title")}
-                          </div>
-                          <div className={`text-note ${textSecondary}`}>
-                            {t("settings.animBg.desc")}
-                          </div>
-                        </div>
-                      </div>
-                      <KaonaToggleCheckbox
-                        aria-label={t("settings.animBg.title")}
-                        checked={livingCoverOn}
-                        onChange={toggleLivingCover}
-                      />
-                    </div>
+                      <option value="0.15">15%</option>
+                      <option value="0.1">10%</option>
+                      <option value="0.25">25%</option>
+                      <option value="0">0%</option>
+                    </KaonaSelect>
+                  )}
+                </SetSwitch>
+                <SetSwitch
+                  id="studio-voice"
+                  title={t("ku.voiceFilter")}
+                  note={t("adv.suppressesFanHumKeyboardClicks")}
+                  checked={Boolean(settings.studio_voice_enabled)}
+                  onChange={(on) => handleUpdateSetting("studio_voice_enabled", on)}
+                />
+                {Boolean(settings.studio_voice_enabled) && (
+                  <StudioVoiceSettings {...advancedCard} />
+                )}
+              </div>
 
-                    {/* Interface Sounds (Kaona Kit 1.3.0, `KaonaSons.reglages`): the master switch, one switch per type, the dictation cues */}
-                    <div
-                      className={`pt-3.5 border-t flex items-start gap-3 ${
-                        isDark ? "border-white/10" : "border-white/10"
-                      }`}
-                    >
-                      <div className="w-8 h-8 rounded-xl bg-(--kg-tint)/15 border border-(--kg-tint)/30 flex items-center justify-center text-(--kg-tint-ink) shrink-0">
-                        {soundsEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-                      </div>
-                      <KaonaSoundSettings
-                        className={`kf-sound-settings flex-1 min-w-0 text-xs ${textPrimary}`}
-                        labels={{
-                          title: t("settings.sounds.title"),
-                          desc: t("settings.sounds.desc"),
-                          types: t("settings.sounds.types"),
-                          extras: t("settings.sounds.dictation"),
-                          groups: {
-                            hover: t("settings.sounds.group.hover"),
-                            click: t("settings.sounds.group.click"),
-                            toggles: t("settings.sounds.group.toggles"),
-                            notify: t("settings.sounds.group.notify"),
-                            feedback: t("settings.sounds.group.feedback"),
-                            windows: t("settings.sounds.group.windows"),
-                          },
-                        }}
-                        extras={KAONA_DICTATION_SOUNDS.map((g) => ({
-                          id: g.id,
-                          label: t(`settings.sounds.group.${g.id}` as Parameters<typeof t>[0]),
-                          son: g.sound,
-                          action: g.action,
-                        }))}
-                        langue={lang}
-                        onChange={(state) => setSoundsEnabled(!state.coupe)}
-                      />
-                    </div>
+              <SetTitle icon={Languages}>{t("ku.translation")}</SetTitle>
+              <div className="ku-card">
+                <SetRow id="translate-dictation" title={t("settings.options.translateDict")}>
+                  <KaonaSelect
+                    value={settings.translate_dictation_to || "off"}
+                    onChange={(e) => handleUpdateSetting("translate_dictation_to", e.target.value)}
+                    className="vk-select"
+                    aria-label={t("settings.options.translateDict")}
+                  >
+                    <option value="off">{t("settings.options.translateOff")}</option>
+                    <option value="en">EN · English</option>
+                    <option value="fr">FR · Français</option>
+                    <option value="es">ES · Español</option>
+                    <option value="de">DE · Deutsch</option>
+                    <option value="it">IT · Italiano</option>
+                    <option value="pt">PT · Português</option>
+                    <option value="ja">JA · 日本語</option>
+                  </KaonaSelect>
+                </SetRow>
+                <SetRow id="translate-meetings" title={t("settings.options.translateConf")}>
+                  <KaonaSelect
+                    value={settings.conference_live_translate_to || "en"}
+                    onChange={(e) => handleUpdateSetting("conference_live_translate_to", e.target.value)}
+                    className="vk-select"
+                    aria-label={t("settings.options.translateConf")}
+                  >
+                    <option value="off">{t("settings.options.translateOff")}</option>
+                    <option value="en">EN · English</option>
+                    <option value="fr">FR · Français</option>
+                    <option value="es">ES · Español</option>
+                    <option value="de">DE · Deutsch</option>
+                  </KaonaSelect>
+                </SetRow>
+                <SetSwitch
+                  id="translate-voice"
+                  title={t("settings.options.voiceTransCmds")}
+                  checked={settings.voice_translation_commands !== false}
+                  onChange={(on) => handleUpdateSetting("voice_translation_commands", on)}
+                />
+              </div>
 
-                    {/* Reduce Animations (`html.kaona-calm`) */}
-                    <div
-                      className={`pt-3.5 border-t flex items-center justify-between gap-4 ${
-                        isDark ? "border-white/10" : "border-white/10"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/15 flex items-center justify-center text-(--kg-tint-ink) shrink-0">
-                          <Moon className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <div className={`text-xs font-semibold ${textPrimary}`}>
-                            {t("settings.calm.title")}
-                          </div>
-                          <div className={`text-note ${textSecondary}`}>
-                            {t("settings.calm.desc")}
-                          </div>
-                        </div>
-                      </div>
-                      <KaonaToggleCheckbox
-                        aria-label={t("settings.calm.title")}
-                        data-testid="kaona-calm-toggle"
-                        checked={calmMode}
-                        onChange={toggleCalmMode}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Floating Pill & System Startup */}
-                  <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-                    <div className="flex items-center justify-between flex-wrap gap-2">
-                      <div>
-                        <h3 className={`text-sm font-semibold ${textPrimary}`}>
-                          {t("settings.pill.title")}
-                        </h3>
-                        <p className={`text-xs mt-0.5 ${textSecondary}`}>
-                          {t("settings.pill.desc")}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await apiFetch("/api/pill/reset-position", { method: "POST" }).catch(() => {});
-                          window.kaonaElectron?.resetPillPosition?.();
-                          setPillResetFlash(true);
-                          window.setTimeout(() => setPillResetFlash(false), 2500);
-                        }}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer transition ${btnSecondary}`}
-                      >
-                        <RotateCcw className="w-3.5 h-3.5 text-(--kg-tint-ink)" />
-                        <span className="k-lab">
-                          {pillResetFlash ? t("settings.pill.resetDone") : t("settings.pill.resetPos")}
-                        </span>
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.show_pill_in_dictation !== false && !settings.streamer_discreet_mode}
-                          disabled={Boolean(settings.streamer_discreet_mode)}
-                          onChange={(e) => handleUpdateSetting("show_pill_in_dictation", e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint)"
-                        />
-                        <span>{t("settings.pill.inDictation")}</span>
-                      </label>
-
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={
-                            Boolean(settings.show_pill_outside_dictation ?? settings.oled_auto_hide === false) &&
-                            !settings.streamer_discreet_mode
-                          }
-                          disabled={Boolean(settings.streamer_discreet_mode)}
-                          onChange={async (e) => {
-                            const showOutside = e.target.checked;
-                            setSettings((prev: any) => ({
-                              ...prev,
-                              show_pill_outside_dictation: showOutside,
-                              oled_auto_hide: !showOutside,
-                            }));
-                            await apiFetch("/api/settings", {
-                              method: "PUT",
-                              body: JSON.stringify({
-                                show_pill_outside_dictation: showOutside,
-                                oled_auto_hide: !showOutside,
-                              }),
-                            }).catch(() => {});
-                          }}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint)"
-                        />
-                        <span>{t("settings.pill.outsideDictation")}</span>
-                      </label>
-
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.show_pill_in_conference !== false && !settings.streamer_discreet_mode}
-                          disabled={Boolean(settings.streamer_discreet_mode)}
-                          onChange={(e) => handleUpdateSetting("show_pill_in_conference", e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint)"
-                        />
-                        <span>{t("settings.pill.inConference")}</span>
-                      </label>
-
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${
-                          settings.streamer_discreet_mode ? calloutLumen : `${bgSubtle} ${textPrimary}`
-                        }`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={Boolean(settings.streamer_discreet_mode)}
-                          onChange={(e) => handleUpdateSetting("streamer_discreet_mode", e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint)"
-                        />
-                        <span>{t("settings.pill.streamerMode")}</span>
-                      </label>
-
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={Boolean(settings.hide_pill_in_screen_capture)}
-                          onChange={(e) => {
-                            handleUpdateSetting("hide_pill_in_screen_capture", e.target.checked);
-                            window.kaonaElectron?.setPillCaptureProtection?.(e.target.checked);
-                          }}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint)"
-                        />
-                        <span>{t("settings.pill.hideCapture")}</span>
-                      </label>
-
-                      <label
-                        className={`sm:col-span-2 p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${
-                          settings.live_pill_streaming !== false ? calloutLumen : `${bgSubtle} ${textPrimary}`
-                        }`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.live_pill_streaming !== false}
-                          onChange={(e) => handleUpdateSetting("live_pill_streaming", e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint)"
-                        />
-                        <span>{t("set.livePreview")}</span>
-                      </label>
-
-                      <label
-                        className={`sm:col-span-2 p-3 rounded-xl border flex items-start gap-2.5 text-xs cursor-pointer select-none ${
-                          Boolean(settings.live_cursor_typing) ? calloutLumen : `${bgSubtle} ${textPrimary}`
-                        }`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={Boolean(settings.live_cursor_typing)}
-                          onChange={(e) => handleUpdateSetting("live_cursor_typing", e.target.checked)}
-                          className="w-4 h-4 mt-0.5 rounded cursor-pointer accent-(--kg-tint) shrink-0"
-                        />
-                        <div className="space-y-0.5">
-                          <div className="font-semibold">{t("settings.options.liveCursorTyping")}</div>
-                          <div className={`text-note leading-snug ${textSecondary}`}>
-                            {t("settings.options.liveCursorTypingDesc")}
-                          </div>
-                        </div>
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* Pill & Live Bubble Appearance Studio (Surface, 1-2 Accents, Glow, Position & Visible Elements) */}
+              {/* ─── The pill ─── */}
+              <SetTitle icon={AppWindow}>{t("settings.pill.title")}</SetTitle>
+              <div className="ku-card">
+                <SetSwitch
+                  id="pill-dictation"
+                  title={t("settings.pill.inDictation")}
+                  checked={settings.show_pill_in_dictation !== false && !settings.streamer_discreet_mode}
+                  disabled={Boolean(settings.streamer_discreet_mode)}
+                  onChange={(on) => handleUpdateSetting("show_pill_in_dictation", on)}
+                />
+                <SetSwitch
+                  id="pill-rest"
+                  title={t("settings.pill.outsideDictation")}
+                  checked={
+                    Boolean(settings.show_pill_outside_dictation ?? settings.oled_auto_hide === false) && !settings.streamer_discreet_mode
+                  }
+                  disabled={Boolean(settings.streamer_discreet_mode)}
+                  onChange={(on) => {
+                    const patch = { show_pill_outside_dictation: on, oled_auto_hide: !on };
+                    setSettings((prev: any) => ({ ...prev, ...patch }));
+                    apiFetch("/api/settings", { method: "PUT", body: JSON.stringify(patch) }).catch(() => {});
+                  }}
+                />
+                <SetSwitch
+                  id="pill-meeting"
+                  title={t("settings.pill.inConference")}
+                  checked={settings.show_pill_in_conference !== false && !settings.streamer_discreet_mode}
+                  disabled={Boolean(settings.streamer_discreet_mode)}
+                  onChange={(on) => handleUpdateSetting("show_pill_in_conference", on)}
+                />
+                <SetSwitch
+                  id="pill-words"
+                  title={t("set.livePreview")}
+                  checked={settings.live_pill_streaming !== false}
+                  onChange={(on) => handleUpdateSetting("live_pill_streaming", on)}
+                />
+                <SetSwitch
+                  id="pill-discreet"
+                  title={t("settings.pill.streamerMode")}
+                  checked={Boolean(settings.streamer_discreet_mode)}
+                  onChange={(on) => handleUpdateSetting("streamer_discreet_mode", on)}
+                />
+                <SetSwitch
+                  id="pill-capture"
+                  title={t("ku.hideCapture")}
+                  checked={Boolean(settings.hide_pill_in_screen_capture)}
+                  onChange={(on) => {
+                    handleUpdateSetting("hide_pill_in_screen_capture", on);
+                    window.kaonaElectron?.setPillCaptureProtection?.(on);
+                  }}
+                />
+                <SetRow id="pill-position" title={t("settings.pill.resetPos")} note={t("settings.pill.desc")}>
+                  <button
+                    type="button"
+                    className="ku-btn"
+                    onClick={async () => {
+                      await apiFetch("/api/pill/reset-position", { method: "POST" }).catch(() => {});
+                      window.kaonaElectron?.resetPillPosition?.();
+                      setPillResetFlash(true);
+                      window.setTimeout(() => setPillResetFlash(false), 2500);
+                    }}
+                  >
+                    <RotateCcw />
+                    <span>{pillResetFlash ? t("settings.pill.resetDone") : t("settings.pill.resetPos")}</span>
+                  </button>
+                </SetRow>
+                <SetFold id="pill-look" title={t("ps.title")} note={t("ps.hint")}>
                   <PillAppearanceStudioCard
                     settings={settings}
                     isDark={isDark}
-                    bgCard={bgCard}
                     bgSubtle={bgSubtle}
                     bgHoverRow={bgHoverRow}
                     textPrimary={textPrimary}
@@ -6447,456 +3988,117 @@ export const Dashboard: React.FC = () => {
                       }).catch(() => {});
                     }}
                   />
+                </SetFold>
+              </div>
 
-                  {/* User Display Name & Non-Blocking Onboarding Guide Replay */}
-                  <div className={`p-5 rounded-2xl border flex items-center justify-between gap-4 flex-wrap ${bgCard}`}>
-                    <div className="flex-1 min-w-[220px] space-y-1.5">
-                      <label className={`block text-xs font-semibold ${textPrimary}`}>
-                        {t("set.displayName")}
-                      </label>
-                      <input
-                        type="text"
-                        value={settings.user_display_name || ""}
-                        onChange={(e) => handleUpdateSetting("user_display_name", e.target.value)}
-                        placeholder={t("set.displayNamePlaceholder")}
-                        className={`w-full max-w-xs px-3 py-2 rounded-xl border text-xs focus:outline-none ${bgSubtle} ${textPrimary}`}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setOnboardingOpen(true)}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${btnSecondary}`}
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-(--kg-tint-ink)" />
-                      <span className="k-lab">{t("set.replayGuide")}</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* ─── SECTION 2: AUDIO & DICTATION ─── */}
-              {settingsSection === "audio" && (
-                <div className="space-y-4">
-                  {/* Microphone & Local Model */}
-                  <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-                    <div className="flex items-center justify-between flex-wrap gap-2">
-                      <div>
-                        <h3 className={`text-sm font-semibold ${textPrimary}`}>
-                          {t("settings.audio.title")}
-                        </h3>
-                        <p className={`text-xs mt-0.5 ${textSecondary}`}>
-                          {t("settings.audio.desc")}
-                        </p>
-                      </div>
+              {/* ─── Voice commands, sounds, models ─── */}
+              <div className="ku-card">
+                <SetFold
+                  id="voice-commands"
+                  title={t("settings.vc.title")}
+                  note={t("settings.vc.activeCount", {
+                    enabled: voiceCommandsCatalog.filter((c) => c.enabled !== false).length,
+                    total: voiceCommandsCatalog.length || 26,
+                  })}
+                >
+                  <div className="vk-body">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <p className={`text-note ${textSecondary}`}>{t("settings.vc.desc")}</p>
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={async () => {
-                          await apiFetch("/api/audio/reopen", { method: "POST" }).catch(() => {});
-                          refreshAudioDevices();
-                        }}
-                        className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${btnSecondary}`}
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span className="k-lab">{t("settings.audio.refresh")}</span>
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-                      <div className="md:col-span-7">
-                        <label className={`block text-note font-medium mb-1 ${textSecondary}`}>
-                          {t("settings.audio.micLabel")}
-                        </label>
-                        <KaonaSelect
-                          value={settings.preferred_mic_substring || "auto"}
-                          onChange={(e) => handleUpdateSetting("preferred_mic_substring", e.target.value)}
-                          className={`w-full px-3 py-2.5 rounded-xl border text-xs font-medium focus:outline-none ${bgSubtle} ${textPrimary}`}
-                        >
-                          <option value="auto">{t("settings.audio.micAuto")}</option>
-                          {(audioData?.devices || []).map((dev: any) => (
-                            <option key={dev.index} value={dev.name}>
-                              {dev.name} ({dev.default_samplerate} Hz)
-                            </option>
-                          ))}
-                        </KaonaSelect>
-                      </div>
-
-                      <div className={`md:col-span-5 p-3 rounded-xl border space-y-1 text-xs ${bgSubtle}`}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={textSecondary}>{t("settings.audio.activeDevice")}</span>
-                          <span className={`font-mono font-semibold truncate max-w-[180px] ${textPrimary}`}>
-                            {audioData?.status?.active_device?.name || "Auto"}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={textSecondary}>{t("settings.audio.stream")}</span>
-                          <span className="text-[#68bdb0] font-semibold">
-                            {t("settings.audio.streamReady")} (
-                            {mmInfo?.sample_rate_hz ? `${mmInfo.sample_rate_hz} Hz` : "48000 Hz"})
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div
-                      className={`grid grid-cols-1 md:grid-cols-12 gap-3 items-center pt-3 border-t ${
-                        isDark ? "border-white/10" : "border-white/10"
-                      }`}
-                    >
-                      <div className="md:col-span-7">
-                        <label className={`block text-note font-medium mb-1 ${textSecondary}`}>
-                          {t("settings.audio.modelLabel")}
-                        </label>
-                        <KaonaSelect
-                          value={settings.whisper_model || "large-v3-turbo"}
-                          onChange={(e) => handleUpdateSetting("whisper_model", e.target.value)}
-                          className={`w-full px-3 py-2 rounded-xl border text-xs font-medium focus:outline-none ${bgSubtle} ${textPrimary}`}
-                        >
-                          <option value="large-v3-turbo">
-                            {osText(
-                              "Large-v3-Turbo (CUDA GPU) / Small Int8 (CPU)",
-                              "Large-v3-Turbo (Apple Silicon MLX)",
-                              "Large-v3-Turbo (CUDA GPU) / Small Int8 (CPU)"
-                            )}
-                          </option>
-                          <option value="small">Small Int8 (~460 MB • CPU/GPU)</option>
-                          <option value="base">Base Int8 (~145 MB • CPU)</option>
-                        </KaonaSelect>
-                      </div>
-
-                      <div
-                        className={`md:col-span-5 p-3 rounded-xl border flex items-center justify-between gap-2 text-xs ${bgSubtle}`}
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-[#68bdb0]">
-                            {!whisperStatus?.loaded
-                              ? t("wh.idle")
-                              : /cpu/i.test(whisperStatus.device || "")
-                                ? t("wh.cpu")
-                                : t("wh.gpu")}
-                          </div>
-                          <div className={`text-note font-mono truncate ${textSecondary}`}>
-                            {whisperStatus?.model_name || "large-v3-turbo"}
-                          </div>
-                        </div>
-                        {whisperStatus?.loaded ? (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await apiFetch("/api/whisper/unload", { method: "POST" });
-                              loadCore();
-                            }}
-                            className={`px-2.5 py-1.5 rounded-xl text-note cursor-pointer shrink-0 ${btnSecondary}`}
-                          >
-                            <span className="k-lab">{t("settings.audio.unload")}</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await apiFetch("/api/whisper/preload", { method: "POST" });
-                              loadCore();
-                            }}
-                            className={`px-2.5 py-1.5 rounded-xl text-note cursor-pointer shrink-0 ${btnPrimary}`}
-                          >
-                            <span className="k-lab">{t("settings.audio.preload")}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Languages, Keyboard & Pipeline */}
-                  <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-                    <h3 className={`text-sm font-semibold ${textPrimary}`}>
-                      {t("settings.pipeline.title")}
-                    </h3>
-                    <div className="grid grid-cols-1 min-[1360px]:grid-cols-3 gap-3">
-                      <div>
-                        <label className={`block text-note font-medium mb-1 ${textSecondary}`}>
-                          {t("settings.pipeline.dictLang")}
-                        </label>
-                        <KaonaSelect
-                          value={settings.whisper_language || "auto"}
-                          onChange={(e) => handleUpdateSetting("whisper_language", e.target.value)}
-                          className={`w-full px-3 py-2 rounded-xl border text-xs ${bgSubtle} ${textPrimary}`}
-                        >
-                          <option value="auto">{t("set.langAuto")}</option>
-                          <option value="fr+en">FR+EN · Français + English</option>
-                          <option value="en">EN · English</option>
-                          <option value="fr">FR · Français</option>
-                          <option value="es">ES · Español</option>
-                          <option value="de">DE · Deutsch</option>
-                          <option value="it">IT · Italiano</option>
-                          <option value="pt">PT · Português</option>
-                          <option value="nl">NL · Nederlands</option>
-                          <option value="pl">PL · Polski</option>
-                          <option value="tr">TR · Türkçe</option>
-                          <option value="ru">RU · Русский</option>
-                          <option value="ar">AR · العربية</option>
-                          <option value="sv">SV · Svenska</option>
-                          <option value="ja">JA · 日本語</option>
-                          <option value="ko">KO · 한국어</option>
-                          <option value="zh">ZH · 中文</option>
-                        </KaonaSelect>
-                      </div>
-
-                      <div>
-                        <label className={`block text-note font-medium mb-1 ${textSecondary}`}>
-                          {t("settings.pipeline.kbLayout")}
-                        </label>
-                        <KaonaSelect
-                          value={settings.keyboard_layout || "qwerty"}
-                          onChange={(e) => handleUpdateSetting("keyboard_layout", e.target.value)}
-                          className={`w-full px-3 py-2 rounded-xl border text-xs ${bgSubtle} ${textPrimary}`}
-                        >
-                          <option value="qwerty">QWERTY (International / US)</option>
-                          <option value="azerty">AZERTY (FR / BE)</option>
-                        </KaonaSelect>
-                      </div>
-
-                      <div>
-                        <label className={`block text-note font-medium mb-1 ${textSecondary}`}>
-                          {t("settings.pipeline.mode")}
-                        </label>
-                        <KaonaSelect
-                          value={settings.pipeline_mode || "hybrid_turbo"}
-                          onChange={(e) => handleUpdateSetting("pipeline_mode", e.target.value)}
-                          className={`w-full px-3 py-2 rounded-xl border text-xs ${bgSubtle} ${textPrimary}`}
-                        >
-                          <option value="hybrid_turbo">{t("set.pipe.hybrid_turbo")}</option>
-                          <option value="multimodal_audio">{t("set.pipe.multimodal_audio")}</option>
-                          <option value="local_offline">{t("set.pipe.local_offline")}</option>
-                        </KaonaSelect>
-                      </div>
-                    </div>
-                  </div>
-
-                  <LocalDictationCard
-                    isDark={isDark}
-                    bgCard={bgCard}
-                    bgSubtle={bgSubtle}
-                    textPrimary={textPrimary}
-                    textSecondary={textSecondary}
-                    btnPrimary={btnPrimary}
-                    btnSecondary={btnSecondary}
-                    settings={settings}
-                    ollamaStatus={ollamaStatus}
-                    historyRevision={`${history.length}:${history[0]?.id ?? ""}`}
-                    learnedRevision={String(variantsTick)}
-                    onUpdateSetting={handleUpdateSetting}
-                    onUpdateSettings={handleUpdateSettings}
-                  />
-
-                  {/* Voice Options & Live Translation */}
-                  <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-                    <h3 className={`text-sm font-semibold ${textPrimary}`}>
-                      {t("settings.options.title")}
-                    </h3>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <label
-                        className={`sm:col-span-2 p-3 rounded-xl border flex items-start gap-2.5 text-xs cursor-pointer select-none ${
-                          Boolean(settings.live_cursor_typing) ? calloutLumen : `${bgSubtle} ${textPrimary}`
-                        }`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={Boolean(settings.live_cursor_typing)}
-                          onChange={(e) => handleUpdateSetting("live_cursor_typing", e.target.checked)}
-                          className="w-4 h-4 mt-0.5 rounded cursor-pointer accent-(--kg-tint) shrink-0"
-                        />
-                        <div className="space-y-0.5">
-                          <div className="font-semibold">{t("settings.options.liveCursorTyping")}</div>
-                          <div className={`text-note leading-snug ${textSecondary}`}>
-                            {t("settings.options.liveCursorTypingDesc")}
-                          </div>
-                        </div>
-                      </label>
-
-                      <label
-                        className={`sm:col-span-2 p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.resolve_backtracking !== false}
-                          onChange={(e) => handleUpdateSetting("resolve_backtracking", e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint) shrink-0"
-                        />
-                        <span className="font-medium">{t("settings.options.selfRepair")}</span>
-                      </label>
-
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.detect_intonation !== false}
-                          onChange={(e) => handleUpdateSetting("detect_intonation", e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint)"
-                        />
-                        <span>{t("settings.options.intonation")}</span>
-                      </label>
-
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.tap_ptt_to_toggle !== false}
-                          onChange={(e) => handleUpdateSetting("tap_ptt_to_toggle", e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint)"
-                        />
-                        <span>{t("settings.options.tapToggle")}</span>
-                      </label>
-
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.unfocused_floating_notepad !== false}
-                          onChange={(e) =>
-                            handleUpdateSetting("unfocused_floating_notepad", e.target.checked)
-                          }
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint)"
-                        />
-                        <span>{t("settings.options.floatingNotepad")}</span>
-                      </label>
-
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.auto_detect_calls !== false}
-                          onChange={(e) => handleUpdateSetting("auto_detect_calls", e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint)"
-                        />
-                        <span>{t("settings.options.autoDetectCalls")}</span>
-                      </label>
-
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${
-                          settings.whispering_mode ? calloutLumen : `${bgSubtle} ${textPrimary}`
-                        }`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={Boolean(settings.whispering_mode)}
-                          onChange={(e) => handleUpdateSetting("whispering_mode", e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint)"
-                        />
-                        <span>{t("settings.options.whisperMode")}</span>
-                      </label>
-
-                      <div
-                        className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs ${
-                          settings.auto_duck_audio ? calloutLumen : `${bgSubtle} ${textPrimary}`
-                        }`}
-                      >
-                        <label className="flex items-center gap-2.5 cursor-pointer select-none min-w-0">
-                          <KaonaToggleCheckbox
-                            checked={Boolean(settings.auto_duck_audio)}
-                            onChange={(e) => handleUpdateSetting("auto_duck_audio", e.target.checked)}
-                            className="w-4 h-4 rounded cursor-pointer shrink-0 accent-(--kg-tint)"
-                          />
-                          <span>{t("settings.options.autoDuck")}</span>
-                        </label>
-                        {Boolean(settings.auto_duck_audio) && (
-                          <KaonaSelect
-                            value={String(settings.auto_duck_level ?? 0.15)}
-                            onChange={(e) =>
-                              handleUpdateSetting("auto_duck_level", parseFloat(e.target.value))
-                            }
-                            className={`px-2 py-1 rounded-lg border text-note shrink-0 ${bgCard} ${textPrimary}`}
-                          >
-                            <option value="0.15">15%</option>
-                            <option value="0.1">10%</option>
-                            <option value="0.25">25%</option>
-                            <option value="0">0%</option>
-                          </KaonaSelect>
-                        )}
-                      </div>
-                    </div>
-
-                    <div
-                      className={`pt-3 border-t grid grid-cols-1 sm:grid-cols-3 gap-3 items-end ${
-                        isDark ? "border-white/10" : "border-white/10"
-                      }`}
-                    >
-                      <div>
-                        <label className={`block text-note font-medium mb-1 ${textSecondary}`}>
-                          {t("settings.options.translateDict")}
-                        </label>
-                        <KaonaSelect
-                          value={settings.translate_dictation_to || "off"}
-                          onChange={(e) => handleUpdateSetting("translate_dictation_to", e.target.value)}
-                          className={`w-full px-3 py-2 rounded-xl border text-xs ${bgSubtle} ${textPrimary}`}
-                        >
-                          <option value="off">{t("settings.options.translateOff")}</option>
-                          <option value="en">EN · English</option>
-                          <option value="fr">FR · Français</option>
-                          <option value="es">ES · Español</option>
-                          <option value="de">DE · Deutsch</option>
-                          <option value="it">IT · Italiano</option>
-                          <option value="pt">PT · Português</option>
-                          <option value="ja">JA · 日本語</option>
-                        </KaonaSelect>
-                      </div>
-
-                      <div>
-                        <label className={`block text-note font-medium mb-1 ${textSecondary}`}>
-                          {t("settings.options.translateConf")}
-                        </label>
-                        <KaonaSelect
-                          value={settings.conference_live_translate_to || "en"}
-                          onChange={(e) =>
-                            handleUpdateSetting("conference_live_translate_to", e.target.value)
-                          }
-                          className={`w-full px-3 py-2 rounded-xl border text-xs ${bgSubtle} ${textPrimary}`}
-                        >
-                          <option value="off">{t("settings.options.translateOff")}</option>
-                          <option value="en">EN · English</option>
-                          <option value="fr">FR · Français</option>
-                          <option value="es">ES · Español</option>
-                          <option value="de">DE · Deutsch</option>
-                        </KaonaSelect>
-                      </div>
-
-                      <label
-                        className={`p-2.5 rounded-xl border flex items-center gap-2 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.voice_translation_commands !== false}
-                          onChange={(e) =>
-                            handleUpdateSetting("voice_translation_commands", e.target.checked)
-                          }
-                          className="w-4 h-4 rounded cursor-pointer shrink-0 accent-(--kg-tint)"
-                        />
-                        <span>{t("settings.options.voiceTransCmds")}</span>
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* GPU VRAM Governor & Kaolu Suite Local Bridge */}
-                  <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-                    <div className="flex items-center justify-between flex-wrap gap-2">
-                      <div>
-                        <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-                          <Cpu className="w-4 h-4 text-(--kg-tint-ink)" />
-                          <span>{t("settings.vram.title")}</span>
-                        </h3>
-                        <p className={`text-xs mt-0.5 ${textSecondary}`}>
-                          {t("settings.vram.desc")}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await apiFetch("/api/suite/vram/release", { method: "POST" }).catch(() => {});
-                          setVramFreedFlash(true);
-                          window.setTimeout(() => setVramFreedFlash(false), 2000);
-                          loadCore();
-                        }}
+                        onClick={() => handleToggleAllVoiceCommands(true)}
                         className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${btnSecondary}`}
                       >
-                        <span className="k-lab">{vramFreedFlash ? t("settings.vram.freed") : t("settings.vram.freeNow")}</span>
+                        <span className="k-lab">{t("settings.vc.enableAll")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleAllVoiceCommands(false)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${btnSecondary}`}
+                      >
+                        <span className="k-lab">{t("settings.vc.disableAll")}</span>
                       </button>
                     </div>
+                  </div>
+                  <div className="space-y-3.5">
+                    {(["punctuation", "formatting", "ai_modes", "quick_actions"] as const).map((cat) => {
+                      const groupCmds = voiceCommandsCatalog.filter((c) => c.category === cat);
+                      if (groupCmds.length === 0) return null;
+                      return (
+                        <div key={cat} className={`p-3.5 rounded-2xl border space-y-2.5 ${bgSubtle}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-xs font-semibold ${textPrimary}`}>
+                              {t(`settings.vc.cat.${cat}` as TranslationKey)}
+                            </span>
+                            <div className="flex items-center gap-2 text-note">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleAllVoiceCommands(true, cat)}
+                                className="text-[#9fd9cf] hover:underline cursor-pointer"
+                              >
+                                {t("settings.vc.enableCat")}
+                              </button>
+                              <span className={textMuted}>•</span>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleAllVoiceCommands(false, cat)}
+                                className={`${textMuted} hover:underline cursor-pointer`}
+                              >
+                                {t("settings.vc.disableCat")}
+                              </button>
+                            </div>
+                          </div>
 
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {groupCmds.map((cmd) => {
+                              const isOn = cmd.enabled !== false;
+                              return (
+                                <label
+                                  key={cmd.id}
+                                  className={`p-2.5 rounded-xl border flex items-start justify-between gap-2.5 cursor-pointer select-none transition ${
+                                    isOn
+                                      ? `${bgCard} border-white/15`
+                                      : "bg-white/15 border-white/5 opacity-60"
+                                  }`}
+                                >
+                                  <div className="flex items-start gap-2 min-w-0">
+                                    <KaonaToggleCheckbox
+                                      checked={isOn}
+                                      onChange={(e) =>
+                                        handleToggleVoiceCommand(cmd.id, e.target.checked)
+                                      }
+                                      className="w-4 h-4 mt-0.5 rounded cursor-pointer shrink-0 accent-(--kg-tint)"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className={`text-xs font-semibold ${textPrimary}`}>
+                                        {voiceCommandName(cmd, t)}
+                                      </div>
+                                      <div className={`text-note mt-0.5 ${textSecondary}`}>
+                                        {Array.isArray(cmd.triggers) ? cmd.triggers.join(" • ") : ""}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`k-note shrink-0 ${isOn ? "k-note--ok" : "k-note--off"}`}
+                                  >
+                                    {isOn ? "ON" : "OFF"}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  </div>
+                </SetFold>
+                <SetFold id="models" title={t("adv.hardwareProfileLocalFasterWhisper")} note={t("adv.automaticGpuCpuCalibrationAnd")}>
+                  <HardwareModelsSettings {...advancedCard} />
+                </SetFold>
+                <SetFold id="memory" title={t("settings.vram.title")} note={t("settings.vram.desc")}>
+                  <div className="vk-body">
                     {suiteBridgeStatus?.gpu?.available && (
                       <div className={`p-3 rounded-xl border space-y-2 text-xs ${bgSubtle}`}>
                         <div className="flex items-center justify-between flex-wrap gap-2">
@@ -6928,105 +4130,105 @@ export const Dashboard: React.FC = () => {
                         </div>
                       </div>
                     )}
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.vram_saver_mode !== false}
-                          onChange={(e) => handleUpdateSetting("vram_saver_mode", e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint) shrink-0"
-                        />
-                        <span>{t("settings.vram.saverMode")}</span>
-                      </label>
-
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.vram_auto_yield_pressure !== false}
-                          onChange={(e) =>
-                            handleUpdateSetting("vram_auto_yield_pressure", e.target.checked)
-                          }
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint) shrink-0"
-                        />
-                        <span>{t("settings.vram.autoYield")}</span>
-                      </label>
-
-                      <div>
-                        <label className={`block text-note font-medium mb-1 ${textSecondary}`}>
-                          {t("settings.vram.idleLabel")}
-                        </label>
+                    <div>
+                      <SetSwitch
+                        id="vram-saver"
+                        title={t("settings.vram.saverMode")}
+                        checked={settings.vram_saver_mode !== false}
+                        onChange={(on) => handleUpdateSetting("vram_saver_mode", on)}
+                      />
+                      <SetSwitch
+                        id="vram-yield"
+                        title={t("settings.vram.autoYield")}
+                        checked={settings.vram_auto_yield_pressure !== false}
+                        onChange={(on) => handleUpdateSetting("vram_auto_yield_pressure", on)}
+                      />
+                      <SetRow id="vram-idle" title={t("settings.vram.idleLabel")}>
                         <KaonaSelect
                           value={String(settings.vram_idle_unload_minutes ?? 0)}
-                          onChange={(e) =>
-                            handleUpdateSetting("vram_idle_unload_minutes", Number(e.target.value))
-                          }
-                          className={`w-full px-3 py-2.5 rounded-xl border text-xs ${bgSubtle} ${textPrimary}`}
+                          onChange={(e) => handleUpdateSetting("vram_idle_unload_minutes", Number(e.target.value))}
+                          className="vk-select"
+                          aria-label={t("settings.vram.idleLabel")}
                         >
                           <option value="0">{t("settings.vram.idleNever")}</option>
                           <option value="5">{t("settings.vram.idleMin", { min: 5 })}</option>
                           <option value="10">{t("settings.vram.idleMin", { min: 10 })}</option>
                           <option value="20">{t("settings.vram.idleMin", { min: 20 })}</option>
                         </KaonaSelect>
-                      </div>
-
-                      <label
-                        className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none self-end ${bgSubtle} ${textPrimary}`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={settings.suite_bridge_enabled !== false}
-                          onChange={(e) =>
-                            handleUpdateSetting("suite_bridge_enabled", e.target.checked)
-                          }
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint) shrink-0"
-                        />
-                        <span>{t("settings.vram.suiteBridge")}</span>
-                      </label>
+                        <button
+                          type="button"
+                          className="ku-btn"
+                          onClick={async () => {
+                            await apiFetch("/api/suite/vram/release", { method: "POST" }).catch(() => {});
+                            setVramFreedFlash(true);
+                            window.setTimeout(() => setVramFreedFlash(false), 2000);
+                            loadCore();
+                          }}
+                        >
+                          {vramFreedFlash ? t("settings.vram.freed") : t("settings.vram.freeNow")}
+                        </button>
+                      </SetRow>
+                      <SetSwitch
+                        id="suite-bridge"
+                        title={t("settings.vram.suiteBridge")}
+                        checked={settings.suite_bridge_enabled !== false}
+                        onChange={(on) => handleUpdateSetting("suite_bridge_enabled", on)}
+                      />
                     </div>
                   </div>
-
-                  {/* Neural Studio Voice Filter (GTCRN) & Opus Audio Compression / Disk Retention */}
-                  <StudioVoiceAndStorageCards
-                    isDark={isDark}
-                    bgCard={bgCard}
-                    bgSubtle={bgSubtle}
-                    textPrimary={textPrimary}
-                    textSecondary={textSecondary}
-                    btnPrimary={btnPrimary}
-                    btnSecondary={btnSecondary}
-                    settings={settings}
-                    onUpdateSetting={handleUpdateSetting}
-                  />
-
-                  {/* Hardware-Aware Local Whisper Models & Neural CPU Speaker Diarization (WeSpeaker ONNX) */}
-                  <HardwareModelsAndDiarizationCards
-                    isDark={isDark}
-                    bgCard={bgCard}
-                    bgSubtle={bgSubtle}
-                    textPrimary={textPrimary}
-                    textSecondary={textSecondary}
-                    btnPrimary={btnPrimary}
-                    btnSecondary={btnSecondary}
-                    settings={settings}
-                    onUpdateSetting={handleUpdateSetting}
+                </SetFold>
+                <SetFold id="kept-audio" title={t("adv.opusAudioCompressionDiskRetention")} note={t("adv.automaticallyCompressesDictationsMeeting")}>
+                  <AudioStorageSettings {...advancedCard} />
+                </SetFold>
+              </div>
+              <div className="ku-card">
+                <div className="vk-sounds">
+                  <KaonaSoundSettings
+                    className={`kf-sound-settings text-xs ${textPrimary}`}
+                    labels={{
+                      title: t("settings.sounds.title"),
+                      desc: t("settings.sounds.desc"),
+                      types: t("settings.sounds.types"),
+                      extras: t("settings.sounds.dictation"),
+                      groups: {
+                        hover: t("settings.sounds.group.hover"),
+                        click: t("settings.sounds.group.click"),
+                        toggles: t("settings.sounds.group.toggles"),
+                        notify: t("settings.sounds.group.notify"),
+                        feedback: t("settings.sounds.group.feedback"),
+                        windows: t("settings.sounds.group.windows"),
+                      },
+                    }}
+                    extras={KAONA_DICTATION_SOUNDS.map((g) => ({
+                      id: g.id,
+                      label: t(`settings.sounds.group.${g.id}` as Parameters<typeof t>[0]),
+                      son: g.sound,
+                      action: g.action,
+                    }))}
+                    langue={lang}
+                    onChange={(state) => setSoundsEnabled(!state.coupe)}
                   />
                 </div>
-              )}
+              </div>
 
-              {/* ─── SECTION 3: SHORTCUTS ─── */}
-              {settingsSection === "shortcuts" && (
-                <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div>
-                      <h3 className={`text-sm font-semibold ${textPrimary}`}>
-                        {t("settings.shortcuts.title")}
-                      </h3>
-                      <p className={`text-xs mt-0.5 ${textSecondary}`}>
-                        {t("settings.shortcuts.desc")}
-                      </p>
-                    </div>
+              {/* ─── 4. General ─── */}
+              <SetTitle icon={SlidersHorizontal}>{t("ku.general")}</SetTitle>
+              <div className="ku-card" data-setting="account">
+                <KaonaIdCard textPrimary={textPrimary} textSecondary={textSecondary} textMuted={textMuted} />
+              </div>
+              {IS_MAC ? (
+                <div className="ku-card" data-setting="permissions">
+                  <MacPermissionsCard textPrimary={textPrimary} textSecondary={textSecondary} btnSecondary={btnSecondary} />
+                </div>
+              ) : IS_LINUX ? (
+                <div className="ku-card" data-setting="permissions">
+                  <LinuxPermissionsCard bgSubtle={bgSubtle} textPrimary={textPrimary} textSecondary={textSecondary} btnSecondary={btnSecondary} />
+                </div>
+              ) : null}
+              <div className="ku-card">
+                <SetFold id="shortcuts" title={t("settings.shortcuts.title")} note={t("settings.shortcuts.desc")}>
+                  <div className="vk-body">
+                  <div className="flex justify-end">
                     <button
                       type="button"
                       onClick={async () => {
@@ -7042,7 +4244,6 @@ export const Dashboard: React.FC = () => {
                       <span className="k-lab">{t("settings.shortcuts.reset")}</span>
                     </button>
                   </div>
-
                   <div className="divide-y divide-white/[0.06]">
                     {[
                       "shortcut_ptt",
@@ -7156,234 +4357,42 @@ export const Dashboard: React.FC = () => {
                     })}
                   </div>
                   <AppShortcutsList />
-                </div>
-              )}
-
-              {/* ─── SECTION 4: VOICE COMMANDS ─── */}
-              {settingsSection === "voice_commands" && (
-                <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className={`text-sm font-semibold ${textPrimary}`}>
-                          {t("settings.vc.title")}
-                        </h3>
-                        <span className="k-note">
-                          {t("settings.vc.activeCount", {
-                            enabled: voiceCommandsCatalog.filter((c) => c.enabled !== false).length,
-                            total: voiceCommandsCatalog.length || 26,
-                          })}
-                        </span>
-                      </div>
-                      <p className={`text-xs mt-0.5 ${textSecondary}`}>{t("settings.vc.desc")}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleAllVoiceCommands(true)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${btnSecondary}`}
-                      >
-                        <span className="k-lab">{t("settings.vc.enableAll")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleAllVoiceCommands(false)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${btnSecondary}`}
-                      >
-                        <span className="k-lab">{t("settings.vc.disableAll")}</span>
-                      </button>
-                    </div>
                   </div>
-
-                  <div className="space-y-3.5">
-                    {(["punctuation", "formatting", "ai_modes", "quick_actions"] as const).map((cat) => {
-                      const groupCmds = voiceCommandsCatalog.filter((c) => c.category === cat);
-                      if (groupCmds.length === 0) return null;
-                      return (
-                        <div key={cat} className={`p-3.5 rounded-2xl border space-y-2.5 ${bgSubtle}`}>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className={`text-xs font-semibold ${textPrimary}`}>
-                              {t(`settings.vc.cat.${cat}` as TranslationKey)}
-                            </span>
-                            <div className="flex items-center gap-2 text-note">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleAllVoiceCommands(true, cat)}
-                                className="text-[#9fd9cf] hover:underline cursor-pointer"
-                              >
-                                {t("settings.vc.enableCat")}
-                              </button>
-                              <span className={textMuted}>•</span>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleAllVoiceCommands(false, cat)}
-                                className={`${textMuted} hover:underline cursor-pointer`}
-                              >
-                                {t("settings.vc.disableCat")}
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {groupCmds.map((cmd) => {
-                              const isOn = cmd.enabled !== false;
-                              return (
-                                <label
-                                  key={cmd.id}
-                                  className={`p-2.5 rounded-xl border flex items-start justify-between gap-2.5 cursor-pointer select-none transition ${
-                                    isOn
-                                      ? `${bgCard} border-white/15`
-                                      : "bg-white/15 border-white/5 opacity-60"
-                                  }`}
-                                >
-                                  <div className="flex items-start gap-2 min-w-0">
-                                    <KaonaToggleCheckbox
-                                      checked={isOn}
-                                      onChange={(e) =>
-                                        handleToggleVoiceCommand(cmd.id, e.target.checked)
-                                      }
-                                      className="w-4 h-4 mt-0.5 rounded cursor-pointer shrink-0 accent-(--kg-tint)"
-                                    />
-                                    <div className="min-w-0">
-                                      <div className={`text-xs font-semibold ${textPrimary}`}>
-                                        {voiceCommandName(cmd, t)}
-                                      </div>
-                                      <div className={`text-note mt-0.5 ${textSecondary}`}>
-                                        {Array.isArray(cmd.triggers) ? cmd.triggers.join(" • ") : ""}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <span
-                                    className={`k-note shrink-0 ${isOn ? "k-note--ok" : "k-note--off"}`}
-                                  >
-                                    {isOn ? "ON" : "OFF"}
-                                  </span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* ─── SECTION 5: ACCOUNT & API KEYS ─── */}
-              {settingsSection === "account" && (
-                <div className="space-y-4">
-                  {IS_MAC ? (
-                    <MacPermissionsCard
-                      bgCard={bgCard}
-                      textPrimary={textPrimary}
-                      textSecondary={textSecondary}
-                      btnSecondary={btnSecondary}
-                    />
-                  ) : IS_LINUX ? (
-                    <LinuxPermissionsCard
-                      bgCard={bgCard}
-                      bgSubtle={bgSubtle}
-                      textPrimary={textPrimary}
-                      textSecondary={textSecondary}
-                      btnSecondary={btnSecondary}
-                    />
-                  ) : null}
-
-                  {/* 1-Click 100% Strict Local Sovereignty, Encrypted .kaona-backup Vault & Windows UIPI Admin Bridge */}
-                  <SovereigntyVaultAndUipiCards
-                    isDark={isDark}
-                    bgCard={bgCard}
-                    bgSubtle={bgSubtle}
-                    textPrimary={textPrimary}
-                    textSecondary={textSecondary}
-                    btnPrimary={btnPrimary}
-                    btnSecondary={btnSecondary}
-                    settings={settings}
-                    onUpdateSetting={handleUpdateSetting}
-                    onVaultRestored={() => loadAll(true)}
+                </SetFold>
+                <SetRow id="display-name" title={t("set.displayName")}>
+                  <input
+                    type="text"
+                    value={settings.user_display_name || ""}
+                    onChange={(e) => handleUpdateSetting("user_display_name", e.target.value)}
+                    placeholder={t("set.displayNamePlaceholder")}
+                    aria-label={t("set.displayName")}
+                    className="ku-field"
                   />
-
-                  <KaonaIdCard
-                    bgCard={bgCard}
-                    textPrimary={textPrimary}
-                    textSecondary={textSecondary}
-                    textMuted={textMuted}
-                    btnPrimary={btnPrimary}
-                    btnSecondary={btnSecondary}
-                  />
-
-                  {/* Administrator (isAdmin from /v1/auth/me): its own options, and a preview as a standard
-                      account sees the app (kaona:previewNonAdmin). Never shown to a standard account. */}
-                  {adminMode.isAdmin && (
-                    <div className={`p-5 rounded-2xl border space-y-3 ${bgCard}`}>
-                      <div>
-                        <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-                          <ShieldCheck className="w-4 h-4" />
-                          <span>{t("settings.admin.title")}</span>
-                        </h3>
-                        <p className={`text-xs mt-0.5 ${textSecondary}`}>{t("settings.admin.desc")}</p>
-                      </div>
-                      <label
-                        className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs cursor-pointer select-none ${
-                          adminMode.previewNonAdmin ? calloutLumen : `${bgSubtle} ${textPrimary}`
-                        }`}
-                      >
-                        <KaonaToggleCheckbox
-                          checked={adminMode.previewNonAdmin}
-                          onChange={(e) => setPreviewNonAdmin(e.target.checked)}
-                          className="w-4 h-4 rounded cursor-pointer accent-(--kg-tint) shrink-0 mt-0.5"
-                        />
-                        <span>
-                          <span className="font-medium">{t("settings.admin.previewNonAdmin")}</span>
-                          <span className={`block mt-0.5 ${textSecondary}`}>{t("settings.admin.previewNonAdminDesc")}</span>
-                        </span>
-                      </label>
-                    </div>
-                  )}
-
-                  {/* Mobile Continuity Mic QR Pairing, Local MCP Server & OTA Updater */}
-                  <MobileMcpAndOtaCards
-                    isDark={isDark}
-                    bgCard={bgCard}
-                    bgSubtle={bgSubtle}
-                    textPrimary={textPrimary}
-                    textSecondary={textSecondary}
-                    btnPrimary={btnPrimary}
-                    btnSecondary={btnSecondary}
-                    settings={settings}
-                    onUpdateSetting={handleUpdateSetting}
-                    versionInfo={versionInfo}
-                  />
-
-                  {/* Concise Privacy Guarantee */}
-                  <div className={`p-4 rounded-2xl border flex items-center gap-3 ${calloutLumen}`}>
-                    <div className="w-9 h-9 rounded-xl bg-[#68bdb0]/20 border border-[#68bdb0]/40 flex items-center justify-center text-[#9fd9cf] shrink-0">
-                      <ShieldCheck className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className={`text-xs font-semibold ${textPrimary}`}>
-                        {t("settings.privacy.title")}
-                      </div>
-                      <div className={`text-note mt-0.5 ${textSecondary}`}>
-                        {t("settings.privacy.desc")}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Personal Cloud API Keys Vault */}
-                  <form
-                    onSubmit={handleSaveKeys}
-                    className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}
-                  >
+                </SetRow>
+                <SetSwitch
+                  id="strict-local"
+                  title={t("nav.strictLocal")}
+                  note={t("adv.blocks100OfOutboundNetwork")}
+                  checked={Boolean(settings.strict_local_only)}
+                  onChange={(on) => handleUpdateSetting("strict_local_only", on)}
+                />
+                <SetFold id="privacy" title={t("settings.privacy.title")}>
+                  <p className={`text-note leading-relaxed ${textSecondary}`}>{t("settings.privacy.desc")}</p>
+                </SetFold>
+                <SetFold id="backup" title={t("ku.backup")} note={t("ku.backupNote")}>
+                  <VaultSettings {...advancedCard} onVaultRestored={() => loadAll(true)} />
+                </SetFold>
+                <AdminWindowsSettings btnPrimary={btnPrimary} btnSecondary={btnSecondary} />
+                <SetFold id="phone" title={t("adv.mobileQrPairingWirelessContinuity")} note={t("adv.pairingScanThenCode")}>
+                  <MobilePairingSettings {...advancedCard} />
+                </SetFold>
+                <SetFold id="assistant" title={t("adv.builtInLocalMcpServer")} note={t("ku.assistantNote")}>
+                  <McpSettings {...advancedCard} />
+                </SetFold>
+                <SetFold id="keys" title={t("settings.keys.title")} note={t("settings.keys.desc")}>
+                  <form onSubmit={handleSaveKeys} className="vk-body">
                     <div className="flex items-center justify-between flex-wrap gap-2">
                       <div>
-                        <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-                          <KeyRound className="w-4 h-4 text-(--kg-tint-ink)" />
-                          <span>{t("settings.keys.title")}</span>
-                        </h3>
-                        <p className={`text-xs mt-0.5 ${textSecondary}`}>
-                          {t("settings.keys.desc")}
-                        </p>
                         {Object.keys(maskedKeys || {}).length > 0 &&
                           !Object.values(maskedKeys).some((k: any) => k?.configured) && (
                             <p className={`text-xs mt-1 ${textPrimary}`}>{t("key.missing")}</p>
@@ -7542,10 +4551,49 @@ export const Dashboard: React.FC = () => {
                       </div>
                     )}
                   </form>
-                </div>
-              )}
+                </SetFold>
+                {/* Administrator (isAdmin of the account): its options, and a preview of the app as a standard
+                    account sees it. Never shown to a standard account. */}
+                {adminMode.isAdmin && (
+                  <SetSwitch
+                    id="admin"
+                    title={t("settings.admin.previewNonAdmin")}
+                    note={t("settings.admin.previewNonAdminDesc")}
+                    checked={adminMode.previewNonAdmin}
+                    onChange={(on) => setPreviewNonAdmin(on)}
+                  />
+                )}
+              </div>
+
+              {/* ─── 5. Updates ─── */}
+              <SetTitle icon={RefreshCw}>{t("ku.updates")}</SetTitle>
+              <div className="ku-card">
+                <SetRow
+                  id="version"
+                  title={t("settings.storeVersion", { version: versionInfo.version })}
+                  note={IS_WINDOWS_STORE ? t("settings.storeManaged") : t("updates.desc")}
+                >
+                  {/* Microsoft Store build: the Store checks and installs. */}
+                  {!IS_WINDOWS_STORE && (
+                    <button type="button" className="ku-btn" disabled={checkingUpdate} onClick={handleCheckUpdate}>
+                      <RefreshCw className={checkingUpdate ? "animate-spin" : ""} />
+                      <span>{t("ku.check")}</span>
+                    </button>
+                  )}
+                </SetRow>
+                {updateNotice && <div className="vk-body vk-sep">{updateNotice}</div>}
+              </div>
+
+              {/* ─── 6. Report a Bug, last ─── */}
+              <div className="ku-set__last">
+                <button type="button" onClick={() => setBugModalOpen(true)} aria-label={t("bug.btn")} className="ku-btn ku-btn--danger">
+                  <Bug />
+                  <span>{t("bug.btn")}</span>
+                </button>
+              </div>
             </div>
           )}
+        </div>
       </main>
 
       {/* ─── DETAILS OF THE SELECTED DICTATION (.kaona__insp) ─── */}
@@ -7557,7 +4605,7 @@ export const Dashboard: React.FC = () => {
           onDoubleClick={resetInspWidth}
           title={t("side.resize")}
         />
-        <aside className="kaona__insp" aria-live="polite">
+        <aside className="ku-aside kaona__insp" aria-live="polite">
           {inspEntry ? (
             <>
               <div className="insp__h">
@@ -7703,8 +4751,7 @@ export const Dashboard: React.FC = () => {
       <WisprFlowNotice
         keys={shortcutLabel(settings.shortcut_ptt || shortcutDefault("shortcut_ptt"))}
         onOpenShortcuts={() => {
-          setActiveTab("settings");
-          setSettingsSection("shortcuts");
+          openSetting("shortcuts");
         }}
       />
 
@@ -7721,12 +4768,11 @@ export const Dashboard: React.FC = () => {
           setAskMemoryOpen(true);
         }}
         onJumpToAccountSettings={() => {
-          setActiveTab("settings");
-          setSettingsSection("account");
+          openSetting("keys");
         }}
         onNavigate={(tab, section) => {
-          setActiveTab(tab as TabId);
-          if (section) setSettingsSection(section as SettingsSectionId);
+          if (tab === "settings" && section) openSetting(section);
+          else setActiveTab(tab as TabId);
         }}
         onCompleteOrSkip={() => {
           setOnboardingOpen(false);

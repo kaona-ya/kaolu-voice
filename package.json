@@ -1,10 +1,10 @@
 {
   "name": "kaolu-voice",
-  "version": "2.12.0",
+  "version": "2.14.0",
   "private": true,
   "license": "FSL-1.1-ALv2",
   "author": "Lucas Moreau (Kaonaya)",
-  "description": "Kaolu Voice — dictée vocale IA, clavier mobile et presse-papiers universel (Windows, macOS, Ubuntu, iOS, Android)",
+  "description": "Kaolu Voice",
   "scripts": {
     "build": "cd apps/desktop && npm run build",
     "start": "cd apps/desktop && npm start",

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 
 const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), "utf8");
-const css = read("../src/index.css");
+const css = read("../src/kaolu.css") + read("../src/index.css");
 const dashboard = read("../src/components/Dashboard.tsx");
 const bugModal = read("../src/components/BugReportModal.tsx");
 
@@ -146,12 +146,12 @@ test("bug dialog: error and confirmation messages have a dark light-theme colour
   assert.ok(bugModal.includes('isDark ? "text-emerald-200" : "text-[#065f46]"'), "confirmation message");
 });
 
-test("settings: the selected « automatic detection » button is a pressed glass button", () => {
-  assert.ok(/aria-pressed=\{uiLanguageSetting === "auto"\}/.test(dashboard), "auto language button is not pressed when selected");
+test("settings: « same as the system » is a language of the wheel, bound to the saved one", () => {
+  assert.ok(/value=\{uiLanguageSetting\}\s*items=\{\[\s*\{ id: "auto", name: t\("ku\.system"\)/.test(dashboard), "automatic language missing from the wheel");
 });
 
-test("settings: the sections are a glass-bubble selector bound to the active section", () => {
-  assert.ok(/<Segmented<SettingsSectionId>[\s\S]*?value=\{settingsSection\}/.test(dashboard), "settings tabs are not a Segmented bound to settingsSection");
+test("settings: one page without tabs, and the selector used elsewhere says what is chosen", () => {
+  assert.ok(!/SettingsSectionId|settingsSection/.test(dashboard), "settings are cut in tabs");
   const seg = read("../src/components/Segmented.tsx");
   assert.ok(seg.includes('role="radio"') && seg.includes("aria-checked={o.id === value}"), "the selected option is not exposed through aria-checked");
 });

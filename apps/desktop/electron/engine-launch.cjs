@@ -5,6 +5,8 @@
 //   chaque arrêt rapide (4 s, 8 s, 16 s… jusqu'à 2 min) et repart de zéro après une minute de marche,
 //   ou tout de suite quand l'utilisateur relance lui-même (`reset()`).
 // npm test : scripts/check-engine-launch.mjs.
+// - Sous Windows, le moteur porte le nom de l'app (`namedWindowsPython`) ; en quittant, il s'arrête
+//   lui-même et n'est tué que s'il tarde (`stopEngine`).
 const path = require("path");
 
 const RELAUNCH_BASE_MS = 4 * 1000;
@@ -38,6 +40,78 @@ function launchWithLog({ spawn, fs, cmd, args, options, logFile }) {
       } catch (e) {}
     }
   }
+}
+
+const NAMED_PYTHON = "Kaolu Voice Engine.exe";
+
+/**
+ * Windows : le moteur tourne sous « Kaolu Voice Engine », pas sous « python.exe ».
+ * `source` est le lanceur de Python livré avec l'app, à son nom et à son icône ; il doit se trouver à
+ * côté de python312.dll, donc dans le dossier du Python de l'environnement (`home` de pyvenv.cfg).
+ * `__PYVENV_LAUNCHER__` lui donne l'environnement à utiliser, comme le fait le python.exe d'un venv.
+ * Retourne `{ cmd, env }` ; le python.exe habituel quand une pièce manque.
+ */
+function namedWindowsPython({ fs, python, source, log = () => {} }) {
+  const usual = { cmd: python, env: {} };
+  try {
+    if (!source || !fs.existsSync(source)) return usual;
+    const cfg = fs.readFileSync(path.join(path.dirname(path.dirname(python)), "pyvenv.cfg"), "utf8");
+    const home = (/^home\s*=\s*(.+?)\s*$/m.exec(cfg) || [])[1];
+    if (!home || !fs.existsSync(path.join(home, "python312.dll"))) return usual;
+    const cmd = path.join(home, NAMED_PYTHON);
+    const wanted = fs.readFileSync(source);
+    let present = null;
+    try {
+      present = fs.readFileSync(cmd);
+    } catch (e) {}
+    if (!present || !present.equals(wanted)) fs.writeFileSync(cmd, wanted);
+    return { cmd, env: { __PYVENV_LAUNCHER__: python } };
+  } catch (e) {
+    log(`nom du moteur : ${e.message}`);
+    return usual;
+  }
+}
+
+const CLEAN_STOP_MS = 4 * 1000;
+const MEETING_STOP_MS = 60 * 1000;
+const KILL_GRACE_MS = 1500;
+
+/**
+ * Arrête le moteur : `requestStop()` lui demande de s'arrêter lui-même et répond `null` (pas de
+ * réponse) ou `{ savingMeeting }`. Il a quelques secondes, davantage quand il enregistre d'abord une
+ * réunion en cours ; ensuite l'enfant est tué. Retourne "clean", "killed" ou "none" (rien à arrêter).
+ */
+async function stopEngine({
+  child,
+  requestStop,
+  cleanMs = CLEAN_STOP_MS,
+  meetingMs = MEETING_STOP_MS,
+  graceMs = KILL_GRACE_MS,
+}) {
+  const alive = () => Boolean(child) && child.exitCode === null && child.signalCode === null;
+  const ended = (ms) =>
+    new Promise((resolve) => {
+      if (!alive()) return resolve(true);
+      const done = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        child.removeListener("exit", done);
+        resolve(false);
+      }, ms);
+      child.once("exit", done);
+    });
+  const answer = await requestStop().catch(() => null);
+  if (!alive()) return answer ? "clean" : "none";
+  if (answer && (await ended(answer.savingMeeting ? meetingMs : cleanMs))) return "clean";
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    try {
+      child.kill(signal);
+    } catch (e) {}
+    if (await ended(graceMs)) break;
+  }
+  return "killed";
 }
 
 /**
@@ -83,6 +157,9 @@ module.exports = {
   RELAUNCH_BASE_MS,
   RELAUNCH_MAX_MS,
   HEALTHY_RUN_MS,
+  NAMED_PYTHON,
+  namedWindowsPython,
+  stopEngine,
   launchWithLog,
   createRelaunchPolicy,
 };

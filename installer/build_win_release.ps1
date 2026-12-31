@@ -72,7 +72,7 @@ if ((Test-Path $RceditExe) -and (Test-Path $IconIco)) {
   & $RceditExe $MainExePath `
     --set-icon $IconIco `
     --set-version-string "ProductName" "Kaolu Voice" `
-    --set-version-string "FileDescription" "Kaolu Voice — AI Voice Dictation & Studio" `
+    --set-version-string "FileDescription" "Kaolu Voice" `
     --set-version-string "CompanyName" "Kaonaya" `
     --set-version-string "LegalCopyright" "© Lucas Moreau (Kaonaya)" `
     --set-version-string "InternalName" "Kaolu Voice" `
@@ -192,6 +192,34 @@ if (-not $PickedUv) {
 }
 Copy-Item -Path $PickedUv -Destination $TargetUv -Force
 $UvHash = (Get-FileHash -Path $TargetUv -Algorithm SHA256).Hash.ToLowerInvariant()
+# Le moteur tourne sous « Kaolu Voice Engine », pas sous « python.exe » : le lanceur du Python que uv
+# installera, au nom et à l'icône de l'app (electron/engine-launch.cjs le pose à côté de python312.dll).
+$EnginePyDir = Join-Path $OutRoot "engine-python"
+$EngineExe = Join-Path $ResourcesBinDir "Kaolu Voice Engine.exe"
+$UvVars = @{ UV_PYTHON_INSTALL_DIR = $EnginePyDir; UV_PYTHON_PREFERENCE = "only-managed"; UV_PYTHON_INSTALL_BIN = "0"; UV_PYTHON_INSTALL_REGISTRY = "0" }
+$UvSaved = @{}
+foreach ($Name in $UvVars.Keys) {
+  $UvSaved[$Name] = [Environment]::GetEnvironmentVariable($Name)
+  [Environment]::SetEnvironmentVariable($Name, $UvVars[$Name])
+}
+try {
+  & $TargetUv python install --no-config 3.12
+  if ($LASTEXITCODE -ne 0) { throw "uv python install 3.12 a échoué (exit $LASTEXITCODE)" }
+} finally {
+  foreach ($Name in $UvVars.Keys) { [Environment]::SetEnvironmentVariable($Name, $UvSaved[$Name]) }
+}
+$BasePython = Get-ChildItem -Path $EnginePyDir -Directory -Filter "cpython-3.12*" |
+  ForEach-Object { Join-Path $_.FullName "python.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $BasePython) { throw "python.exe 3.12 introuvable dans $EnginePyDir" }
+Copy-Item -Path $BasePython -Destination $EngineExe -Force
+& $RceditExe $EngineExe `
+  --set-icon $IconIco `
+  --set-version-string "ProductName" "Kaolu Voice" `
+  --set-version-string "FileDescription" "Kaolu Voice Engine" `
+  --set-version-string "InternalName" "Kaolu Voice Engine" `
+  --set-version-string "OriginalFilename" "Kaolu Voice Engine.exe"
+if ($LASTEXITCODE -ne 0) { throw "rcedit failed on $EngineExe" }
+
 Write-Host "  -> uv $UvVersion livré depuis $PickedUv (sha256:$($UvHash.Substring(0, 16))...)" -ForegroundColor Green
 
 # Le moteur s'installe depuis un fichier verrouillé ; il doit être à jour.
@@ -219,6 +247,7 @@ function Invoke-OptionalSign([string]$FilePath) {
 
 Invoke-OptionalSign (Join-Path $UnpackedDir "Kaolu Voice.exe")
 Invoke-OptionalSign $BridgeDst
+Invoke-OptionalSign $EngineExe
 
 # 5. Compile NSIS Setup .exe (if makensis is installed) + Portable/OTA .zip
 Write-Host "[5/6] Building NSIS Installer & Portable Archive..." -ForegroundColor Yellow

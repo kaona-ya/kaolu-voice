@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { Check, Cpu, Download, Keyboard, Mic, QrCode, Search, Sparkles, Volume2, X } from "lucide-react";
 import { InlineIcon } from "./InlineIcon";
 import { apiFetch, openEngineSocket, WhisperHardwareModelStatus, WhisperModelDownloadState } from "../api";
-import { UI_LANGUAGES, UiLanguageSetting, useI18n } from "../i18n/I18nContext";
+import { getLanguageOption, UI_LANGUAGES, UiLanguageSetting, useI18n } from "../i18n/I18nContext";
 import { useEscapeLayer } from "../escapeLayer";
 import { gigabytes, megabytes } from "../i18n/units";
 import { shortcutLabel } from "../platform";
 import { shortcutDefault } from "../shortcutDefaults";
-import { KaonaSelect } from "./KaonaSelect";
+import { FlagArt, KuWheel } from "./KaoluUi";
 
 interface OnboardingTourProps {
   open: boolean;
@@ -37,7 +37,7 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
   onNavigate,
   onCompleteOrSkip,
 }) => {
-  const { t, lang, uiLanguageSetting, setUiLanguage } = useI18n();
+  const { t, lang, uiLanguageSetting, setUiLanguage, detectedSystemLang } = useI18n();
   const [step, setStep] = useState<number>(0);
   const [rect, setRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [cardPos, setCardPos] = useState<{ left: number; top: number } | null>(null);
@@ -136,21 +136,19 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
       title: t("tour.welcome"),
       text: t("tour.welcomeText"),
       extra: (
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="block text-note opacity-70 mb-1">{t("tour.lang")}</label>
-            <KaonaSelect
+        <div className="grid gap-2">
+          <div className="vk-tour-wheel">
+            <span className="block text-note opacity-70 mb-1">{t("tour.lang")}</span>
+            <KuWheel
+              label={t("tour.lang")}
               value={uiLanguageSetting}
-              onChange={(e) => setUiLanguage(e.target.value as UiLanguageSetting)}
-              className={field}
-            >
-              <option value="auto">{t("tour.langAuto")}</option>
-              {UI_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.nativeName}
-                </option>
-              ))}
-            </KaonaSelect>
+              items={[
+                { id: "auto", name: t("ku.system"), note: getLanguageOption(detectedSystemLang).nativeName },
+                ...UI_LANGUAGES.map((l) => ({ id: l.code, name: l.nativeName, alt: l.englishName })),
+              ]}
+              art={<FlagArt />}
+              onChange={(id) => setUiLanguage(id as UiLanguageSetting)}
+            />
           </div>
           <div>
             <label className="block text-note opacity-70 mb-1">{t("tour.name")}</label>

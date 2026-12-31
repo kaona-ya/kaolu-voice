@@ -710,7 +710,7 @@ function getLanHubInfo(deps, { newLink = false } = {}) {
   void lanHub.refresh();
   const at = lanHub.address();
   const dropUrl = at ? `http://${at.ip}:${at.port}/drop/${phoneDrop.token()}` : "";
-  const qrSvg = (dropUrl && generateQrSvg(dropUrl, { fg: "#042f2e", bg: "#ecfeff" })) || "";
+  const qrSvg = (dropUrl && generateQrSvg(dropUrl, { fg: "#000000", bg: "#ffffff" })) || "";
   return {
     ok: true,
     deviceName: os.hostname(),
@@ -724,7 +724,7 @@ function getLanHubInfo(deps, { newLink = false } = {}) {
 function getQrForUrl(url) {
   return {
     ok: true,
-    svg: generateQrSvg(String(url || ""), { fg: "#09090b", bg: "#ffffff" }) || "",
+    svg: generateQrSvg(String(url || ""), { fg: "#000000", bg: "#ffffff" }) || "",
   };
 }
 

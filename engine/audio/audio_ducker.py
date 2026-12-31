@@ -7,6 +7,7 @@ from typing import Dict, Optional, Set
 SKIP_DUCK_EXES: Set[str] = {
     "kaolu voice.exe",
     "kaolu-voice",
+    "kaolu voice engine.exe",
     "python.exe",
     "python",
     "python3",

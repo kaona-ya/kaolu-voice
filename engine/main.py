@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import functools
 import uuid
 import os
@@ -117,6 +118,7 @@ from engine.brain.prompts import (
     is_spoken_selection_question,
     is_voice_command_enabled,
 )
+from engine.brain import meeting_edits
 from engine.brain.conference_engine import (
     ConferenceSpeakerTracker,
     analyze_voice_pitch_signature,
@@ -150,7 +152,7 @@ from engine.mcp_server import (
 )
 from engine.mobile_gateway import MobilePairingGateway
 
-KAONA_VERSION = "2.12.0"
+KAONA_VERSION = "2.14.0"
 KAONA_BUILD_TAG = (
     "2026.11.11 • Kaolu Memory (Ctrl+K) • Studio Voice GTCRN • Continuity Mic QR • "
     "Serveur MCP • Compression Opus • Notes hybrides • Doublage Vocal GPU"
@@ -247,6 +249,8 @@ class KaonaCoordinator:
         self.hotkeys.update_config(settings)
 
         self._lock = threading.RLock()
+        # Held from the reading of a saved meeting to its writing. Always taken before `_lock`, never after.
+        self._meetings_lock = threading.RLock()
         self.state: str = "idle"  # 'idle' | 'listening' | 'processing'
         self.current_mode: str = "dictation"  # 'dictation' | 'hands_free' | 'command'
         self.target_win_info: Dict[str, Any] = {}
@@ -293,7 +297,10 @@ class KaonaCoordinator:
 
         # Conference Mode state (Mode Conférence & Réunions : Mode Entier + Mode Compacté)
         self._active_conference_id: Optional[str] = None
+        # The meeting being ended, and what says it is saved.
+        self._conference_end: Optional[Tuple[Optional[str], threading.Event]] = None
         self._conf_title: str = "Conférence"
+        self._conf_title_by_user = False
         self._conf_participants: List[str] = ["Vous", "Interlocuteur 2"]
         self._conf_segments: List[Dict[str, Any]] = []
         self._conf_bookmarks: List[Dict[str, Any]] = []
@@ -354,12 +361,29 @@ class KaonaCoordinator:
         if self._cached_show_pill_outside_dictation:
             self._pill_overlay_visible = True
 
+        self._close_interrupted_conferences()
+
         # Seed a reference Conference if none exist yet so the user can immediately explore Mode Compacté & Mode Entier
         try:
             if len(self.db.list_conferences(limit=1)) == 0:
                 self._seed_initial_conference()
         except Exception:
             pass
+
+    def _close_interrupted_conferences(self) -> None:
+        """
+        A conference the engine did not get to end (app closed, crash, power cut) keeps every sentence
+        already written and becomes a finished one, instead of looking as if it were still recording.
+        """
+        for conf in self.db.list_interrupted_conferences():
+            try:
+                data = dict(conf.get("compacted_data") or {})
+                if not conf.get("segments"):
+                    # Only the « recording in progress » placeholder: nothing was heard.
+                    data["context_overview"] = ""
+                self.db.close_interrupted_conference(conf["id"], data)
+            except Exception as err:
+                print(f"[conference] réunion interrompue non refermée : {type(err).__name__}", flush=True)
 
     def _on_uipi_admin_blocked(self, target_hwnd: int, text: str) -> None:
         """`text` waits in the clipboard. Empty for a private dictation: nothing is there to paste."""
@@ -4098,6 +4122,7 @@ class KaonaCoordinator:
         self,
         title: str = "",
         participants: Optional[List[str]] = None,
+        title_by_user: bool = False,
     ) -> Dict[str, Any]:
         with self._lock:
             if self.state == "listening":
@@ -4112,6 +4137,7 @@ class KaonaCoordinator:
                 clean_parts = [self_lbl, "Interlocuteur 2"]
             self._conf_participants = clean_parts
             self._conf_title = (title or "").strip() or "Conférence en cours"
+            self._conf_title_by_user = title_by_user
             self._conf_segments = []
             self._conf_elapsed_cursor_sec = 0.0
             self._conf_speaker_tracker = ConferenceSpeakerTracker(
@@ -4225,6 +4251,8 @@ class KaonaCoordinator:
                                     except Exception:
                                         pass
                                 with self._lock:
+                                    if self._active_conference_id != active_conf_id:
+                                        continue
                                     tracker = self._conf_speaker_tracker
                                     if tracker is not None:
                                         remote_sp, lb_cluster_id, lb_sig = tracker.resolve_loopback_speaker(lb_16k, clean_lb)
@@ -4277,20 +4305,23 @@ class KaonaCoordinator:
                                     known_voiceprints=self.db.list_speaker_voiceprints(),
                                     bookmarks=cur_bookmarks,
                                 )
-                                saved_conf = self.db.upsert_conference(
-                                    {
-                                        "id": active_conf_id,
-                                        "title": compacted["title"],
-                                        "participants": compacted["participants"],
-                                        "segments": compacted["segments"],
-                                        "full_transcript": compacted["full_transcript"],
-                                        "compacted_summary": compacted["compacted_summary"],
-                                        "compacted_data": compacted["compacted_data"],
-                                        "duration_sec": cur_dur,
-                                        "word_count": compacted["word_count"],
-                                        "status": "recording",
-                                    }
-                                )
+                                with self._meetings_lock:
+                                    if self._active_conference_id != active_conf_id:
+                                        continue
+                                    saved_conf = self.db.upsert_conference(
+                                        {
+                                            "id": active_conf_id,
+                                            "title": compacted["title"],
+                                            "participants": compacted["participants"],
+                                            "segments": compacted["segments"],
+                                            "full_transcript": compacted["full_transcript"],
+                                            "compacted_summary": compacted["compacted_summary"],
+                                            "compacted_data": compacted["compacted_data"],
+                                            "duration_sec": cur_dur,
+                                            "word_count": compacted["word_count"],
+                                            "status": "recording",
+                                        }
+                                    )
                                 self.ws_manager.broadcast_threadsafe(
                                     {
                                         "type": "conference_segment",
@@ -4399,20 +4430,23 @@ class KaonaCoordinator:
                                 known_voiceprints=self.db.list_speaker_voiceprints(),
                                 bookmarks=cur_bookmarks,
                             )
-                            saved_conf = self.db.upsert_conference(
-                                {
-                                    "id": active_conf_id,
-                                    "title": compacted["title"],
-                                    "participants": compacted["participants"],
-                                    "segments": compacted["segments"],
-                                    "full_transcript": compacted["full_transcript"],
-                                    "compacted_summary": compacted["compacted_summary"],
-                                    "compacted_data": compacted["compacted_data"],
-                                    "duration_sec": end_s,
-                                    "word_count": compacted["word_count"],
-                                    "status": "recording",
-                                }
-                            )
+                            with self._meetings_lock:
+                                if self._active_conference_id != active_conf_id:
+                                    continue
+                                saved_conf = self.db.upsert_conference(
+                                    {
+                                        "id": active_conf_id,
+                                        "title": compacted["title"],
+                                        "participants": compacted["participants"],
+                                        "segments": compacted["segments"],
+                                        "full_transcript": compacted["full_transcript"],
+                                        "compacted_summary": compacted["compacted_summary"],
+                                        "compacted_data": compacted["compacted_data"],
+                                        "duration_sec": end_s,
+                                        "word_count": compacted["word_count"],
+                                        "status": "recording",
+                                    }
+                                )
                             self.ws_manager.broadcast_threadsafe(
                                 {
                                     "type": "conference_segment",
@@ -4456,6 +4490,26 @@ class KaonaCoordinator:
         return payload
 
     def stop_conference(self) -> Dict[str, Any]:
+        """Asked again while the meeting is being ended (second click, app closed): waits until it is saved."""
+        with self._lock:
+            ongoing = self._conference_end
+            if ongoing is None:
+                mine = self._conference_end = (self._active_conference_id, threading.Event())
+        if ongoing is not None:
+            ongoing[1].wait(45.0)
+            return self.db.get_conference(ongoing[0]) or {"status": "not_recording_conference"}
+        try:
+            return self._end_conference(mine)
+        finally:
+            self._conference_saved(mine)
+
+    def _conference_saved(self, end: Tuple[Optional[str], threading.Event]) -> None:
+        with self._lock:
+            if self._conference_end is end:
+                self._conference_end = None
+        end[1].set()
+
+    def _end_conference(self, end: Tuple[Optional[str], threading.Event]) -> Dict[str, Any]:
         watch = self._field_watch
         private = watch is not None and self._sub_dictation_active and watch.look(self._dictation_window())
         with self._lock:
@@ -4506,7 +4560,8 @@ class KaonaCoordinator:
             except Exception:
                 pass
 
-        got_lock = self._streaming_asr_lock.acquire(timeout=5.0)
+        # The passage being transcribed is waited for: it belongs to the meeting.
+        got_lock = self._streaming_asr_lock.acquire(timeout=20.0)
         try:
             # Flush any remaining WASAPI Loopback speech tail (remote speaker)
             lb_tail, lb_tail_start = self.loopback_recorder.get_last_tail_16k()
@@ -4637,44 +4692,49 @@ class KaonaCoordinator:
             if got_lock:
                 self._streaming_asr_lock.release()
 
-        with self._lock:
-            self._conf_segments.sort(key=lambda s: float(s.get("start_sec") or 0.0))
-            final_segments = list(self._conf_segments)
-            final_parts = list(self._conf_participants)
-            final_title = self._conf_title
-            final_dismissed = list(self._conf_dismissed_suggestions)
-            final_bookmarks = list(self._conf_bookmarks)
-            self._active_conference_id = None
-            self.current_mode = "dictation"
-            self.state = "idle"
+        with self._meetings_lock:
+            with self._lock:
+                self._conf_segments.sort(key=lambda s: float(s.get("start_sec") or 0.0))
+                final_segments = list(self._conf_segments)
+                final_parts = list(self._conf_participants)
+                final_title = self._conf_title
+                title_by_user = self._conf_title_by_user
+                final_dismissed = list(self._conf_dismissed_suggestions)
+                final_bookmarks = list(self._conf_bookmarks)
+                self._active_conference_id = None
+                self.current_mode = "dictation"
+                self.state = "idle"
 
-        existing_conf_row = self.db.get_conference(conf_id) if conf_id else None
-        compacted = build_compacted_conference(
-            title=final_title,
-            participants=final_parts,
-            segments=final_segments,
-            dictionary_items=d_items,
-            duration_sec=duration_sec,
-            started_at_iso=existing_conf_row.get("created_at") if existing_conf_row else None,
-            dismissed_suggestions=final_dismissed,
-            known_voiceprints=self.db.list_speaker_voiceprints(),
-            bookmarks=final_bookmarks,
-        )
-        saved_conf = self.db.upsert_conference(
-            {
-                "id": conf_id,
-                "title": compacted["title"],
-                "participants": compacted["participants"],
-                "segments": compacted["segments"],
-                "full_transcript": compacted["full_transcript"],
-                "compacted_summary": compacted["compacted_summary"],
-                "compacted_data": compacted["compacted_data"],
-                "audio_path": audio_rel_path,
-                "duration_sec": duration_sec,
-                "word_count": compacted["word_count"],
-                "status": "completed",
-            }
-        )
+            existing_conf_row = self.db.get_conference(conf_id) if conf_id else None
+            compacted = build_compacted_conference(
+                title=final_title,
+                participants=final_parts,
+                segments=final_segments,
+                dictionary_items=d_items,
+                duration_sec=duration_sec,
+                started_at_iso=existing_conf_row.get("created_at") if existing_conf_row else None,
+                dismissed_suggestions=final_dismissed,
+                known_voiceprints=self.db.list_speaker_voiceprints(),
+                bookmarks=final_bookmarks,
+            )
+            compacted["compacted_data"]["title_by_user"] = title_by_user
+            saved_conf = self.db.upsert_conference(
+                {
+                    "id": conf_id,
+                    "title": compacted["title"],
+                    "participants": compacted["participants"],
+                    "segments": compacted["segments"],
+                    "full_transcript": compacted["full_transcript"],
+                    "compacted_summary": compacted["compacted_summary"],
+                    "compacted_data": compacted["compacted_data"],
+                    "audio_path": audio_rel_path,
+                    "duration_sec": duration_sec,
+                    "word_count": compacted["word_count"],
+                    "status": "completed",
+                }
+            )
+
+        self._conference_saved(end)
 
         # Automatically run AI deep synthesis if segments exist so Mode Compacté has an executive summary
         if final_segments and saved_conf.get("id"):
@@ -4687,13 +4747,15 @@ class KaonaCoordinator:
         # the user had just copied from the live transcript. It stays one click away in the
         # Conferences tab (copy buttons of the compacted / full views).
 
-        self.ws_manager.broadcast_threadsafe(
-            {
-                "type": "state_changed",
-                "state": "idle",
-                "mode": "dictation",
-            }
-        )
+        # Another meeting may have been started while this summary was being written.
+        if not self._active_conference_id:
+            self.ws_manager.broadcast_threadsafe(
+                {
+                    "type": "state_changed",
+                    "state": "idle",
+                    "mode": "dictation",
+                }
+            )
         self.ws_manager.broadcast_threadsafe(
             {
                 "type": "conference_completed",
@@ -4719,6 +4781,7 @@ class KaonaCoordinator:
             ).start()
         return saved_conf
 
+    @meeting_edits.one_at_a_time
     def add_conference_bookmark(
         self,
         conf_id: Optional[str] = None,
@@ -4809,6 +4872,11 @@ class KaonaCoordinator:
         self.ws_manager.broadcast_threadsafe({"type": "conference_updated", "conference": saved})
         return {"ok": True, "conference_id": target_id, "bookmark": bookmark, "conference": saved}
 
+    @meeting_edits.one_at_a_time
+    def delete_conference(self, conf_id: str) -> bool:
+        return self.db.delete_conference(conf_id)
+
+    @meeting_edits.one_at_a_time
     def delete_conference_bookmark(self, conf_id: str, bookmark_id: str) -> Dict[str, Any]:
         existing = self.db.get_conference(conf_id)
         if not existing:
@@ -4844,6 +4912,7 @@ class KaonaCoordinator:
         title: str,
         participants: List[str],
         raw_transcript: str,
+        title_by_user: bool = False,
     ) -> Dict[str, Any]:
         """
         Parses a raw or pasted transcript (with optional `Speaker: ...` or `[MM:SS] Speaker: ...` lines)
@@ -4900,6 +4969,7 @@ class KaonaCoordinator:
             duration_sec=cursor_sec,
             known_voiceprints=self.db.list_speaker_voiceprints(),
         )
+        compacted["compacted_data"]["title_by_user"] = title_by_user
         saved = self.db.upsert_conference(
             {
                 "title": compacted["title"],
@@ -4916,6 +4986,7 @@ class KaonaCoordinator:
         self.ws_manager.broadcast_threadsafe({"type": "conference_updated", "conference": saved})
         return saved
 
+    @meeting_edits.one_at_a_time
     def update_conference(self, conf_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
         existing = self.db.get_conference(conf_id)
         if not existing:
@@ -4924,6 +4995,14 @@ class KaonaCoordinator:
         title = updates.get("title") if updates.get("title") is not None else existing["title"]
         participants = list(updates.get("participants") if updates.get("participants") is not None else existing["participants"])
         segments = list(updates.get("segments") if updates.get("segments") is not None else existing["segments"])
+        line = updates.get("line")
+        if line:
+            if not any(s.get("id") == line.get("id") for s in segments):
+                raise HTTPException(status_code=404, detail="Phrase introuvable.")
+            changes = {k: line[k] for k in ("text", "speaker", "translated_text", "translated_lang") if line.get(k)}
+            segments = [{**s, **changes} if s.get("id") == line["id"] else s for s in segments]
+        text_changed = meeting_edits.follow_edits(existing["segments"], segments)
+        renamed: Optional[Tuple[str, str]] = None
 
         # Handle speaker rename across all segments & participant list
         rename_map = updates.get("rename_speaker")
@@ -4931,12 +5010,22 @@ class KaonaCoordinator:
             old_sp = (rename_map.get("old") or "").strip()
             new_sp = (rename_map.get("new") or "").strip()
             if old_sp and new_sp and old_sp != new_sp:
+                renamed = (old_sp, new_sp)
                 participants = [new_sp if p == old_sp else p for p in participants]
                 if new_sp not in participants:
                     participants.append(new_sp)
                 for seg in segments:
                     if seg.get("speaker") == old_sp:
                         seg["speaker"] = new_sp
+
+        # The meeting being recorded is written again from these values at each new passage.
+        with self._lock:
+            if self._active_conference_id == conf_id:
+                if (updates.get("title") or "").strip():
+                    self._conf_title = title.strip()
+                    self._conf_title_by_user = True
+                if renamed:
+                    self._rename_live_speaker(renamed[0], renamed[1])
 
         # Deduplicate participants while preserving order
         dedup_parts: List[str] = []
@@ -4958,6 +5047,9 @@ class KaonaCoordinator:
             known_voiceprints=self.db.list_speaker_voiceprints(),
             bookmarks=prev_bookmarks,
         )
+        compacted = meeting_edits.keep_summary(existing, compacted, renamed, same_text=not text_changed)
+        if (updates.get("title") or "").strip():
+            compacted["compacted_data"]["title_by_user"] = True
         compacted["compacted_data"]["dismissed_suggestions"] = prev_dismissed
         saved = self.db.upsert_conference(
             {
@@ -4968,12 +5060,12 @@ class KaonaCoordinator:
                 "full_transcript": compacted["full_transcript"],
                 "compacted_summary": compacted["compacted_summary"],
                 "compacted_data": compacted["compacted_data"],
-                "audio_path": existing.get("audio_path"),
                 "duration_sec": existing.get("duration_sec", 0.0),
                 "word_count": compacted["word_count"],
                 "status": existing.get("status", "completed"),
-                "human_notes": updates.get("human_notes") if updates.get("human_notes") is not None else existing.get("human_notes", ""),
-                "granola_summary": updates.get("granola_summary") if updates.get("granola_summary") is not None else existing.get("granola_summary", ""),
+                # None: what is saved stays.
+                "human_notes": updates.get("human_notes"),
+                "granola_summary": updates.get("granola_summary"),
             }
         )
         try:
@@ -4983,6 +5075,7 @@ class KaonaCoordinator:
         self.ws_manager.broadcast_threadsafe({"type": "conference_updated", "conference": saved})
         return saved
 
+    @meeting_edits.one_at_a_time
     def save_conference_human_notes(self, conf_id: str, human_notes: str) -> Dict[str, Any]:
         existing = self.db.get_conference(conf_id)
         if not existing:
@@ -5020,6 +5113,8 @@ class KaonaCoordinator:
                 status_code=400,
                 detail="Écris d'abord quelques notes ou puces rapides à fusionner avec la transcription.",
             )
+        if human_notes_override is not None:
+            existing = self.save_conference_human_notes(conf_id, human_notes_override)
         sys_p, usr_p = build_hybrid_notes_prompts(existing, notes_text)
         settings = self.db.get_settings()
         api_keys = self.db.get_api_keys()
@@ -5039,14 +5134,12 @@ class KaonaCoordinator:
         if not hybrid_md:
             hybrid_md = build_hybrid_notes_fallback(existing, notes_text)
 
-        saved = self.db.upsert_conference(
-            {
-                **existing,
-                "id": conf_id,
-                "human_notes": notes_text,
-                "granola_summary": hybrid_md,
-            }
-        )
+        with self._meetings_lock:
+            # Anything else may have changed while the model was writing.
+            latest = self.db.get_conference(conf_id)
+            if not latest:
+                raise HTTPException(status_code=404, detail="Conférence introuvable.")
+            saved = self.db.upsert_conference({**latest, "granola_summary": hybrid_md})
         try:
             self.memory.ensure_index(force_rebuild=True)
         except Exception:
@@ -5054,6 +5147,18 @@ class KaonaCoordinator:
         self.ws_manager.broadcast_threadsafe({"type": "conference_updated", "conference": saved})
         return saved
 
+    def _rename_live_speaker(self, old: str, new: str, cluster_id: Optional[str] = None) -> None:
+        """The new name of a person in the meeting being recorded. Called with the lock held."""
+        self._conf_participants = [new if p == old else p for p in self._conf_participants]
+        if new not in self._conf_participants:
+            self._conf_participants.append(new)
+        for seg in self._conf_segments:
+            if seg.get("speaker") == old or (cluster_id and seg.get("cluster_id") == cluster_id):
+                seg["speaker"] = new
+        if self._conf_speaker_tracker is not None:
+            self._conf_speaker_tracker.confirm_cluster_name(cluster_id, old, new)
+
+    @meeting_edits.one_at_a_time
     def confirm_conference_speaker(
         self,
         conf_id: str,
@@ -5081,16 +5186,7 @@ class KaonaCoordinator:
         # Update live recording state if this conference is currently recording
         with self._lock:
             if self._active_conference_id == conf_id:
-                self._conf_participants = [
-                    clean_new if p == clean_old else p for p in self._conf_participants
-                ]
-                if clean_new not in self._conf_participants:
-                    self._conf_participants.append(clean_new)
-                for seg in self._conf_segments:
-                    if seg.get("speaker") == clean_old or (cluster_id and seg.get("cluster_id") == cluster_id):
-                        seg["speaker"] = clean_new
-                if self._conf_speaker_tracker is not None:
-                    self._conf_speaker_tracker.confirm_cluster_name(cluster_id, clean_old, clean_new)
+                self._rename_live_speaker(clean_old, clean_new, cluster_id)
 
         # Update stored conference segments & participants
         participants = [clean_new if p == clean_old else p for p in list(existing.get("participants") or [])]
@@ -5180,6 +5276,7 @@ class KaonaCoordinator:
             known_voiceprints=self.db.list_speaker_voiceprints(),
             bookmarks=prev_bookmarks,
         )
+        compacted = meeting_edits.keep_summary(existing, compacted, (clean_old, clean_new) if clean_old else None)
         compacted["compacted_data"]["dismissed_suggestions"] = prev_dismissed
         saved = self.db.upsert_conference(
             {
@@ -5199,6 +5296,7 @@ class KaonaCoordinator:
         self.ws_manager.broadcast_threadsafe({"type": "conference_updated", "conference": saved})
         return saved
 
+    @meeting_edits.one_at_a_time
     def dismiss_conference_speaker_suggestion(
         self,
         conf_id: str,
@@ -5235,6 +5333,7 @@ class KaonaCoordinator:
             known_voiceprints=self.db.list_speaker_voiceprints(),
             bookmarks=prev_bookmarks,
         )
+        compacted = meeting_edits.keep_summary(existing, compacted)
         compacted["compacted_data"]["dismissed_suggestions"] = prev_dismissed
         saved = self.db.upsert_conference(
             {
@@ -5264,20 +5363,21 @@ class KaonaCoordinator:
         if not existing:
             raise HTTPException(status_code=404, detail="Conférence introuvable.")
 
-        d_items = self.db.list_dictionary()
-        prev_dismissed = list((existing.get("compacted_data") or {}).get("dismissed_suggestions") or [])
-        prev_bookmarks = list((existing.get("compacted_data") or {}).get("bookmarks") or [])
-        compacted = build_compacted_conference(
-            title=existing["title"],
-            participants=existing["participants"],
-            segments=existing["segments"],
-            dictionary_items=d_items,
-            duration_sec=float(existing.get("duration_sec") or 0.0),
-            started_at_iso=existing.get("created_at"),
-            dismissed_suggestions=prev_dismissed,
-            known_voiceprints=self.db.list_speaker_voiceprints(),
-            bookmarks=prev_bookmarks,
-        )
+        def rebuild(meeting: Dict[str, Any]) -> Dict[str, Any]:
+            data = meeting.get("compacted_data") or {}
+            return build_compacted_conference(
+                title=meeting["title"],
+                participants=meeting["participants"],
+                segments=meeting["segments"],
+                dictionary_items=self.db.list_dictionary(),
+                duration_sec=float(meeting.get("duration_sec") or 0.0),
+                started_at_iso=meeting.get("created_at"),
+                dismissed_suggestions=list(data.get("dismissed_suggestions") or []),
+                known_voiceprints=self.db.list_speaker_voiceprints(),
+                bookmarks=list(data.get("bookmarks") or []),
+            )
+
+        compacted = rebuild(existing)
 
         # Try LLM enrichment if available (DeepSeek, Gemini, Claude, OpenAI, or Local Ollama)
         settings = self.db.get_settings()
@@ -5295,29 +5395,46 @@ class KaonaCoordinator:
             max_tokens=1600,
         )
 
+        written = None
         if ai_markdown and len(ai_markdown.strip()) > 60:
-            compacted = merge_ai_synthesis_into_compacted(
+            written = merge_ai_synthesis_into_compacted(
                 ai_response=ai_markdown,
-                compacted=compacted,
+                compacted=dict(compacted),
                 participants=compacted["participants"],
                 started_at_iso=existing.get("created_at"),
             )
+            written["compacted_data"]["ai_summary"] = True
 
-        saved = self.db.upsert_conference(
-            {
-                "id": conf_id,
-                "title": compacted["title"],
-                "participants": compacted["participants"],
-                "segments": compacted["segments"],
-                "full_transcript": compacted["full_transcript"],
-                "compacted_summary": compacted["compacted_summary"],
-                "compacted_data": compacted["compacted_data"],
-                "audio_path": existing.get("audio_path"),
-                "duration_sec": existing.get("duration_sec", 0.0),
-                "word_count": compacted["word_count"],
-                "status": "completed",
-            }
-        )
+        with self._meetings_lock:
+            # Only the summary is new: names, title, lines and marks are those of now, not of before the answer.
+            latest = self.db.get_conference(conf_id)
+            if not latest:
+                raise HTTPException(status_code=404, detail="Conférence introuvable.")
+            if not meeting_edits.same_content(existing, latest):
+                compacted = rebuild(latest)
+            if written:
+                written = meeting_edits.follow_renames(written, existing["segments"], latest["segments"])
+            # No model answers this time: the summary written before stays.
+            compacted = meeting_edits.keep_summary(written or latest, compacted)
+            old_data = latest.get("compacted_data") or {}
+            # A title typed by hand is never replaced.
+            title_by_user = bool(old_data.get("title_by_user"))
+            compacted["compacted_data"]["title_by_user"] = title_by_user
+            compacted["compacted_data"]["dismissed_suggestions"] = list(old_data.get("dismissed_suggestions") or [])
+            saved = self.db.upsert_conference(
+                {
+                    "id": conf_id,
+                    "title": latest["title"] if title_by_user else (written or compacted)["title"],
+                    "participants": compacted["participants"],
+                    "segments": compacted["segments"],
+                    "full_transcript": compacted["full_transcript"],
+                    "compacted_summary": compacted["compacted_summary"],
+                    "compacted_data": compacted["compacted_data"],
+                    "duration_sec": latest.get("duration_sec", 0.0),
+                    "word_count": compacted["word_count"],
+                    "status": latest.get("status") or "completed",
+                }
+            )
         self.ws_manager.broadcast_threadsafe({"type": "conference_updated", "conference": saved})
         return saved
 
@@ -5386,29 +5503,38 @@ class KaonaCoordinator:
                             }
                         )
 
-        compacted = build_compacted_conference(
-            title=existing.get("title") or "Conférence",
-            participants=participants,
-            segments=segments,
-            dictionary_items=d_items,
-            duration_sec=duration_sec,
-            started_at_iso=existing.get("created_at"),
-        )
-        saved = self.db.upsert_conference(
-            {
-                "id": conf_id,
-                "title": compacted["title"],
-                "participants": compacted["participants"],
-                "segments": compacted["segments"],
-                "full_transcript": compacted["full_transcript"],
-                "compacted_summary": compacted["compacted_summary"],
-                "compacted_data": compacted["compacted_data"],
-                "audio_path": audio_rel,
-                "duration_sec": duration_sec,
-                "word_count": compacted["word_count"],
-                "status": "completed",
-            }
-        )
+        with self._meetings_lock:
+            latest = self.db.get_conference(conf_id)
+            if not latest:
+                raise HTTPException(status_code=404, detail="Conférence introuvable.")
+            if not segments and (latest.get("segments") or (latest.get("full_transcript") or "").strip()):
+                raise HTTPException(status_code=422, detail="Rien n'a été reconnu dans l'enregistrement : le texte n'a pas changé.")
+            latest_data = latest.get("compacted_data") or {}
+            compacted = build_compacted_conference(
+                title=latest.get("title") or "Conférence",
+                participants=participants,
+                segments=segments,
+                dictionary_items=d_items,
+                duration_sec=duration_sec,
+                started_at_iso=latest.get("created_at"),
+                bookmarks=list(latest_data.get("bookmarks") or []),
+            )
+            compacted["compacted_data"]["title_by_user"] = bool(latest_data.get("title_by_user"))
+            saved = self.db.upsert_conference(
+                {
+                    "id": conf_id,
+                    "title": compacted["title"],
+                    "participants": compacted["participants"],
+                    "segments": compacted["segments"],
+                    "full_transcript": compacted["full_transcript"],
+                    "compacted_summary": compacted["compacted_summary"],
+                    "compacted_data": compacted["compacted_data"],
+                    "audio_path": audio_path_override,
+                    "duration_sec": duration_sec,
+                    "word_count": compacted["word_count"],
+                    "status": "completed",
+                }
+            )
         try:
             saved = self.enrich_conference_ai(conf_id)
         except Exception:
@@ -5456,9 +5582,8 @@ class KaonaCoordinator:
 
     def translate_conference(self, conf_id: str, target_lang: str = "en") -> Dict[str, Any]:
         """
-        Translates all segments (and compacted summary) of an existing or live conference into
-        `target_lang` ('fr', 'en', 'es', 'de') so the user can toggle between Version Originale,
-        Version Traduite, and Bilingue Côte-à-Côte!
+        Translates the segments and the summary of a conference into `target_lang`. Each language stays with the
+        conference: asked again, only what is new or was corrected goes to the language model.
         """
         existing = self.db.get_conference(conf_id)
         if not existing:
@@ -5468,76 +5593,74 @@ class KaonaCoordinator:
         settings = self.db.get_settings()
         api_keys = self.db.get_api_keys()
         d_items = self.db.list_dictionary()
-        segments = list(existing.get("segments") or [])
 
-        untranslated_why = None
-        translated_now = 0
-        for seg in segments:
-            src_txt = (seg.get("text") or "").strip()
-            if not src_txt:
-                continue
-            if seg.get("translated_text") and seg.get("translated_lang") == t_lang:
-                continue
+        def translate(text: str) -> Tuple[Optional[str], Optional[str]]:
             tr_txt, _, tr_mod, _ = self.llm.translate_text(
-                text=src_txt,
+                text=text,
                 target_lang=t_lang,
                 settings=settings,
                 api_keys=api_keys,
                 dictionary_items=d_items,
             )
+            # Never the original text stored as its own translation.
             if is_untranslated(tr_mod):
-                # Never the original text stored as its own translation. Nothing translated yet (no key, 100 %
-                # Local without Ollama): said at once. After a success, a blip leaves this segment for later.
-                untranslated_why = tr_mod
-                if not translated_now:
-                    break
-                continue
-            if tr_txt and tr_txt.strip():
-                seg["translated_text"] = tr_txt.strip()
-                seg["translated_lang"] = t_lang
-                translated_now += 1
-        if untranslated_why and not translated_now:
-            raise TranslationUnavailable(untranslated_why)
+                return None, tr_mod
+            return (tr_txt or "").strip() or None, None
 
-        compacted = build_compacted_conference(
-            title=existing["title"],
-            participants=existing["participants"],
-            segments=segments,
-            dictionary_items=d_items,
-            duration_sec=float(existing.get("duration_sec") or 0.0),
-            started_at_iso=existing.get("created_at"),
-        )
+        def kept(seg: Dict[str, Any]) -> Optional[str]:
+            known = (seg.get("translations") or {}).get(t_lang)
+            return known or (seg.get("translated_text") if seg.get("translated_lang") == t_lang else None)
 
-        # Also translate context_overview & compacted_summary if present
-        comp_data = dict(existing.get("compacted_data") or compacted["compacted_data"] or {})
-        src_summary = existing.get("compacted_summary") or compacted["compacted_summary"] or ""
-        if src_summary.strip():
-            tr_sum, _, sum_mod, _ = self.llm.translate_text(
-                text=src_summary[:3500],
-                target_lang=t_lang,
-                settings=settings,
-                api_keys=api_keys,
-                dictionary_items=d_items,
+        missing = [s for s in existing.get("segments") or [] if (s.get("text") or "").strip() and not kept(s)]
+        comp_data = dict(existing.get("compacted_data") or {})
+        summaries = dict(comp_data.get("translations") or {})
+        places: List[Tuple[Any, ...]] = []
+        sum_texts: List[str] = []
+        if t_lang not in summaries:
+            for place, text in meeting_edits.summary_texts(comp_data, meeting_edits.written_by_ai(existing)):
+                places.append(place)
+                sum_texts.append(text)
+
+        total = len(missing) + len(sum_texts)
+
+        def progress(done: int) -> None:
+            self.ws_manager.broadcast_threadsafe(
+                {"type": "conference_translate_progress", "conference_id": conf_id, "done": done, "total": total}
             )
-            if tr_sum and tr_sum.strip() and not is_untranslated(sum_mod):
-                comp_data["translated_summary"] = tr_sum.strip()
-                comp_data["translated_lang"] = t_lang
 
-        saved = self.db.upsert_conference(
-            {
-                "id": conf_id,
-                "title": existing["title"],
-                "participants": compacted["participants"],
-                "segments": compacted["segments"],
-                "full_transcript": compacted["full_transcript"],
-                "compacted_summary": existing.get("compacted_summary") or compacted["compacted_summary"],
-                "compacted_data": comp_data,
-                "audio_path": existing.get("audio_path"),
-                "duration_sec": existing.get("duration_sec", 0.0),
-                "word_count": compacted["word_count"],
-                "status": existing.get("status", "completed"),
-            }
-        )
+        seg_out, untranslated_why = meeting_edits.translate_all([s["text"] for s in missing], translate, progress)
+        new_texts = {id(s): t for s, t in zip(missing, seg_out) if t}
+        # Nothing answers (no key, 100 % Local without Ollama): said at once. After a success, a blip leaves the
+        # rest for later.
+        if untranslated_why and not new_texts:
+            raise TranslationUnavailable(untranslated_why)
+        if sum_texts:
+            sum_out, sum_why = meeting_edits.translate_all(sum_texts, translate, lambda n: progress(len(missing) + n))
+            if sum_why and not missing and not any(sum_out):
+                raise TranslationUnavailable(sum_why)
+            if all(sum_out):
+                summaries[t_lang] = meeting_edits.put_translation(comp_data, places, sum_out)
+
+        # The transcript may have been corrected during the translation: only the translations are written.
+        with self._meetings_lock:
+            latest = self.db.get_conference(conf_id)
+            if not latest:
+                raise HTTPException(status_code=404, detail="Conférence introuvable.")
+            translated = {s.get("id"): (s.get("text"), new_texts.get(id(s)) or kept(s)) for s in existing.get("segments") or []}
+            segments = list(latest.get("segments") or [])
+            for seg in segments:
+                src_txt, tr_txt = translated.get(seg.get("id"), (None, None))
+                if tr_txt and src_txt == seg.get("text"):
+                    older = {seg["translated_lang"]: seg["translated_text"]} if seg.get("translated_text") and seg.get("translated_lang") else {}
+                    seg["translations"] = {**older, **(seg.get("translations") or {}), t_lang: tr_txt}
+                    seg["translated_text"] = tr_txt
+                    seg["translated_lang"] = t_lang
+            latest_data = dict(latest.get("compacted_data") or {})
+            if summaries.get(t_lang) and latest_data.get("context_overview") == comp_data.get("context_overview"):
+                latest_data["translations"] = {**(latest_data.get("translations") or {}), t_lang: summaries[t_lang]}
+                latest_data["translated_summary"] = meeting_edits.summary_markdown(summaries[t_lang])
+                latest_data["translated_lang"] = t_lang
+            saved = self.db.upsert_conference({**latest, "segments": segments, "compacted_data": latest_data})
         self.ws_manager.broadcast_threadsafe({"type": "conference_updated", "conference": saved})
         return saved
 
@@ -5931,6 +6054,7 @@ class HistoryUpdateInput(BaseModel):
 
 class ConferenceStartInput(BaseModel):
     title: Optional[str] = "Conférence"
+    title_by_user: bool = False
     participants: Optional[List[str]] = None
 
 
@@ -5940,6 +6064,7 @@ class ConferenceSpeakerInput(BaseModel):
 
 class ConferenceFromTextInput(BaseModel):
     title: Optional[str] = "Conférence"
+    title_by_user: bool = False
     participants: Optional[List[str]] = None
     raw_transcript: str
 
@@ -5948,6 +6073,8 @@ class ConferenceUpdateInput(BaseModel):
     title: Optional[str] = None
     participants: Optional[List[str]] = None
     segments: Optional[List[Dict[str, Any]]] = None
+    # One line and what changes in it: {"id", "text" | "speaker" | "translated_text" + "translated_lang"}
+    line: Optional[Dict[str, str]] = None
     rename_speaker: Optional[Dict[str, str]] = None
     human_notes: Optional[str] = None
     granola_summary: Optional[str] = None
@@ -6073,7 +6200,7 @@ def _sync_os_startup_entry(enabled: bool, start_minimized: bool = True) -> bool:
                     shortcut.TargetPath = str(ROOT_DIR / "Lancer Kaolu Voice (Silencieux).vbs")
                     shortcut.Arguments = "--silent" if start_minimized else ""
                     shortcut.WorkingDirectory = str(ROOT_DIR)
-                shortcut.Description = "Kaolu Voice - Dictée Vocale IA Hybride"
+                shortcut.Description = "Kaolu Voice"
                 shortcut.save()
                 for p in legacy_lnks:
                     p.unlink(missing_ok=True)
@@ -6142,7 +6269,7 @@ def _sync_os_startup_entry(enabled: bool, start_minimized: bool = True) -> bool:
                 "[Desktop Entry]\n"
                 "Type=Application\n"
                 "Name=Kaolu Voice\n"
-                "Comment=Kaolu Voice - Hybrid AI Voice Dictation\n"
+                "Comment=Hybrid AI Voice Dictation\n"
                 f"Exec={exec_line}\n"
                 "Icon=kaolu-voice\n"
                 "Terminal=false\n"
@@ -6282,10 +6409,19 @@ async def get_status():
 
 @app.post("/api/engine/shutdown")
 async def api_engine_shutdown():
-    """Cleanly shut down this engine instance (loopback + X-Kaona-Token required)
-    when the interactive desktop app needs to replace an orphaned background/sandbox instance."""
+    """Cleanly shut down this engine instance (loopback + X-Kaona-Token required), when the desktop app
+    quits or needs to replace an orphaned background/sandbox instance.
+
+    A meeting still being recorded is saved first; `saving_meeting` tells the caller to wait for it."""
+    saving_meeting = bool(coordinator._active_conference_id) or coordinator._conference_end is not None
+
     def _terminate_self() -> None:
         time.sleep(0.15)
+        if saving_meeting:
+            try:
+                coordinator.stop_conference()
+            except Exception:
+                pass
         try:
             coordinator.shutdown()
         except Exception:
@@ -6301,7 +6437,7 @@ async def api_engine_shutdown():
         os._exit(0)
 
     threading.Thread(target=_terminate_self, daemon=True).start()
-    return {"ok": True, "shutting_down": True, "pid": os.getpid()}
+    return {"ok": True, "shutting_down": True, "saving_meeting": saving_meeting, "pid": os.getpid()}
 
 
 @app.post("/api/dictation/start")
@@ -6869,6 +7005,7 @@ async def api_start_conference(payload: ConferenceStartInput):
         coordinator.start_conference,
         payload.title or "Conférence",
         payload.participants,
+        payload.title_by_user,
     )
 
 
@@ -6889,6 +7026,7 @@ async def api_create_conference_from_text(payload: ConferenceFromTextInput):
         payload.title or "Conférence",
         payload.participants or [coordinator.get_user_self_label(), "Interlocuteur 2"],
         payload.raw_transcript,
+        payload.title_by_user,
     )
 
 
@@ -7068,7 +7206,7 @@ async def api_list_voice_commands():
 
 @app.delete("/api/conferences/{conf_id}")
 async def api_delete_conference(conf_id: str):
-    ok = coordinator.db.delete_conference(conf_id)
+    ok = await asyncio.to_thread(coordinator.delete_conference, conf_id)
     coordinator.ws_manager.broadcast_threadsafe({"type": "conference_deleted", "id": conf_id})
     return {"deleted": ok}
 

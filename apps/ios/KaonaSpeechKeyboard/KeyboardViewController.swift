@@ -128,6 +128,8 @@ public final class KeyboardSessionCoordinator: ObservableObject {
     }
     public var currentIsAutocorrectDisabledByHost: Bool = false
     public var currentIsTechnicalContentType: Bool = false
+    /// A key that goes to the next keyboard, in the fields where a password manager can fill (KaonaSharedConfig).
+    public var showsPasswordsKey: Bool = false
     private var lastLocalKeystrokeTime: CFTimeInterval = 0
 
     public func markLocalKeystroke() {
@@ -2117,6 +2119,15 @@ public final class KeyboardSessionCoordinator: ObservableObject {
             isSecureTextEntry: proxy.isSecureTextEntry,
             textContentTypeRaw: kaonaContentTypeRaw(of: proxy)
         )
+        let wantsPasswords = KaonaSharedConfig.wantsPasswordsKey(
+            isEmailKeyboard: proxy.keyboardType == .emailAddress,
+            textContentTypeRaw: kaonaContentTypeRaw(of: proxy),
+            isSensitive: isSecure
+        )
+        if showsPasswordsKey != wantsPasswords {
+            objectWillChange.send()
+            showsPasswordsKey = wantsPasswords
+        }
         if currentIsSecureField != isSecure {
             objectWillChange.send()
             currentIsSecureField = isSecure
@@ -4048,6 +4059,7 @@ private struct KeyDescriptor {
         case pageSwitch(String, AppleKeyboardPage)
         case emojiSwitch
         case globeSwitch
+        case passwordsSwitch
         case space
         case returnKey
     }
@@ -4156,6 +4168,13 @@ public final class AppleUIKitKeyboardCanvas: UIView {
             if oldValue != spaceLabel {
                 invalidateBaseCache()
                 setNeedsDisplay()
+            }
+        }
+    }
+    public var showPasswordsKey: Bool = false {
+        didSet {
+            if oldValue != showPasswordsKey {
+                rebuildKeysAndRedraw()
             }
         }
     }
@@ -4544,6 +4563,11 @@ public final class AppleUIKitKeyboardCanvas: UIView {
 
         built.append(KeyDescriptor(id: "emoji", kind: .emojiSwitch, frame: CGRect(x: curX, y: yRow4, width: emojiW, height: keyH)))
         curX += emojiW + keyGap
+        if showPasswordsKey {
+            let passwordsW: CGFloat = 38.0
+            built.append(KeyDescriptor(id: "passwords", kind: .passwordsSwitch, frame: CGRect(x: curX, y: yRow4, width: passwordsW, height: keyH)))
+            curX += passwordsW + keyGap
+        }
 
         let returnX = W - sidePad - returnW
         let spaceW = max(80.0, returnX - keyGap - curX)
@@ -4768,7 +4792,7 @@ public final class AppleUIKitKeyboardCanvas: UIView {
             } else {
                 fill = isPressed ? letterFill : specialFill
             }
-        case .delete, .pageSwitch, .emojiSwitch, .globeSwitch:
+        case .delete, .pageSwitch, .emojiSwitch, .globeSwitch, .passwordsSwitch:
             fill = isPressed ? letterFill : specialFill
         }
         fill.setFill()
@@ -4812,6 +4836,9 @@ public final class AppleUIKitKeyboardCanvas: UIView {
 
         case .globeSwitch:
             drawCenteredSymbol("globe", pointSize: 18.0, weight: .regular, tint: textColor, in: k.frame)
+
+        case .passwordsSwitch:
+            drawCenteredSymbol("key.fill", pointSize: 16.0, weight: .regular, tint: textColor, in: k.frame)
 
         case .pageSwitch(let label, _):
             let font = UIFont.systemFont(ofSize: 15.5, weight: .regular)
@@ -4952,7 +4979,7 @@ public final class AppleUIKitKeyboardCanvas: UIView {
                     }
                 }
 
-            case .emojiSwitch, .globeSwitch, .returnKey:
+            case .emojiSwitch, .globeSwitch, .passwordsSwitch, .returnKey:
                 break
             }
 
@@ -5228,7 +5255,7 @@ public final class AppleUIKitKeyboardCanvas: UIView {
                     coordinator?.page = .emoji
                 }
 
-            case .globeSwitch:
+            case .globeSwitch, .passwordsSwitch:
                 coordinator?.proxyAdvanceInputMode?()
 
             case .delete:
@@ -5800,6 +5827,7 @@ private struct AppleUIKitKeyboardRepresentable: UIViewRepresentable {
     let page: AppleKeyboardPage
     let isDark: Bool
     let showGlobeKey: Bool
+    let showPasswordsKey: Bool
     let uiLanguage: KaonaUILanguage
     let physicalLayout: KaonaPhysicalLayout
 
@@ -5808,6 +5836,7 @@ private struct AppleUIKitKeyboardRepresentable: UIViewRepresentable {
         view.coordinator = coordinator
         view.isDark = isDark
         view.showGlobeKey = showGlobeKey
+        view.showPasswordsKey = showPasswordsKey
         view.uiLanguage = uiLanguage
         view.physicalLayout = physicalLayout
         view.spaceLabel = KaonaL10n.bilingualSpaceLabel(
@@ -5847,6 +5876,9 @@ private struct AppleUIKitKeyboardRepresentable: UIViewRepresentable {
         }
         if uiView.showGlobeKey != showGlobeKey {
             uiView.showGlobeKey = showGlobeKey
+        }
+        if uiView.showPasswordsKey != showPasswordsKey {
+            uiView.showPasswordsKey = showPasswordsKey
         }
         let desiredSpace = KaonaL10n.bilingualSpaceLabel(
             uiLanguage,
@@ -6086,6 +6118,7 @@ struct KaonaKeyboardRootView: View {
                         page: coordinator.page,
                         isDark: isDark,
                         showGlobeKey: coordinator.needsInputModeSwitchKey,
+                        showPasswordsKey: coordinator.showsPasswordsKey,
                         uiLanguage: coordinator.uiLanguage,
                         physicalLayout: coordinator.physicalLayout
                     )
@@ -8880,6 +8913,7 @@ struct KaonaKeyboardRootView: View {
                 page: coordinator.emojiSearchCanvasPage,
                 isDark: isDark,
                 showGlobeKey: coordinator.needsInputModeSwitchKey,
+                showPasswordsKey: false,
                 uiLanguage: coordinator.uiLanguage,
                 physicalLayout: coordinator.physicalLayout
             )

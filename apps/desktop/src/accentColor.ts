@@ -1,16 +1,19 @@
 import type { TranslationKey } from "./i18n/translations";
 
-/** Accent colours offered in Settings. The first one (empty) keeps the colour of the app. */
+/**
+ * Accent colours offered in Settings, the same in every Kaolu app. The first one (empty) keeps the
+ * colour of the theme. A saved colour that is not in the list stays, shown as the custom one.
+ */
 export const ACCENT_CHOICES: Array<{ id: string; hex: string; labelKey: TranslationKey }> = [
-  { id: "default", hex: "", labelKey: "acc.default" },
+  { id: "auto", hex: "", labelKey: "acc.default" },
+  { id: "kaolu", hex: "#c4a8ff", labelKey: "acc.kaolu" },
   { id: "blue", hex: "#6ea8ff", labelKey: "acc.blue" },
   { id: "cyan", hex: "#5fd4e6", labelKey: "acc.cyan" },
-  { id: "green", hex: "#6fcf97", labelKey: "acc.green" },
-  { id: "violet", hex: "#b392f5", labelKey: "acc.violet" },
   { id: "pink", hex: "#f472b6", labelKey: "acc.pink" },
   { id: "red", hex: "#f87171", labelKey: "acc.red" },
   { id: "orange", hex: "#fb923c", labelKey: "acc.orange" },
   { id: "amber", hex: "#fbbf24", labelKey: "acc.amber" },
+  { id: "silver", hex: "#cbd5e1", labelKey: "acc.silver" },
 ];
 
 export const ACCENT_STORAGE_KEY = "kaona:flow:accent";

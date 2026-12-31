@@ -22,6 +22,12 @@ class InstallerHygieneTests(unittest.TestCase):
         self.assertNotIn("$SMSTARTUP", nsi)
         self.assertRegex(read("engine/storage/db.py"), r'"open_at_login": False,')
 
+    def test_app_shows_its_short_name_only(self):
+        # Taskbar and Task Manager (file description), startup shortcut, macOS menu bar.
+        self.assertIn('"FileDescription" "Kaolu Voice" `', read("installer/build_win_release.ps1"))
+        self.assertIn('shortcut.Description = "Kaolu Voice"\n', read("engine/main.py"))
+        self.assertIn('button.toolTip = "Kaolu Voice"\n', read("apps/macos/KaonaSpeechMac.swift"))
+
     def test_r2_launch_unticked_on_first_install(self):
         nsi = read("installer/kaolu-voice.nsi")
         finish = nsi.index("!insertmacro MUI_PAGE_FINISH")

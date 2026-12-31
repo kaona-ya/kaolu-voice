@@ -1017,12 +1017,10 @@ class DatabaseManager:
             det_lang = det.get("language", "en")
             det_raw = det.get("raw_locale", "").lower()
             seed_settings["keyboard_layout"] = "azerty" if (det_lang == "fr" and "ca" not in det_raw and "ch" not in det_raw) else "qwerty"
-            if det_lang == "fr":
-                seed_settings["whisper_language"] = "fr+en"
-            elif det_lang == "en":
-                seed_settings["whisper_language"] = "en"
-            else:
-                seed_settings["whisper_language"] = "auto"
+            # Many people dictate in another language than the one of their system: forced to English,
+            # the model translates what they say.
+            seed_settings["whisper_language"] = "fr+en" if det_lang == "fr" else "auto"
+            if det_lang not in ("fr", "en"):
                 seed_settings["conference_live_translate_to"] = det_lang if det_lang in ("fr", "en", "es", "de") else "en"
 
         for k, v in seed_settings.items():
@@ -2241,6 +2239,29 @@ class DatabaseManager:
                     (limit,),
                 ).fetchall()
                 return [self._hydrate_conference_row(r) for r in rows]
+            finally:
+                conn.close()
+
+    def list_interrupted_conferences(self) -> List[Dict[str, Any]]:
+        """Conferences still marked as being recorded. When the engine starts, none of them is."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute("SELECT * FROM conferences WHERE status='recording'").fetchall()
+                return [self._hydrate_conference_row(r) for r in rows]
+            finally:
+                conn.close()
+
+    def close_interrupted_conference(self, conf_id: str, compacted_data: Dict[str, Any]) -> None:
+        """Closed without a new date: a fuller copy of the same meeting, on another computer, stays the newest."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    "UPDATE conferences SET status='completed', compacted_data_json=? WHERE id=? AND status='recording'",
+                    (json.dumps(compacted_data, ensure_ascii=False), conf_id),
+                )
+                conn.commit()
             finally:
                 conn.close()
 

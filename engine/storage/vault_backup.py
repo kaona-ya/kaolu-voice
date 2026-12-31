@@ -167,7 +167,7 @@ def get_vault_summary(db: Any) -> Dict[str, Any]:
 
 def create_vault_backup(
     db: Any,
-    app_version: str = "2.12.0",
+    app_version: str = "2.14.0",
     include_audio: bool = False,
     password: Optional[str] = None,
 ) -> Tuple[bytes, str, Dict[str, Any]]:
@@ -330,12 +330,52 @@ def _create_pre_restore_snapshot(db: Any) -> Optional[str]:
         return None
 
 
+# Tables whose rows carry the date of their last change.
+_DATED_TABLES = ("style_profiles", "notes", "conferences", "speaker_voiceprints")
+# Tables a new installation fills with starters, and what does not tell a starter from an edited row.
+_STARTER_TABLES = {"dictionary": "word", "snippets": "trigger_phrase", "style_profiles": "id"}
+_NOT_CONTENT = ("id", "created_at", "updated_at", "frequency_used")
+
+
+def _changed_at(value: Any) -> float:
+    try:
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _content(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in row.items() if k not in _NOT_CONTENT}
+
+
+def _starter_rows(db: Any, conn: sqlite3.Connection) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """The starters of a new installation, by table then by key."""
+    if not hasattr(db, "_seed_starters"):
+        return {}
+    blank = sqlite3.connect(":memory:")
+    blank.row_factory = sqlite3.Row
+    try:
+        for table in _STARTER_TABLES:
+            blank.execute(conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()[0])
+        db._seed_starters(blank)
+        return {
+            table: {str(row[key]).lower(): dict(row) for row in blank.execute(f"SELECT * FROM {table}")}
+            for table, key in _STARTER_TABLES.items()
+        }
+    finally:
+        blank.close()
+
+
 def _copy_table_rows_merge(
     src_conn: sqlite3.Connection,
     dst_conn: sqlite3.Connection,
     table: str,
     natural_unique_col: Optional[str] = None,
+    starters: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> int:
+    """Adds what is missing here. A row that is here too only changes when the backup holds a later version
+    of it, or when the one here is a starter nobody edited."""
     src_tables = {r[0] for r in src_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     if table not in src_tables:
         return 0
@@ -350,28 +390,38 @@ def _copy_table_rows_merge(
     merged = 0
     placeholders = ", ".join("?" for _ in common_cols)
     cols_sql = ", ".join(common_cols)
+    set_clause = ", ".join(f"{c}=?" for c in common_cols if c != "id")
+
+    def row_here(where: str, value: Any) -> Optional[Dict[str, Any]]:
+        found = dst_conn.execute(f"SELECT * FROM {table} WHERE {where}", (value,)).fetchone()
+        return dict(zip(dst_cols, tuple(found))) if found else None
 
     for r in rows:
         rd = dict(r)
-        if natural_unique_col and natural_unique_col in rd and rd[natural_unique_col]:
-            ex = dst_conn.execute(
-                f"SELECT id FROM {table} WHERE {natural_unique_col} = ? COLLATE NOCASE",
-                (rd[natural_unique_col],),
-            ).fetchone()
-            if ex:
-                upd_cols = [c for c in common_cols if c != "id"]
-                set_clause = ", ".join(f"{c}=?" for c in upd_cols)
-                dst_conn.execute(
-                    f"UPDATE {table} SET {set_clause} WHERE id=?",
-                    (*[rd[c] for c in upd_cols], ex[0]),
-                )
-                merged += 1
-                continue
-        dst_conn.execute(
-            f"INSERT OR REPLACE INTO {table} ({cols_sql}) VALUES ({placeholders})",
-            tuple(rd[c] for c in common_cols),
-        )
-        merged += 1
+        here = None
+        if natural_unique_col and rd.get(natural_unique_col):
+            here = row_here(f"{natural_unique_col} = ? COLLATE NOCASE", rd[natural_unique_col])
+        here = here or row_here("id = ?", rd.get("id"))
+        if here is None:
+            dst_conn.execute(
+                f"INSERT INTO {table} ({cols_sql}) VALUES ({placeholders})", tuple(rd[c] for c in common_cols)
+            )
+            merged += 1
+            continue
+        starter = (starters or {}).get(str(here.get(natural_unique_col or "id")).lower())
+        ours = {c: here[c] for c in common_cols}
+        if _content(ours) == _content(rd):
+            continue
+        untouched = starter is not None and _content(starter) == _content(here)
+        later = table in _DATED_TABLES and _changed_at(rd.get("updated_at")) > _changed_at(here.get("updated_at"))
+        if untouched or later:
+            if here.get("audio_path"):
+                rd["audio_path"] = here["audio_path"]  # the recording kept on this computer
+            dst_conn.execute(
+                f"UPDATE {table} SET {set_clause} WHERE id=?",
+                (*[rd[c] for c in common_cols if c != "id"], here["id"]),
+            )
+            merged += 1
     return merged
 
 
@@ -398,6 +448,13 @@ def restore_vault_backup(
             src_sqlite = tmp_dir / "kaona_flow.sqlite"
             src_sqlite.write_bytes(zf.read("kaona_flow.sqlite"))
 
+            # Nothing is touched without the copy that lets the user go back.
+            pre_snap = _create_pre_restore_snapshot(db)
+            if not pre_snap:
+                raise RuntimeError(
+                    "La copie de sécurité n'a pas pu être écrite : rien n'a été restauré. Vérifie l'espace libre du disque."
+                )
+
             # Safe path-traversal-proof extraction of optional media folders
             restored_audio = 0
             for member in names:
@@ -414,7 +471,6 @@ def restore_vault_backup(
                                 dest.write_bytes(zf.read(member))
                                 restored_audio += 1
 
-        pre_snap = _create_pre_restore_snapshot(db)
         restored_counts: Dict[str, int] = {}
 
         with db._lock:
@@ -432,9 +488,10 @@ def restore_vault_backup(
                         "speaker_voiceprints",
                     ):
                         dst_conn.execute(f"DELETE FROM {tbl}")
-                restored_counts["dictionary"] = _copy_table_rows_merge(src_conn, dst_conn, "dictionary", "word")
-                restored_counts["snippets"] = _copy_table_rows_merge(src_conn, dst_conn, "snippets", "trigger_phrase")
-                restored_counts["styles"] = _copy_table_rows_merge(src_conn, dst_conn, "style_profiles", None)
+                starters = _starter_rows(db, dst_conn)
+                restored_counts["dictionary"] = _copy_table_rows_merge(src_conn, dst_conn, "dictionary", "word", starters.get("dictionary"))
+                restored_counts["snippets"] = _copy_table_rows_merge(src_conn, dst_conn, "snippets", "trigger_phrase", starters.get("snippets"))
+                restored_counts["styles"] = _copy_table_rows_merge(src_conn, dst_conn, "style_profiles", None, starters.get("style_profiles"))
                 restored_counts["notes"] = _copy_table_rows_merge(src_conn, dst_conn, "notes", None)
                 restored_counts["history"] = _copy_table_rows_merge(src_conn, dst_conn, "history", None)
                 restored_counts["conferences"] = _copy_table_rows_merge(src_conn, dst_conn, "conferences", None)

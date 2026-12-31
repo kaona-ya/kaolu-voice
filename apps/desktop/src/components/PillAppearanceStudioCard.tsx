@@ -26,12 +26,12 @@ import {
   PillSurfaceStyle,
   PillTargetLabelMode,
 } from "../pillTheme";
+import { BRAND } from "../brand";
 import { useI18n, type TranslationKey } from "../i18n/I18nContext";
 
 interface PillAppearanceStudioCardProps {
   settings: any;
   isDark: boolean;
-  bgCard: string;
   bgSubtle: string;
   bgHoverRow: string;
   textPrimary: string;
@@ -46,7 +46,6 @@ const PREVIEW_BARS = [0.18, 0.34, 0.62, 0.88, 0.52, 0.28, 0.74, 0.96, 0.92, 0.68
 export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> = ({
   settings,
   isDark,
-  bgCard,
   bgSubtle,
   bgHoverRow,
   textPrimary,
@@ -176,18 +175,8 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
   );
 
   return (
-    <div className={`p-5 rounded-2xl border space-y-5 ${bgCard}`}>
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div>
-          <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-            <Palette className="w-4 h-4 text-(--kg-tint-ink)" />
-            <span>{t("ps.title")}</span>
-          </h3>
-          <p className={`text-xs mt-0.5 ${textSecondary}`}>
-            {t("ps.hint")}
-          </p>
-        </div>
+    <div className="vk-body vk-body--wide">
+      <div className="flex justify-end">
         <button
           type="button"
           onClick={resetAppearanceDefaults}
@@ -283,7 +272,7 @@ export const PillAppearanceStudioCard: React.FC<PillAppearanceStudioCardProps> =
                 )}
                 {cfg.pill_show_app_name && cfg.pill_target_label_mode !== "hidden" && (
                   <span style={{ color: visuals.textPrimaryColor }} className="text-note font-medium">
-                    {cfg.pill_target_label_mode === "style_name" ? t("sty.n.code") : "Antigravity"}
+                    {cfg.pill_target_label_mode === "style_name" ? t("sty.n.code") : BRAND.app}
                   </span>
                 )}
                 {cfg.pill_show_app_name && cfg.pill_target_label_mode !== "hidden" && cfg.pill_show_timer && (

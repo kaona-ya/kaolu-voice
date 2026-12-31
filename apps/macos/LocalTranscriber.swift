@@ -25,7 +25,7 @@ final class LocalTranscriber {
     var localeIdentifier: String
 
     static let vocabulary = [
-        "Kaona", "Kaolu Voice", "Kaolu Player", "Kaolu Player", "Kaolu Capture", "Kaona Connect",
+        "Kaolu", "Kaona", "Kaolu Voice", "Kaolu Player", "Kaolu Capture", "Kaona Connect",
         "Uppwind", "Tauri", "Claude",
     ]
 

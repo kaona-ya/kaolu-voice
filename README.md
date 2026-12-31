@@ -22,9 +22,9 @@
   <a href="#english">English</a>
 </p>
 
-| Un style par appli | Réglages |
+| Accueil et dictées | Réunions |
 | --- | --- |
-| ![Ponctuation et ton adaptés à la fenêtre active](docs/screenshots/styles-par-appli.webp) | ![Langue, apparence et thèmes](docs/screenshots/parametres.webp) |
+| ![L'accueil : dictée en direct et dernières dictées](docs/screenshots/accueil.webp) | ![Une réunion : résumé, points clés, décisions et actions](docs/screenshots/reunions.webp) |
 
 <sub>Captures prises avec des données de démonstration.</sub>
 

@@ -42,6 +42,7 @@ import { gigabytes, megabytes } from "../i18n/units";
 import { KaonaToggleCheckbox } from "./KaonaMotionKit";
 import { IS_MAC, IS_WIN, IS_WINDOWS_STORE } from "../platform";
 import { KaonaSelect } from "./KaonaSelect";
+import { SetRow } from "./KaoluUi";
 
 interface SharedCardThemeProps {
   isDark: boolean;
@@ -55,18 +56,9 @@ interface SharedCardThemeProps {
   onUpdateSetting: (key: string, value: any) => void;
 }
 
-export const StudioVoiceAndStorageCards: React.FC<SharedCardThemeProps> = ({
-  isDark,
-  bgCard,
-  bgSubtle,
-  textPrimary,
-  textSecondary,
-  btnPrimary,
-  btnSecondary,
-  settings,
-  onUpdateSetting,
-}) => {
-  const { t, lang } = useI18n();
+/** Strength of the voice filter and a before / after listening of the last seconds. */
+export const StudioVoiceSettings: React.FC<SharedCardThemeProps> = ({ bgSubtle, textPrimary, textSecondary, btnSecondary, settings, onUpdateSetting }) => {
+  const { t } = useI18n();
 
   const [svStatus, setSvStatus] = useState<StudioVoiceStatus | null>(null);
   const [abLoading, setAbLoading] = useState(false);
@@ -77,25 +69,9 @@ export const StudioVoiceAndStorageCards: React.FC<SharedCardThemeProps> = ({
   } | null>(null);
   const [abError, setAbError] = useState<string | null>(null);
 
-  const [storageStats, setStorageStats] = useState<AudioStorageStats | null>(null);
-  const [compressing, setCompressing] = useState(false);
-  const [cleaning, setCleaning] = useState(false);
-  const [storageFlash, setStorageFlash] = useState<string | null>(null);
-
-  const loadBoth = async () => {
-    try {
-      const [sv, st] = await Promise.all([
-        apiFetch<StudioVoiceStatus>("/api/audio/studio-voice/status"),
-        apiFetch<AudioStorageStats>("/api/storage/stats"),
-      ]);
-      setSvStatus(sv);
-      setStorageStats(st);
-    } catch {}
-  };
-
   useEffect(() => {
-    loadBoth();
-  }, [settings.studio_voice_enabled, settings.audio_retention_days]);
+    apiFetch<StudioVoiceStatus>("/api/audio/studio-voice/status").then(setSvStatus).catch(() => {});
+  }, [settings.studio_voice_enabled]);
 
   const handleBuildAbPreview = async () => {
     setAbLoading(true);
@@ -113,73 +89,14 @@ export const StudioVoiceAndStorageCards: React.FC<SharedCardThemeProps> = ({
     }
   };
 
-  const handleCompressWavs = async () => {
-    setCompressing(true);
-    setStorageFlash(null);
-    try {
-      const res = await apiFetch<any>("/api/storage/compress", { method: "POST" });
-      if (res?.stats) setStorageStats(res.stats);
-      setStorageFlash(
-        t("adv.compressedArchivesCompressedToOpus", { compressed: res.compressed, savedMb: res.saved_mb, elapsedMs: res.elapsed_ms })
-      );
-    } catch (err: any) {
-      setStorageFlash(err?.message || t("adv.storage.compressError"));
-    } finally {
-      setCompressing(false);
-    }
-  };
-
-  const handleRunCleanup = async () => {
-    setCleaning(true);
-    setStorageFlash(null);
-    try {
-      const res = await apiFetch<any>("/api/storage/cleanup", {
-        method: "POST",
-        body: JSON.stringify({ retention_days: Number(settings.audio_retention_days ?? 90) }),
-      });
-      if (res?.stats) setStorageStats(res.stats);
-      setStorageFlash(
-        t("adv.retentionAppliedDeletedfilesExpiredAudio", { deletedFiles: res.deleted_files, freedMb: res.freed_mb })
-      );
-    } catch {}
-    setCleaning(false);
-  };
-
-  const svEnabled = Boolean(settings.studio_voice_enabled);
   const svStrength = Number(settings.studio_voice_strength ?? 0.85);
 
   return (
-    <div className="space-y-4">
-      {/* 1. Neural Studio Voice Filter (GTCRN) */}
-      <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className={`text-sm font-semibold flex items-center gap-1.5 ${textPrimary}`}>
-                <Mic className="w-4 h-4 text-(--kg-tint-ink)" />
-                <span>{t("adv.neuralStudioVoiceFilterGtcrn")}</span>
-              </h3>
-              <span className="k-note">
-                {t("set.onProcessor")}
-              </span>
-              {svStatus?.nvidia_broadcast_detected && (
-                <span className="k-note k-note--ok">
-                  {t("set.nvidiaNoise")}
-                </span>
-              )}
-            </div>
-            <p className={`text-xs ${textSecondary}`}>
-              {t("adv.suppressesFanHumKeyboardClicks")}
-            </p>
-          </div>
-
-          <KaonaToggleCheckbox
-            aria-label={t("adv.neuralStudioVoiceFilterGtcrn")}
-            checked={svEnabled}
-            onChange={(e) => onUpdateSetting("studio_voice_enabled", e.target.checked)}
-          />
-        </div>
-
+    <div className="vk-body">
+        <p className={`text-note ${textSecondary}`}>
+          {t("set.onProcessor")}
+          {svStatus?.nvidia_broadcast_detected ? ` · ${t("set.nvidiaNoise")}` : ""}
+        </p>
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
           <div className={`sm:col-span-7 p-3 rounded-xl border flex items-center gap-3 ${bgSubtle}`}>
             <span className={`text-xs shrink-0 ${textSecondary}`}>
@@ -248,30 +165,62 @@ export const StudioVoiceAndStorageCards: React.FC<SharedCardThemeProps> = ({
             </div>
           </div>
         )}
-      </div>
+    </div>
+  );
+};
 
-      {/* 2. Audio Opus Compression & Disk Retention Policy */}
-      <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div className="space-y-0.5">
-            <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-              <HardDrive className="w-4 h-4 text-[#68bdb0]" />
-              <span>
-                {t("adv.opusAudioCompressionDiskRetention")}
-              </span>
-            </h3>
-            <p className={`text-xs ${textSecondary}`}>
-              {t("adv.automaticallyCompressesDictationsMeeting")}
-            </p>
-          </div>
+/** Compression of the kept sound, and how long it stays on this computer. */
+export const AudioStorageSettings: React.FC<SharedCardThemeProps> = ({ bgSubtle, textPrimary, btnPrimary, btnSecondary, settings, onUpdateSetting }) => {
+  const { t, lang } = useI18n();
+  const [storageStats, setStorageStats] = useState<AudioStorageStats | null>(null);
+  const [compressing, setCompressing] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const [storageFlash, setStorageFlash] = useState<string | null>(null);
 
-          {storageStats && (
-            <div className="px-3 py-1.5 rounded-xl bg-[#68bdb0]/15 border border-[#68bdb0]/35 text-xs font-mono text-[#9fd9cf]">
-              {megabytes(storageStats.total_mb, lang)} ({storageStats.opus_count} Opus • {storageStats.wav_count} WAV)
-            </div>
-          )}
-        </div>
 
+  useEffect(() => {
+    apiFetch<AudioStorageStats>("/api/storage/stats").then(setStorageStats).catch(() => {});
+  }, [settings.audio_retention_days]);
+
+  const handleCompressWavs = async () => {
+    setCompressing(true);
+    setStorageFlash(null);
+    try {
+      const res = await apiFetch<any>("/api/storage/compress", { method: "POST" });
+      if (res?.stats) setStorageStats(res.stats);
+      setStorageFlash(
+        t("adv.compressedArchivesCompressedToOpus", { compressed: res.compressed, savedMb: res.saved_mb, elapsedMs: res.elapsed_ms })
+      );
+    } catch (err: any) {
+      setStorageFlash(err?.message || t("adv.storage.compressError"));
+    } finally {
+      setCompressing(false);
+    }
+  };
+
+  const handleRunCleanup = async () => {
+    setCleaning(true);
+    setStorageFlash(null);
+    try {
+      const res = await apiFetch<any>("/api/storage/cleanup", {
+        method: "POST",
+        body: JSON.stringify({ retention_days: Number(settings.audio_retention_days ?? 90) }),
+      });
+      if (res?.stats) setStorageStats(res.stats);
+      setStorageFlash(
+        t("adv.retentionAppliedDeletedfilesExpiredAudio", { deletedFiles: res.deleted_files, freedMb: res.freed_mb })
+      );
+    } catch {}
+    setCleaning(false);
+  };
+
+  return (
+    <div className="vk-body">
+        {storageStats && (
+          <p className={`text-note tabular-nums ${textPrimary}`}>
+            {megabytes(storageStats.total_mb, lang)} · {storageStats.opus_count} Opus · {storageStats.wav_count} WAV
+          </p>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
           <label
             className={`sm:col-span-5 p-3 rounded-xl border flex items-center gap-2.5 text-xs cursor-pointer select-none ${bgSubtle} ${textPrimary}`}
@@ -284,7 +233,7 @@ export const StudioVoiceAndStorageCards: React.FC<SharedCardThemeProps> = ({
             <span>{t("adv.autoCompressToOpus28")}</span>
           </label>
 
-          <div className="sm:col-span-4">
+          <div className="sm:col-span-3">
             <KaonaSelect
               value={String(settings.audio_retention_days ?? 90)}
               onChange={(e) => onUpdateSetting("audio_retention_days", parseInt(e.target.value, 10))}
@@ -298,7 +247,7 @@ export const StudioVoiceAndStorageCards: React.FC<SharedCardThemeProps> = ({
             </KaonaSelect>
           </div>
 
-          <div className="sm:col-span-3 flex justify-end gap-2">
+          <div className="sm:col-span-4 flex justify-end gap-2">
             {storageStats && storageStats.wav_count > 0 ? (
               <button
                 type="button"
@@ -327,33 +276,18 @@ export const StudioVoiceAndStorageCards: React.FC<SharedCardThemeProps> = ({
         </div>
 
         {storageFlash && <div className="text-xs text-[#9fd9cf] font-medium">{storageFlash}</div>}
-      </div>
     </div>
   );
 };
 
-export const MobileMcpAndOtaCards: React.FC<SharedCardThemeProps & { versionInfo: any }> = ({
-  isDark,
-  bgCard,
-  bgSubtle,
-  textPrimary,
-  textSecondary,
-  btnPrimary,
-  btnSecondary,
-  versionInfo,
-}) => {
+/** Pairing of a phone. Mounted only while its line is unfolded: opening it asks for a new code. */
+export const MobilePairingSettings: React.FC<SharedCardThemeProps> = ({ isDark, bgCard, bgSubtle, textPrimary, textSecondary, btnPrimary, btnSecondary }) => {
   const { t, lang } = useI18n();
 
   const [pairing, setPairing] = useState<MobilePairingInfo | null>(null);
   const [qrMode, setQrMode] = useState<"continuity" | "native" | "legacy">("native");
   const [selectedIp, setSelectedIp] = useState<string>("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  const [mcpInfo, setMcpInfo] = useState<any>(null);
-  const [showMcpTools, setShowMcpTools] = useState(false);
-
-  const [otaInfo, setOtaInfo] = useState<any>(null);
-  const [otaBusy, setOtaBusy] = useState(false);
 
   const loadPairing = async (ipArg?: string, newCode = false) => {
     try {
@@ -372,9 +306,6 @@ export const MobileMcpAndOtaCards: React.FC<SharedCardThemeProps & { versionInfo
     loadPairing(undefined, true);
     // Code d'inscription (10 min) et liste des appareils : rafraîchis tant que la carte est ouverte.
     const timer = window.setInterval(() => loadPairing(), 20000);
-    apiFetch("/api/mcp/info")
-      .then(setMcpInfo)
-      .catch(() => {});
     return () => window.clearInterval(timer);
   }, []);
 
@@ -382,33 +313,6 @@ export const MobileMcpAndOtaCards: React.FC<SharedCardThemeProps & { versionInfo
     await navigator.clipboard.writeText(txt);
     setCopiedId(id);
     window.setTimeout(() => setCopiedId(null), 1600);
-  };
-
-  const handleCheckSignedOta = async () => {
-    if (IS_WINDOWS_STORE) return; // the Store updates the app
-    setOtaBusy(true);
-    try {
-      const res = await apiFetch("/api/version/check-update", { method: "POST" });
-      setOtaInfo(res);
-    } catch {
-      setOtaInfo({ remote_checked: false });
-    }
-    setOtaBusy(false);
-  };
-
-  const handleDownloadSignedOta = async () => {
-    if (IS_WINDOWS_STORE) return;
-    setOtaBusy(true);
-    try {
-      const res = await apiFetch("/api/version/download-update", { method: "POST" });
-      setOtaInfo((prev: any) => ({ ...(prev || {}), download_state: res }));
-    } catch {}
-    setOtaBusy(false);
-  };
-
-  const handleApplySignedOta = async () => {
-    if (IS_WINDOWS_STORE) return;
-    await apiFetch("/api/version/apply-update", { method: "POST" });
   };
 
   const allIps = pairing ? [...(pairing.lan_ips || []), ...(pairing.tailscale_ips || [])] : [];
@@ -431,22 +335,8 @@ export const MobileMcpAndOtaCards: React.FC<SharedCardThemeProps & { versionInfo
   const shownCode = !pairing ? "" : qrMode === "continuity" ? pairing.browser_enrollment_code || "" : pairing.enrollment_code;
 
   return (
-    <div className="space-y-4">
-      {/* 1. Mobile QR Code Pairing & Wireless Continuity Mic (TLS épinglé, code saisi, appareils révocables) */}
-      <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div className="space-y-0.5">
-            <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-              <QrCode className="w-4 h-4 text-(--kg-tint-ink)" />
-              <span>
-                {t("adv.mobileQrPairingWirelessContinuity")}
-              </span>
-            </h3>
-            <p className={`text-xs ${textSecondary}`}>
-              {t("adv.pairingScanThenCode")}
-            </p>
-          </div>
-
+    <div className="vk-body">
+        <div className="flex justify-end">
           {pairing && (
             <button
               type="button"
@@ -677,32 +567,39 @@ export const MobileMcpAndOtaCards: React.FC<SharedCardThemeProps & { versionInfo
             </div>
           </div>
         )}
-      </div>
+    </div>
+  );
+};
 
-      {/* 2. Built-in Local MCP Server (`kaolu-voice-mcp`) */}
-      <div className={`p-5 rounded-2xl border space-y-3.5 ${bgCard}`}>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div className="space-y-0.5">
-            <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-              <Cpu className="w-4 h-4 text-[#68bdb0]" />
-              <span>
-                {t("adv.builtInLocalMcpServer")}
-              </span>
-            </h3>
-            <p className={`text-xs ${textSecondary}`}>
-              {t("adv.giveAntigravityClaudeCodeOr")}
-            </p>
-          </div>
+/** What an assistant on this computer needs to read the dictations and the notes. */
+export const McpSettings: React.FC<SharedCardThemeProps> = ({ bgSubtle, textSecondary, btnPrimary }) => {
+  const { t } = useI18n();
+  const [mcpInfo, setMcpInfo] = useState<any>(null);
+  const [showMcpTools, setShowMcpTools] = useState(false);
+  const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    apiFetch("/api/mcp/info").then(setMcpInfo).catch(() => {});
+  }, []);
+
+  const copyConfig = async () => {
+    await navigator.clipboard.writeText(JSON.stringify(mcpInfo.client_config, null, 2));
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
+
+  return (
+    <div className="vk-body">
+        <div className="flex justify-end">
           {mcpInfo?.client_config && (
             <button
               type="button"
-              onClick={() => copyText(JSON.stringify(mcpInfo.client_config, null, 2), "mcp_json")}
+              onClick={copyConfig}
               className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${btnPrimary}`}
             >
-              {copiedId === "mcp_json" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               <span className="k-lab">
-                {copiedId === "mcp_json"
+                {copied
                   ? t("adv.mcpConfigCopied")
                   : t("adv.copyMcpJsonConfig")}
               </span>
@@ -737,96 +634,6 @@ export const MobileMcpAndOtaCards: React.FC<SharedCardThemeProps & { versionInfo
             ))}
           </div>
         )}
-      </div>
-
-      {/* 3. Microsoft Store build: the Store installs updates (no kaona-api request, no button). */}
-      {IS_WINDOWS_STORE && (
-        <div className={`p-5 rounded-2xl border space-y-1 ${bgCard}`}>
-          <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-            <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            <span>{t("settings.storeVersion", { version: versionInfo?.version || "" })}</span>
-          </h3>
-          <p className={`text-xs ${textSecondary}`}>{t("settings.storeManaged")}</p>
-        </div>
-      )}
-
-      {/* 3. Signed Cryptographic OTA Auto-Updater (not in the Store build) */}
-      {!IS_WINDOWS_STORE && (
-      <div className={`p-5 rounded-2xl border space-y-3 ${bgCard}`}>
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="space-y-0.5">
-            <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>
-                {t("adv.signedAutomaticUpdatesVVersion", { version: versionInfo?.version || "" })}
-              </span>
-            </h3>
-            <p className={`text-xs ${textSecondary}`}>{t("updates.desc")}</p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCheckSignedOta}
-              disabled={otaBusy}
-              className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${btnSecondary}`}
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${otaBusy ? "animate-spin" : ""}`} />
-              <span className="k-lab">{t("adv.checkSignedChannel")}</span>
-            </button>
-
-            {otaInfo?.update_available && otaInfo?.download_state?.status !== "ready" && (
-              <button
-                type="button"
-                onClick={handleDownloadSignedOta}
-                disabled={otaBusy}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${btnPrimary}`}
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span className="k-lab">v{otaInfo.latest_version}</span>
-              </button>
-            )}
-
-            {otaInfo?.download_state?.status === "ready" && (
-              <button
-                type="button"
-                onClick={handleApplySignedOta}
-                className="k-liquid k-liquid--sm flex items-center gap-1.5 cursor-pointer k-liquid--accent"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span className="k-lab">{t("adv.installVerifiedUpdate")}</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* A clear "up to date" state (never a reinstall offer), and the notes of an
-            available version in 3 to 4 short points. */}
-        {otaInfo?.up_to_date && otaInfo?.remote_checked && (
-          <div className="k-note k-note--ok">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>{t("updates.upToDate", { version: otaInfo.version || versionInfo?.version || "" })}</span>
-          </div>
-        )}
-        {otaInfo?.update_available && (
-          <div className={`p-3 rounded-xl border text-xs space-y-1.5 ${bgSubtle}`}>
-            <div className={`font-semibold ${textPrimary}`}>{t("updates.available", { version: otaInfo.latest_version })}</div>
-            {shortReleaseNotes(otaInfo.release_notes).length > 0 && (
-              <ul className={`list-disc ps-4 space-y-0.5 ${textSecondary}`}>
-                {shortReleaseNotes(otaInfo.release_notes).map((n) => (
-                  <li key={n}>{n}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-        {otaInfo && !otaInfo.remote_checked && (
-          <div className={`p-3 rounded-xl border text-xs ${bgSubtle} ${textSecondary}`}>
-            {t(otaInfo.strict_local_only ? "upd.strictLocal" : "upd.noAnswer")}
-          </div>
-        )}
-      </div>
-      )}
     </div>
   );
 };
@@ -880,8 +687,8 @@ function base64ToBlob(b64: string, mime = "application/octet-stream"): Blob {
   return new Blob([out], { type: mime });
 }
 
-export const HardwareModelsAndDiarizationCards: React.FC<SharedCardThemeProps> = ({
-  bgCard,
+/** Speech models of this computer, and the recognition of who speaks in a meeting. */
+export const HardwareModelsSettings: React.FC<SharedCardThemeProps> = ({
   bgSubtle,
   textPrimary,
   textSecondary,
@@ -982,25 +789,11 @@ export const HardwareModelsAndDiarizationCards: React.FC<SharedCardThemeProps> =
   const isDiarDownloading = diarBusy || diarStatus?.download?.status === "downloading";
 
   return (
-    <div className="space-y-4">
-      {/* 1. Hardware-Aware Whisper Model Manager */}
-      <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div className="space-y-0.5">
-            <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-              <Cpu className="w-4 h-4 text-(--kg-tint-ink)" />
-              <span>
-                {t("adv.hardwareProfileLocalFasterWhisper")}
-              </span>
-            </h3>
-            <p className={`text-xs ${textSecondary}`}>
-              {t("adv.automaticGpuCpuCalibrationAnd")}
-              {hwStatus?.cache_dir ? ` (${hwStatus.cache_dir})` : ""}
-            </p>
-          </div>
-
+    <div className="vk-body">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <span className={`text-note font-mono truncate ${textSecondary}`}>{hwStatus?.cache_dir}</span>
           {hwStatus?.hardware && (
-            <div className="px-3 py-1.5 rounded-xl bg-(--kg-tint)/15 border border-(--kg-tint)/35 text-xs font-mono text-[#e6d7ff]">
+            <div className="k-state">
               {hwStatus.hardware.gpu_name}
               {hwStatus.hardware.vram_total_mb > 0
                 ? ` • ${gigabytes(hwStatus.hardware.vram_total_mb / 1024, lang)}`
@@ -1102,36 +895,15 @@ export const HardwareModelsAndDiarizationCards: React.FC<SharedCardThemeProps> =
             ))}
           </div>
         )}
-      </div>
-
-      {/* 2. Neural CPU Speaker Diarization (WeSpeaker ResNet34 ONNX — 0 MB VRAM) */}
-      <div className={`p-5 rounded-2xl border space-y-3.5 ${bgCard}`}>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-                <Users className="w-4 h-4 text-[#68bdb0]" />
-                <span>
-                  {t("adv.neuralConferenceSpeakerDiarizationWespea")}
-                </span>
-              </h3>
-              <span className="k-note">
-                {t("set.onProcessor")}
-              </span>
-            </div>
-            <p className={`text-xs ${textSecondary}`}>
-              {t("adv.separatesUpTo8Speakers")}
-            </p>
+        <div className="ku-set__row vk-sep">
+          <div className="ku-set__text">
+            <b>{t("ku.whoSpeaks")}</b>
+            <small>{t("adv.separatesUpTo8Speakers")}</small>
           </div>
-
           {diarStatus?.neural_ready ? (
-            <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-semibold flex items-center gap-1.5">
-              <Check className="w-3.5 h-3.5" />
-              <span>
-                WeSpeaker 256-D ({megabytes(diarStatus.model_size_mb, lang)}
-
-                {diarStatus.last_latency_ms > 0 ? ` • ${diarStatus.last_latency_ms} ms` : ""})
-              </span>
+            <span className="k-state k-state--ok">
+              {t("adv.active")} · {megabytes(diarStatus.model_size_mb, lang)}
+              {diarStatus.last_latency_ms > 0 ? ` · ${diarStatus.last_latency_ms} ms` : ""}
             </span>
           ) : (
             <button
@@ -1153,7 +925,7 @@ export const HardwareModelsAndDiarizationCards: React.FC<SharedCardThemeProps> =
         {isDiarDownloading && (
           <div className={`p-3 rounded-xl border space-y-1.5 text-xs ${bgSubtle}`}>
             <div className="flex items-center justify-between font-mono text-note">
-              <span>WeSpeaker VoxCeleb ResNet34 ONNX</span>
+              <span>{t("ku.whoSpeaks")}</span>
               <span>
                 {diarStatus?.download?.downloaded_mb || 0} / {megabytes(diarStatus?.download?.total_mb || 26.5, lang)} (
                 {diarStatus?.download?.percent || 0}%)
@@ -1175,27 +947,21 @@ export const HardwareModelsAndDiarizationCards: React.FC<SharedCardThemeProps> =
         )}
 
         {diarErr && <div className="text-xs text-amber-300">{diarErr}</div>}
-      </div>
     </div>
   );
 };
 
-export const SovereigntyVaultAndUipiCards: React.FC<
-  SharedCardThemeProps & { onVaultRestored?: () => void }
-> = ({
-  isDark,
+/** Backup of the dictionary, notes and dictations in one file, and its return. */
+export const VaultSettings: React.FC<SharedCardThemeProps & { onVaultRestored?: () => void }> = ({
   bgCard,
   bgSubtle,
   textPrimary,
   textSecondary,
   btnPrimary,
   btnSecondary,
-  settings,
-  onUpdateSetting,
   onVaultRestored,
 }) => {
   const { t, lang } = useI18n();
-  const strictLocal = Boolean(settings.strict_local_only);
 
   const [vault, setVault] = useState<VaultSummary | null>(null);
   const [includeAudio, setIncludeAudio] = useState<boolean>(false);
@@ -1212,27 +978,18 @@ export const SovereigntyVaultAndUipiCards: React.FC<
   } | null>(null);
   const [restorePassword, setRestorePassword] = useState<string>("");
   const [restoring, setRestoring] = useState<boolean>(false);
-
-  const [uipi, setUipi] = useState<UipiBridgeStatus | null>(null);
-  const [uipiBusy, setUipiBusy] = useState<boolean>(false);
-  const [uipiErr, setUipiErr] = useState<string | null>(null);
+  const [confirmReplace, setConfirmReplace] = useState<boolean>(false);
 
   const refreshAll = async () => {
     try {
       const v = await apiFetch<VaultSummary>("/api/vault/summary");
       setVault(v);
     } catch {}
-    if (IS_WIN && !IS_WINDOWS_STORE) {
-      try {
-        const u = await apiFetch<UipiBridgeStatus>("/api/win32/uipi/status");
-        setUipi(u);
-      } catch {}
-    }
   };
 
   useEffect(() => {
     refreshAll();
-  }, [strictLocal]);
+  }, []);
 
   const handleExportVault = async () => {
     setExporting(true);
@@ -1280,6 +1037,7 @@ export const SovereigntyVaultAndUipiCards: React.FC<
     setVaultErr(null);
     setVaultFlash(null);
     setRestorePassword("");
+    setConfirmReplace(false);
     try {
       const buf = await file.arrayBuffer();
       const b64 = arrayBufferToBase64(buf);
@@ -1324,6 +1082,7 @@ export const SovereigntyVaultAndUipiCards: React.FC<
         }),
       });
       setPendingArchive(null);
+      setConfirmReplace(false);
       setRestorePassword("");
       await refreshAll();
       onVaultRestored?.();
@@ -1338,67 +1097,8 @@ export const SovereigntyVaultAndUipiCards: React.FC<
     }
   };
 
-  const handleToggleUipi = async () => {
-    if (IS_WINDOWS_STORE) return; // no scheduled task nor elevation in the Store build
-    if (!uipi) return;
-    setUipiBusy(true);
-    setUipiErr(null);
-    try {
-      const endpoint = uipi.bridge_running ? "/api/win32/uipi/disable" : "/api/win32/uipi/enable";
-      const next = await apiFetch<UipiBridgeStatus>(endpoint, { method: "POST" });
-      setUipi(next);
-    } catch {
-      setUipiErr(t("adv.uacConfirmationCancelled"));
-    } finally {
-      setUipiBusy(false);
-    }
-  };
-
-  // Réinstalle le pont par-dessus une tâche d'ancienne version.
-  const handleUpdateUipi = async () => {
-    if (IS_WINDOWS_STORE) return;
-    setUipiBusy(true);
-    setUipiErr(null);
-    try {
-      setUipi(await apiFetch<UipiBridgeStatus>("/api/win32/uipi/enable", { method: "POST" }));
-    } catch {
-      setUipiErr(t("adv.uacConfirmationCancelled"));
-    } finally {
-      setUipiBusy(false);
-    }
-  };
-
   return (
-    <div className="space-y-4">
-      {/* 1. 1-Click Mode 100% Local Strict (Air-Gapped Sovereignty) + Encrypted .kaona-backup Vault */}
-      <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`}>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div className="space-y-0.5 max-w-2xl">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-                <Lock className="w-4 h-4 text-(--kg-tint-ink)" />
-                <span>
-                  {t("adv.100StrictLocalModeEncrypted")}
-                </span>
-              </h3>
-              {strictLocal && (
-                <span className="k-state k-state--ok">
-                  <Lock className="w-3 h-3 inline-block align-[-2px] mr-0.5" />{t("adv.airGappedActive")}
-                </span>
-              )}
-            </div>
-            <p className={`text-xs ${textSecondary}`}>
-              {t("adv.blocks100OfOutboundNetwork")}
-            </p>
-          </div>
-
-          <KaonaToggleCheckbox
-            aria-label={t("adv.toggle100StrictLocalMode")}
-            checked={strictLocal}
-            onChange={(e) => onUpdateSetting("strict_local_only", e.target.checked)}
-          />
-        </div>
-
+    <div className="vk-body">
         {vault && (
           <div className={`p-3 rounded-xl border flex flex-wrap items-center gap-x-4 gap-y-1 text-note font-mono ${bgSubtle} ${textSecondary}`}>
             <span><BookOpen className="w-3.5 h-3.5 inline-block align-[-2px] mr-1" />{vault.counts.dictionary} {t("adv.words")}</span>
@@ -1515,6 +1215,30 @@ export const SovereigntyVaultAndUipiCards: React.FC<
                     ? ` • ${pendingArchive.inspect.manifest.hostname}`
                     : ""}
                 </span>
+                {confirmReplace ? (
+                <div role="alertdialog" aria-label={t("adv.fullReplace")} className="w-full flex items-center justify-between gap-3 flex-wrap">
+                  <span className={`flex-1 min-w-[240px] ${textPrimary}`}>{t("adv.fullReplaceWarning")}</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      autoFocus
+                      disabled={restoring}
+                      onClick={() => setConfirmReplace(false)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${btnSecondary}`}
+                    >
+                      <span className="k-lab">{t("common.cancel")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={restoring}
+                      onClick={() => handleExecuteRestore("replace")}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${btnPrimary}`}
+                    >
+                      <span className="k-lab">{restoring ? "…" : t("adv.fullReplace")}</span>
+                    </button>
+                  </div>
+                </div>
+                ) : (
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -1529,7 +1253,7 @@ export const SovereigntyVaultAndUipiCards: React.FC<
                   <button
                     type="button"
                     disabled={restoring}
-                    onClick={() => handleExecuteRestore("replace")}
+                    onClick={() => setConfirmReplace(true)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${btnSecondary}`}
                     title={
                       t("adv.anAutomaticSnapshotOfYour")
@@ -1538,6 +1262,7 @@ export const SovereigntyVaultAndUipiCards: React.FC<
                     <span className="k-lab">{t("adv.fullReplace")}</span>
                   </button>
                 </div>
+                )}
               </div>
             )}
           </div>
@@ -1545,49 +1270,68 @@ export const SovereigntyVaultAndUipiCards: React.FC<
 
         {vaultFlash && <div className="text-xs text-emerald-300 font-medium">{vaultFlash}</div>}
         {vaultErr && <div className="text-xs text-amber-300">{vaultErr}</div>}
-      </div>
+    </div>
+  );
+};
 
-      {/* 2. Windows UIPI bridge: not in the Microsoft Store build (scheduled task + elevation). */}
-      {IS_WINDOWS_STORE && (
-        <div className={`p-5 rounded-2xl border space-y-1 ${bgCard}`}>
-          <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-            <ShieldCheck className="w-4 h-4 text-amber-300" />
-            <span>{t("adv.windowsAdministratorWindowInjectionZero")}</span>
-          </h3>
-          <p className={`text-xs ${textSecondary}`}>{t("adv.uipiStoreUnavailable")}</p>
-        </div>
-      )}
+/** Pasting into the windows of an administrator (Windows only, not in the Microsoft Store build). */
+export const AdminWindowsSettings: React.FC<Pick<SharedCardThemeProps, "btnPrimary" | "btnSecondary">> = ({ btnPrimary, btnSecondary }) => {
+  const { t } = useI18n();
+  const [uipi, setUipi] = useState<UipiBridgeStatus | null>(null);
+  const [uipiBusy, setUipiBusy] = useState<boolean>(false);
+  const [uipiErr, setUipiErr] = useState<string | null>(null);
 
-      {/* 2. Windows UIPI Zero-UAC Administrator Injection Bridge */}
-      {IS_WIN && !IS_WINDOWS_STORE && (
-        <div className={`p-5 rounded-2xl border space-y-3 ${bgCard}`}>
-          <div className="flex items-start justify-between gap-3 flex-wrap">
-            <div className="space-y-0.5 max-w-2xl">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className={`text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-                  <ShieldCheck className="w-4 h-4 text-amber-300" />
-                  <span>
-                    {t("adv.windowsAdministratorWindowInjectionZero")}
-                  </span>
-                </h3>
-                {uipi?.bridge_running || uipi?.engine_elevated ? (
-                  <span className="k-state k-state--ok">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 align-middle mr-1" />{t("adv.active")}
-                  </span>
-                ) : (
-                  <span className="k-count">
-                    {t("adv.clipboardFallback")}
-                  </span>
-                )}
-              </div>
-              <p className={`text-xs ${textSecondary}`}>
-                {t("adv.windowsUipiBlocksStandardApps")}
-              </p>
-              <p className={`text-note ${textSecondary}`}>
-                {t("adv.noteWhileTheBridgeIs")}
-              </p>
-            </div>
+  useEffect(() => {
+    if (IS_WIN && !IS_WINDOWS_STORE) apiFetch<UipiBridgeStatus>("/api/win32/uipi/status").then(setUipi).catch(() => {});
+  }, []);
 
+  const handleToggleUipi = async () => {
+    if (IS_WINDOWS_STORE) return; // no scheduled task nor elevation in the Store build
+    if (!uipi) return;
+    setUipiBusy(true);
+    setUipiErr(null);
+    try {
+      const endpoint = uipi.bridge_running ? "/api/win32/uipi/disable" : "/api/win32/uipi/enable";
+      const next = await apiFetch<UipiBridgeStatus>(endpoint, { method: "POST" });
+      setUipi(next);
+    } catch {
+      setUipiErr(t("adv.uacConfirmationCancelled"));
+    } finally {
+      setUipiBusy(false);
+    }
+  };
+
+  // Réinstalle le pont par-dessus une tâche d'ancienne version.
+  const handleUpdateUipi = async () => {
+    if (IS_WINDOWS_STORE) return;
+    setUipiBusy(true);
+    setUipiErr(null);
+    try {
+      setUipi(await apiFetch<UipiBridgeStatus>("/api/win32/uipi/enable", { method: "POST" }));
+    } catch {
+      setUipiErr(t("adv.uacConfirmationCancelled"));
+    } finally {
+      setUipiBusy(false);
+    }
+  };
+
+  if (!IS_WIN) return null;
+  const title = t("adv.windowsAdministratorWindowInjectionZero");
+  if (IS_WINDOWS_STORE) return <SetRow id="admin-windows" title={title} note={t("adv.uipiStoreUnavailable")} />;
+  return (
+    <>
+          <SetRow
+            id="admin-windows"
+            title={title}
+            note={
+              <>
+                {t("adv.windowsUipiBlocksStandardApps")} {t("adv.noteWhileTheBridgeIs")}
+              </>
+            }
+          >
+            <span className={`k-state${uipi?.bridge_running || uipi?.engine_elevated ? " k-state--ok" : ""}`}>
+              {uipi?.bridge_running || uipi?.engine_elevated ? t("adv.active") : t("adv.clipboardFallback")}
+            </span>
             {!uipi?.engine_elevated && (
               <button
                 type="button"
@@ -1607,7 +1351,7 @@ export const SovereigntyVaultAndUipiCards: React.FC<
                 </span>
               </button>
             )}
-          </div>
+          </SetRow>
 
           {uipi?.task_outdated && !uipi?.engine_elevated && (
             <div className="flex items-center justify-between gap-3 flex-wrap rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2">
@@ -1625,9 +1369,7 @@ export const SovereigntyVaultAndUipiCards: React.FC<
             </div>
           )}
 
-          {uipiErr && <div className="text-xs text-amber-300">{uipiErr}</div>}
-        </div>
-      )}
-    </div>
+          {uipiErr && <div className="text-xs text-amber-300 pb-3">{uipiErr}</div>}
+    </>
   );
 };

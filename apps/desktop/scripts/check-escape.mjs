@@ -62,7 +62,9 @@ test("a key already used by a field or a list, a combination and a repeat close 
 test("every window of the app closes with Escape", () => {
   const read = (file) => fs.readFileSync(new URL(`../src/components/${file}.tsx`, import.meta.url), "utf8");
   const dashboard = read("Dashboard");
-  for (const name of ["bugModalOpen", "showImportTranscriptModal", "showExportConfDrawer"]) assert.match(dashboard, new RegExp(`useEscapeLayer\\([^\\n]*${name}`), name);
+  assert.match(dashboard, /useEscapeLayer\(bugModalOpen/);
+  // The menus and the names of the Meetings page share one floating sheet.
+  assert.match(read("MeetingParts"), /function SheetPopover[\s\S]*?useEscapeLayer\(true, onClose\)/);
   for (const file of ["AskMemoryModal", "OnboardingTour"]) assert.match(read(file), /useEscapeLayer\(open, /, file);
 });
 

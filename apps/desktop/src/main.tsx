@@ -4,15 +4,28 @@ import { activateFlowSounds, initKaonaKitEnvironment, listenKaonaSounds } from "
 import { App } from "./App";
 import { openEngineSocket } from "./api";
 import "./index.css";
+import "../../../vendor/kaolu-ui/1.0.2/kaolu-ui.js";
+import "../../../vendor/kaolu-ui/1.0.2/kaolu-ui.css";
+import "./kaolu.css";
+import "./meetings.css";
 import "./aura-g.js";
 import { initAccentColor } from "./accentColor";
 import { initLocalUi } from "./localUi";
+import { readWindowStyle } from "./windowStyle";
+import { isCalmMode } from "./kaonaKit";
 import { normalizeLangCode } from "./i18n/languages";
 import { translateKey, type TranslationKey } from "./i18n/translations";
 
 initKaonaKitEnvironment();
 initAccentColor();
 initLocalUi();
+// The shared kit follows the "Reduce animations" setting of the app too.
+const systemCalm = window.KaoluUI.reducedMotion;
+window.KaoluUI.reducedMotion = () => isCalmMode() || systemCalm();
+if ((new URLSearchParams(window.location.search).get("window") || "dashboard") === "dashboard") {
+  window.KaoluUI.setWindowStyle(readWindowStyle());
+  window.KaoluUI.tips();
+}
 activateFlowSounds();
 listenKaonaSounds();
 

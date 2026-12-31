@@ -6,11 +6,17 @@ electron-builder copies every file of build/appx into the package's assets folde
 .scale-200 variants are picked by Windows on high-DPI screens (MRT naming).
 
   StoreLogo          50 x 50     (Store listing, package logo)
-  Square44x44Logo    44 x 44     (taskbar, Start list, app list)
+  Square44x44Logo    44 x 44     (Start list, app list)
   SmallTile          71 x 71
   Square150x150Logo 150 x 150    (medium Start tile)
   Wide310x150Logo   310 x 150    (wide tile)
   LargeTile         310 x 310
+
+  Square44x44Logo.targetsize-N                        plated form
+  Square44x44Logo.targetsize-N_altform-unplated       taskbar, Alt+Tab, dark theme
+  Square44x44Logo.targetsize-N_altform-lightunplated  the same places, light theme
+
+Without the two "unplated" forms, Windows puts the icon on a plate in the taskbar.
 """
 from pathlib import Path
 from PIL import Image
@@ -27,6 +33,8 @@ ASSETS = {
     "Wide310x150Logo": (310, 150),
     "LargeTile": (310, 310),
 }
+TARGET_SIZES = (16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256)
+TARGET_FORMS = ("", "_altform-unplated", "_altform-lightunplated")
 
 
 def render(master: Image.Image, w: int, h: int) -> Image.Image:
@@ -46,7 +54,10 @@ def main() -> None:
     for name, (w, h) in ASSETS.items():
         render(master, w, h).save(OUT / f"{name}.png", optimize=True)
         render(master, w * 2, h * 2).save(OUT / f"{name}.scale-200.png", optimize=True)
-    print(f"{len(ASSETS) * 2} Store assets written to {OUT}")
+    for size in TARGET_SIZES:
+        for form in TARGET_FORMS:
+            render(master, size, size).save(OUT / f"Square44x44Logo.targetsize-{size}{form}.png", optimize=True)
+    print(f"{len(ASSETS) * 2 + len(TARGET_SIZES) * len(TARGET_FORMS)} Store assets written to {OUT}")
 
 
 if __name__ == "__main__":

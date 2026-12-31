@@ -278,12 +278,13 @@ html:not([data-theme]) .living-cover {
   );
 }
 
-/* ─── Window shell: three rounded islands (sidebar, content, details) on the window background ─── */
+/* ─── Window shell: sidebar, content and details on the window background. The surface of the
+   three panels comes from the window style (vendor/kaolu-ui, data-ku-window). ─── */
 .kaona-shell {
   --insp-w: 282px;
   position: relative;
   display: grid;
-  grid-template-columns: var(--side-w, 280px) minmax(0, 1fr);
+  grid-template-columns: var(--side-w, 272px) minmax(0, 1fr);
   gap: 8px;
   padding: 8px;
   height: 100vh;
@@ -295,7 +296,7 @@ html:not([data-theme]) .living-cover {
   overflow: hidden;
 }
 .kaona-shell.has-insp {
-  grid-template-columns: var(--side-w, 280px) minmax(0, 1fr) var(--insp-w);
+  grid-template-columns: var(--side-w, 272px) minmax(0, 1fr) var(--insp-w);
 }
 
 .kaona__side,
@@ -305,26 +306,20 @@ html:not([data-theme]) .living-cover {
   z-index: 2;
   min-height: 0;
   min-width: 0;
-  border-radius: 12px;
-  background: var(--kg-island);
-  box-shadow: var(--kg-island-edge);
 }
 
-.kaona__side {
+/* The panel keeps its corners; the part inside it scrolls. */
+.kaona__main {
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 16px 10px 10px;
 }
-
-.kaona__main {
+.kaona__content {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 40px 18px 28px;
-  background: var(--kg-island);
-  box-shadow: var(--kg-island-edge);
 }
-.kaona-shell.has-insp .kaona__main {
+.kaona-shell.has-insp .kaona__content {
   padding-top: 22px;
 }
 
@@ -414,7 +409,7 @@ html[data-theme="light"] .k-aura.k-aura--danger:hover,
 .k-winbar {
   position: fixed;
   top: 0;
-  inset-inline-start: calc(var(--side-w, 280px) + 16px);
+  inset-inline-start: calc(var(--side-w, 272px) + 16px);
   inset-inline-end: 0;
   height: 18px;
   z-index: 60;
@@ -463,6 +458,10 @@ html[data-theme="light"] .k-aura.k-aura--danger:hover,
 .k-winbtn:hover {
   background: rgba(255, 255, 255, 0.08);
   color: var(--k-fg);
+}
+/* In the corner of the window: same centre as its rounding, or the red would stick out of it. */
+.k-winbtn--close {
+  border-start-end-radius: calc(var(--ku-win-r, 28px) - 10px);
 }
 .k-winbtn.k-winbtn--close:hover,
 .k-winbtn.k-winbtn--close:active {
@@ -546,35 +545,6 @@ html[data-theme="light"] .k-aura.k-aura--danger:hover,
   height: 22px;
   opacity: 1;
 }
-.kaona-shell.is-mac .kaona__side {
-  padding-top: 16px;
-}
-
-/* Sidebar resize handle, on the sidebar's inner edge */
-.side-resize {
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  inset-inline-start: calc(var(--side-w, 280px) + 9px);
-  width: 6px;
-  cursor: col-resize;
-  z-index: 15;
-}
-.side-resize::after {
-  content: "";
-  position: absolute;
-  top: 12px;
-  bottom: 12px;
-  inset-inline-start: 2px;
-  width: 2px;
-  border-radius: 2px;
-  background: transparent;
-  transition: background 0.15s ease;
-}
-.side-resize:hover::after {
-  background: var(--kg-tint-line);
-}
-
 /* Brand: values of the Kaolu Suite wordmark */
 .brand {
   display: flex;
@@ -607,42 +577,6 @@ html[data-theme="light"] .k-aura.k-aura--danger:hover,
   width: max-content;
 }
 
-/* Main action of the sidebar: dictate */
-.side__open-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 38px;
-  margin: 0 2px 14px;
-  padding: 0 8px 0 12px;
-  border: 0;
-  border-radius: 11px;
-  background: var(--kg-tint-soft);
-  box-shadow: inset 0 0 0 1px var(--kg-tint-line);
-  color: var(--k-fg);
-  font-weight: 600;
-  font-size: var(--text-item);
-  line-height: 16px;
-  text-align: start;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-.side__open-btn > svg {
-  flex: none;
-  color: var(--kg-tint-ink);
-}
-.side__open-btn > span {
-  flex: 1;
-  min-width: 0;
-}
-.side__open-btn:hover {
-  background: color-mix(in srgb, var(--kg-tint) 22%, transparent);
-}
-.side__open-btn.is-listening {
-  background: rgba(239, 68, 68, 0.18);
-  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.5);
-  color: #fecaca;
-}
 .kaona__side kbd,
 .k-kbd {
   color: var(--k-muted);
@@ -675,135 +609,6 @@ html[data-theme="light"] .k-key {
   background: rgba(20, 24, 34, 0.06);
   box-shadow: inset 0 0 0 1px rgba(20, 24, 34, 0.05);
 }
-.kaona-shell.is-rail .nav__item .k-keys {
-  display: none;
-}
-html[data-theme="light"] .side__open-btn.is-listening {
-  color: #991b1b;
-}
-
-/* Secondary sidebar buttons (Ask Memory, strict local) */
-.side__ask {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 34px;
-  margin: 0 2px 8px;
-  padding: 0 8px 0 12px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--kg-island);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k-line) 45%, transparent);
-  color: var(--k-muted);
-  font-size: var(--text-item);
-  font-weight: 500;
-  line-height: 16px;
-  cursor: pointer;
-}
-.side__ask:hover {
-  background: var(--kg-hover);
-  color: var(--k-fg);
-}
-.side__ask > span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-/* Arabic letters go lower than the 16 px line: the cut box is taller, the row keeps its height. */
-.side__ask .truncate,
-.k-lab.truncate {
-  line-height: 22px;
-}
-.side__ask svg {
-  display: block;
-  width: 14px;
-  height: 14px;
-  flex: none;
-  color: var(--k-dim);
-}
-.side__ask--local {
-  background: rgba(16, 185, 129, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.32);
-  color: var(--k-fg);
-}
-.side__ask--local svg {
-  color: #34d399;
-}
-
-/* Sidebar navigation */
-.nav {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  margin: 0 -10px;
-  padding: 0 10px;
-}
-.nav__title {
-  margin: 0;
-  padding: 14px 10px 6px;
-  font-size: var(--text-note);
-  font-weight: 500;
-  line-height: 15px;
-  color: var(--k-dim);
-}
-.nav__title:first-child {
-  padding-top: 2px;
-}
-.nav__item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-height: 34px;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 9px;
-  background: none;
-  color: var(--k-muted);
-  text-align: start;
-  width: 100%;
-  font-size: var(--text-item);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-.nav__item .nav__icon {
-  color: var(--k-dim);
-}
-.kaona__side svg.lucide {
-  stroke-width: 1.7;
-}
-.nav__item:hover {
-  background: var(--kg-hover);
-  color: var(--k-fg);
-}
-.nav__item.is-active {
-  background: var(--kg-panel-2);
-  color: var(--k-fg);
-}
-.nav__item.is-active .nav__icon {
-  color: var(--kg-tint-ink);
-}
-/* Never cut: a label too long for the sidebar's width wraps onto a second line. */
-.nav__label {
-  flex: 1;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.25;
-}
-.nav__item small {
-  margin-inline-start: auto;
-  color: var(--k-dim);
-  font-size: var(--text-note);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
 /* Kaona Kit `counter`: clips received from another device, on the Kaolu Clipboard entry. */
 .nav__count {
   margin-inline-start: auto;
@@ -823,168 +628,6 @@ html[data-theme="light"] .side__open-btn.is-listening {
 }
 .nav__count[hidden] {
   display: none;
-}
-
-.side__foot {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-top: 10px;
-}
-.side__foot .nav__item {
-  flex: 1;
-  width: auto;
-  min-width: 0;
-}
-.side-iconbtn {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 0;
-  border-radius: 9px;
-  background: none;
-  color: var(--k-dim);
-  cursor: pointer;
-}
-.side-iconbtn:hover {
-  background: var(--kg-hover);
-  color: var(--k-fg);
-}
-.side-iconbtn svg {
-  width: 16px;
-  height: 16px;
-}
-
-/* ── Collapsed sidebar: a 68 px rail of icons, names in tooltips ── */
-.kaona-shell.is-rail .kaona__side {
-  align-items: center;
-  padding: 12px 0 10px;
-}
-.kaona-shell.is-rail .kaona__side .brand,
-.kaona-shell.is-rail .side-resize {
-  display: none;
-}
-.kaona-shell.is-rail .side__open-btn {
-  width: 44px;
-  height: 44px;
-  min-height: 44px;
-  padding: 0;
-  margin: 0 0 10px;
-  justify-content: center;
-  border-radius: 13px;
-}
-.kaona-shell.is-rail .side__open-btn > span,
-.kaona-shell.is-rail .side__open-btn kbd,
-.kaona-shell.is-rail .side__ask > span > span,
-.kaona-shell.is-rail .side__ask > kbd,
-.kaona-shell.is-rail .side__ask > small {
-  display: none;
-}
-.kaona-shell.is-rail .side__open-btn > svg {
-  width: 18px;
-  height: 18px;
-}
-.kaona-shell.is-rail .side__ask {
-  width: 44px;
-  height: 40px;
-  padding: 0;
-  margin: 0 0 6px;
-  justify-content: center;
-  border-radius: 12px;
-}
-.kaona-shell.is-rail .side__ask svg {
-  width: 16px;
-  height: 16px;
-}
-.kaona-shell.is-rail .nav {
-  align-items: center;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  width: 100%;
-}
-.kaona-shell.is-rail .nav__title {
-  font-size: 0;
-  height: 1px;
-  width: 28px;
-  padding: 0;
-  margin: 8px 0;
-  background: var(--k-line);
-  flex: none;
-}
-.kaona-shell.is-rail .nav__title:first-child {
-  display: none;
-}
-.kaona-shell.is-rail .nav__item {
-  width: 44px;
-  height: 40px;
-  min-height: 40px;
-  padding: 0;
-  flex: none;
-  justify-content: center;
-  border-radius: 12px;
-}
-.kaona-shell.is-rail .nav__item .nav__icon {
-  width: 18px;
-  height: 18px;
-}
-.kaona-shell.is-rail .nav__label,
-.kaona-shell.is-rail .nav__item small {
-  display: none;
-}
-.kaona-shell.is-rail .nav__count {
-  position: absolute;
-  top: 3px;
-  inset-inline-end: 2px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  font-size: var(--text-note);
-}
-.kaona-shell.is-rail .side__foot {
-  flex-direction: column;
-  gap: 4px;
-}
-.kaona-shell.is-rail .side__foot .nav__item {
-  flex: none;
-  width: 44px;
-}
-.kaona-shell.is-rail .side-iconbtn {
-  width: 44px;
-  height: 40px;
-  border-radius: 12px;
-}
-.kaona-shell.is-rail .side-fold svg,
-[dir="rtl"] .kaona-shell:not(.is-rail) .side-fold svg {
-  transform: scaleX(-1);
-}
-[dir="rtl"] .kaona-shell.is-rail .side-fold svg {
-  transform: none;
-}
-
-/* Tooltip, drawn in a layer at the root of the page (RailTooltip.tsx) */
-.k-tip {
-  position: fixed;
-  z-index: 1400;
-  height: 28px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  border-radius: 8px;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  line-height: 16px;
-  color: var(--k-fg);
-  pointer-events: none;
-  background: var(--kg-tip);
-  -webkit-backdrop-filter: var(--kg-tip-blur);
-  backdrop-filter: var(--kg-tip-blur);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 10px 24px -8px rgba(0, 0, 0, 0.5);
 }
 
 /* Kit menus and switches, set through the kit's own variables: a little glass, the background
@@ -1030,9 +673,6 @@ html[data-theme="light"] .kaona__side kbd,
 html[data-theme="light"] .k-kbd {
   color: rgba(28, 30, 36, 0.72);
 }
-html[data-theme="light"] .side__open-btn:not(.is-listening) {
-  background: color-mix(in srgb, var(--kg-tint) 18%, rgba(255, 255, 255, 0.34));
-}
 html[data-theme="light"] .k-winbtn:hover {
   background: rgba(20, 24, 34, 0.06);
 }
@@ -1048,14 +688,6 @@ html[data-theme="light"] .k-dot--g {
 html[data-theme="light"] .insp__txt {
   background: rgba(255, 255, 255, 0.55);
 }
-html[data-theme="light"] .side__ask--local {
-  background: rgba(16, 185, 129, 0.1);
-  color: #065f46;
-}
-html[data-theme="light"] .side__ask--local svg {
-  color: #047857;
-}
-
 /* Surface cards inside the islands: flat translucent panels with a thin edge, no blur */
 .kaona-glass-dock-dark {
   background: rgba(255, 255, 255, 0.045);
@@ -1806,8 +1438,19 @@ html[data-theme="light"] input[type="checkbox"]:checked {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kg-tint) 80%, #000);
 }
 
-/* A button inside a glass dialog keeps its tint and reflection; the dialog supplies the blur. */
-.kas-dialog .k-liquid, .kas-menu .k-liquid, [data-glass-pane] .k-liquid { -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* A button inside a glass dialog or on a page keeps its tint and reflection. What is behind it is already flat or
+   blurred, and dozens of blurred layers side by side repaint in patches when one of them changes. */
+.kas-dialog .k-liquid, .kas-menu .k-liquid, [data-glass-pane] .k-liquid, .kaona__content .k-liquid, .kaona__content .k-aura { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* The chosen card of a list: brighter, with a thin edge of the app colour. */
+.k-pick[aria-current] {
+  background: color-mix(in srgb, var(--kg-tint) 12%, rgba(255, 255, 255, 0.06));
+  border-color: color-mix(in srgb, var(--kg-tint) 48%, transparent);
+}
+html[data-theme="light"] .k-pick[aria-current] {
+  background: color-mix(in srgb, var(--kg-tint) 14%, rgba(255, 255, 255, 0.7));
+  border-color: color-mix(in srgb, var(--kg-tint) 60%, transparent);
+}
 
 /* One stroke weight for every icon of the set (icons drawn through InlineIcon use the same value). */
 svg.lucide { stroke-width: 1.85; }
@@ -1866,7 +1509,7 @@ html[data-theme="light"] .k-seg[data-wrap] > button[aria-checked="true"], html[d
 @media (max-width: 700px) {
   .kaona-shell,
   .kaona-shell.has-insp {
-    grid-template-columns: var(--side-w, 68px) minmax(0, 1fr);
+    grid-template-columns: var(--side-w, var(--ku-rail-w)) minmax(0, 1fr);
     gap: 6px;
     padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
       max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
@@ -1874,25 +1517,15 @@ html[data-theme="light"] .k-seg[data-wrap] > button[aria-checked="true"], html[d
   .kaona__insp {
     display: none;
   }
-  .kaona__main,
-  .kaona-shell.has-insp .kaona__main {
+  .kaona__content,
+  .kaona-shell.has-insp .kaona__content {
     padding: 20px 12px 24px;
-  }
-  .kaona-shell.is-rail .nav__item,
-  .kaona-shell.is-rail .side__foot .nav__item {
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
-  }
-  .kaona-shell.is-rail .side-iconbtn {
-    width: 44px;
-    height: 44px;
   }
   /* Rows of controls wrap instead of running past the edge; controls are at least 44 px tall. */
   .kaona__main .flex:not(.flex-col):not(.flex-nowrap) {
     flex-wrap: wrap;
   }
-  .kaona__main :is(button, select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])) {
+  .kaona__main :is(button, select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])):not([class*="ku-"], [class*="ku-"] *) {
     min-height: 44px;
     max-width: 100%;
   }
@@ -1901,14 +1534,10 @@ html[data-theme="light"] .k-seg[data-wrap] > button[aria-checked="true"], html[d
   .kaona__main .grid.grid-cols-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  /* The rail cannot be unfolded at this width: its toggle would do nothing. */
-  .kaona-shell .side-fold {
-    display: none;
-  }
 }
 
 /* One height for a row: single-line fields and lists take the 32 px of the buttons beside them. */
-.kaona__main :is(input[type="text"], input[type="password"], input[type="email"], input[type="number"], input:not([type])):not(.bg-transparent),
+.kaona__main :is(input[type="text"], input[type="password"], input[type="email"], input[type="number"], input:not([type])):not(.bg-transparent, .ku-field, .ku-code *, .vm *),
 .kaona__main .kselect__btn {
   height: 32px;
   min-height: 32px;

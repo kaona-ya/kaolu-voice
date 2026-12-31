@@ -1499,7 +1499,7 @@ class MobilePairingGateway:
             if not parent.request_is_signed(request):
                 raise HTTPException(status_code=401, detail="Requête mobile non signée.")
 
-            parent.record_device_seen(request, label=payload.source or "Hey Kaona iOS")
+            parent.record_device_seen(request, label=payload.source or "Hey Kaolu iOS")
             return await asyncio.to_thread(
                 parent.pc_agent.execute_instruction,
                 payload.instruction,

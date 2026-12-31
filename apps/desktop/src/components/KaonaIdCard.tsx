@@ -18,6 +18,7 @@ import { useI18n } from "../i18n/I18nContext";
 import { accountName } from "../brand";
 import type { TranslationKey } from "../i18n/translations";
 import KeysOnlyHere from "./KeysOnlyHere";
+import { KuCode, SetSwitch } from "./KaoluUi";
 import { answerMeetingsNotes, onKaonaIdStatus, shareKaonaIdStatus } from "./MeetingsNotesQuestion";
 
 // Kaolu Account: sign in with the Kaona account so the dictionary, snippets, styles and app settings follow
@@ -63,12 +64,9 @@ type Status = {
 };
 
 type Props = {
-  bgCard: string;
   textPrimary: string;
   textSecondary: string;
   textMuted: string;
-  btnPrimary: string;
-  btnSecondary: string;
 };
 
 async function call(path: string, body?: unknown): Promise<Status> {
@@ -86,7 +84,6 @@ export default function KaonaIdCard(p: Props) {
   const { t, lang } = useI18n();
   const [status, setStatus] = useState<Status | null>(null);
   const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
   const [step, setStep] = useState<"email" | "code">("email");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -164,12 +161,20 @@ export default function KaonaIdCard(p: Props) {
       await call("/api/kaona-id/send-code", { email });
       setStep("code");
     });
-  const verify = () =>
-    run(async () => {
+  // The code is checked as soon as its six digits are there; the engine says why it was refused.
+  const verify = async (code: string): Promise<{ ok: boolean; message?: string }> => {
+    setError(null);
+    try {
       await call("/api/kaona-id/verify", { email, code });
-      setCode("");
-      setStep("email");
-    });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : undefined };
+    }
+  };
+  const codeDone = () => {
+    setStep("email");
+    refresh();
+  };
   const syncNow = () => run(() => call("/api/kaona-id/sync", {}));
   const keysOnlyHere = status?.keys_only_here ?? [];
   const sendKeys = () => run(() => call("/api/kaona-id/keys", { names: keysOnlyHere }));
@@ -197,19 +202,12 @@ export default function KaonaIdCard(p: Props) {
 
   const toggleMeetingsNotes = () => run(() => answerMeetingsNotes(!status?.sync_meetings_notes));
 
-  const input = `px-3 py-2 rounded-xl text-sm bg-black/20 border border-white/10 outline-none focus:border-[#68bdb0]/60 ${p.textPrimary}`;
-
   return (
-    <div className={`p-5 rounded-2xl border space-y-4 ${p.bgCard}`}>
+    <div className="vk-account">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-2">
-          <UserCircle2 className="w-5 h-5 text-[#68bdb0]" />
-          <div>
-            <h3 className={`text-sm font-semibold ${p.textPrimary}`}>{accountName(lang)}</h3>
-            <p className={`text-xs ${p.textSecondary}`}>
-              {t("kaonaId.desc")}
-            </p>
-          </div>
+        <div className="ku-set__text">
+          <b>{accountName(lang)}</b>
+          <small>{t("kaonaId.desc")}</small>
         </div>
         {status?.paused_strict_local && (
           <span className="k-state k-state--warn">
@@ -230,14 +228,14 @@ export default function KaonaIdCard(p: Props) {
               <button
                 onClick={syncNow}
                 disabled={busy || status.ask_account_data}
-                className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${p.btnSecondary}`}
+                className="ku-btn ku-btn--small"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${busy ? "animate-spin" : ""}`} /> <span className="k-lab">{t("kaonaId.sync")}</span>
               </button>
               <button
                 onClick={logout}
                 disabled={busy}
-                className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${p.btnSecondary}`}
+                className="ku-btn ku-btn--small"
               >
                 <LogOut className="w-3.5 h-3.5" /> <span className="k-lab">{t("kaonaId.logout")}</span>
               </button>
@@ -260,51 +258,28 @@ export default function KaonaIdCard(p: Props) {
             <p className={`text-note leading-relaxed ${p.textMuted}`}>
               {t("kaonaId.privacyDesc")}
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-              {[
-                {
-                  label: t("kaonaId.optMeetingsNotes"),
-                  active: !!status.sync_meetings_notes,
-                  toggle: toggleMeetingsNotes,
-                },
-                {
-                  label: t("kaonaId.optHistory"),
-                  active: !!status.sync_history,
-                  toggle: () => toggleOptIn("kaona_id_sync_history", status.sync_history),
-                },
-                {
-                  label: t("kaonaId.optKeys"),
-                  active: !!status.sync_keys,
-                  toggle: () => toggleOptIn("kaona_id_sync_keys", status.sync_keys),
-                },
-              ].map((opt) => (
-                <button
-                  key={opt.label}
-                  type="button"
-                  role="switch"
-                  aria-checked={opt.active}
-                  disabled={status.ask_account_data}
-                  onClick={opt.toggle}
-                  className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border text-left text-xs transition cursor-pointer disabled:opacity-50 ${
-                    opt.active
-                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-                      : `bg-white/[0.06] border-white/10 hover:border-white/20 ${p.textSecondary}`
-                  }`}
-                >
-                  <span className="min-w-0">{opt.label}</span>
-                  <span
-                    className={`w-7 h-4 shrink-0 rounded-full transition-colors relative flex items-center px-0.5 ${
-                      opt.active ? "bg-emerald-500" : "bg-neutral-700"
-                    }`}
-                  >
-                    <span
-                      className={`w-3 h-3 rounded-full bg-white transition-transform ${
-                        opt.active ? "translate-x-3" : "translate-x-0"
-                      }`}
-                    />
-                  </span>
-                </button>
-              ))}
+            <div>
+              <SetSwitch
+                id="sync-meetings"
+                title={t("kaonaId.optMeetingsNotes")}
+                checked={!!status.sync_meetings_notes}
+                disabled={status.ask_account_data}
+                onChange={toggleMeetingsNotes}
+              />
+              <SetSwitch
+                id="sync-history"
+                title={t("kaonaId.optHistory")}
+                checked={!!status.sync_history}
+                disabled={status.ask_account_data}
+                onChange={() => toggleOptIn("kaona_id_sync_history", status.sync_history)}
+              />
+              <SetSwitch
+                id="sync-keys"
+                title={t("kaonaId.optKeys")}
+                checked={!!status.sync_keys}
+                disabled={status.ask_account_data}
+                onChange={() => toggleOptIn("kaona_id_sync_keys", status.sync_keys)}
+              />
             </div>
             <KeysOnlyHere
               t={t}
@@ -313,7 +288,7 @@ export default function KaonaIdCard(p: Props) {
               busy={busy}
               onSend={sendKeys}
               textSecondary={p.textSecondary}
-              btnSecondary={p.btnSecondary}
+              btnSecondary="ku-btn ku-btn--small"
             />
             <p className={`text-note leading-relaxed ${p.textMuted}`}>{t("kaonaId.voiceStays")}</p>
           </div>
@@ -375,14 +350,14 @@ export default function KaonaIdCard(p: Props) {
                   type="button"
                   onClick={() => openPage(browser?.url)}
                   disabled={!browser}
-                  className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${p.btnSecondary}`}
+                  className="ku-btn ku-btn--small"
                 >
                   <ExternalLink className="w-3.5 h-3.5" /> <span className="k-lab">{t("kaonaId.browser.reopen")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={cancelBrowser}
-                  className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${p.btnSecondary}`}
+                  className="ku-btn ku-btn--small"
                 >
                   <X className="w-3.5 h-3.5" /> <span className="k-lab">{t("kaonaId.browser.cancel")}</span>
                 </button>
@@ -394,7 +369,7 @@ export default function KaonaIdCard(p: Props) {
                 type="button"
                 onClick={startBrowser}
                 disabled={busy}
-                className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer ${p.btnPrimary}`}
+                className="ku-btn ku-btn--accent"
               >
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
                 <span className="k-lab">{t("kaonaId.browser.button")}</span>
@@ -410,54 +385,36 @@ export default function KaonaIdCard(p: Props) {
 
           <div className={`pt-3 border-t border-white/5 space-y-2 ${waiting ? "opacity-60" : ""}`}>
             <p className={`text-note font-medium ${p.textSecondary}`}>{t("kaonaId.orEmail")}</p>
-      {step === "email" ? (
-        <div className="flex items-center gap-2 flex-wrap">
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && email && sendCode()}
-            placeholder={t("kaonaId.emailPlaceholder")}
-            className={`${input} flex-1 min-w-[220px]`}
-          />
-          <button
-            onClick={sendCode}
-            disabled={busy || !email}
-            className={`px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer ${p.btnPrimary}`}
-          >
-            <span className="k-lab">{t("kaonaId.sendCode")}</span>
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          <p className={`text-xs ${p.textSecondary}`}>
-            {t("kaonaId.codeSent", { email })}
-          </p>
-          <div className="flex items-center gap-2 flex-wrap">
-            <input
-              inputMode="numeric"
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              onKeyDown={(e) => e.key === "Enter" && code.length === 6 && verify()}
-              placeholder="123456"
-              className={`${input} w-32 tracking-widest`}
-            />
-            <button
-              onClick={verify}
-              disabled={busy || code.length !== 6}
-              className={`px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer ${p.btnPrimary}`}
-            >
-              <span className="k-lab">{t("kaonaId.verify")}</span>
-            </button>
-            <button
-              onClick={() => setStep("email")}
-              className={`px-3 py-2 rounded-xl text-xs cursor-pointer ${p.btnSecondary}`}
-            >
-              <span className="k-lab">{t("kaonaId.changeEmail")}</span>
-            </button>
-          </div>
-        </div>
-      )}
+            {step === "email" ? (
+              <div className="flex items-center gap-2">
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && email && sendCode()}
+                  placeholder={t("kaonaId.emailPlaceholder")}
+                  aria-label={t("kaonaId.emailPlaceholder")}
+                  className="ku-field ku-field--wide"
+                />
+                <button type="button" onClick={sendCode} disabled={busy || !email} className="ku-btn">
+                  {t("kaonaId.sendCode")}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <p className={`text-xs ${p.textSecondary}`}>{t("kaonaId.codeSent", { email })}</p>
+                <KuCode
+                  label={t("ku.code.label")}
+                  texts={{ wait: t("ku.code.wait"), ok: t("ku.code.ok"), wrong: t("ku.code.wrong") }}
+                  verify={verify}
+                  onDone={codeDone}
+                />
+                <button type="button" onClick={() => setStep("email")} className="ku-btn ku-btn--small">
+                  {t("kaonaId.changeEmail")}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

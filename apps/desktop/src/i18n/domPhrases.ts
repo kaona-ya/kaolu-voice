@@ -107,7 +107,6 @@ const FR_TO_EN: Record<string, string> = {
   "Éléments affichés ou masqués dans les bulles": "Show or Hide Bubble Elements",
   "Nom du logiciel cible dans la bulle de dictée": "Target Software Label in Dictation Bubble",
   "Nom du logiciel": "App Name",
-  "Ex : Antigravity, Claude Code, Discord": "E.g. Antigravity, Claude Code, Discord",
   "Profil de style": "Style Profile",
   "Ex : Code & AI Agents, Messagerie": "E.g. Code & AI Agents, Messaging",
   "Masqué": "Hidden",

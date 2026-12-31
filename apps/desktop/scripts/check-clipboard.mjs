@@ -45,6 +45,43 @@ await test("LAN links: long slug required, expired items refused", () => {
   assert.equal(kc.isItemExpired({ expiresIn: "7d" }), true, "invalid date = expired");
 });
 
+// 1b. A phone reads the code only if it finds the format bits, written twice, where ISO/IEC 18004 puts them.
+await test("QR code: format and version bits in both places, quiet zone of four modules", () => {
+  // The 18 version bits of the standard (table D.1); smaller codes have none.
+  const versionBits = { 7: 0x07c94, 8: 0x085bc, 9: 0x09a99, 10: 0x0a4d3, 11: 0x0bbf6, 12: 0x0c762, 13: 0x0d847 };
+  const seen = new Set();
+  for (const text of ["HELLO", `http://192.0.2.10:18770/drop/${"a1".repeat(16)}`, ...[150, 190, 225, 270, 315, 360, 425].map((n) => "x".repeat(n))]) {
+    const svg = generateQrSvg(text);
+    const size = Number(/viewBox="0 0 (\d+)/.exec(svg)[1]) - 8;
+    const dark = new Set([...svg.matchAll(/M(\d+),(\d+)h1/g)].map(([, x, y]) => `${x - 4},${y - 4}`));
+    assert.ok([...dark].every((k) => k.split(",").every((v) => v >= 0 && v < size)), "nothing drawn in the quiet zone");
+    // (x, y) of each bit, bit 0 first.
+    const first = [...[0, 1, 2, 3, 4, 5, 7, 8].map((y) => [8, y]), ...[7, 5, 4, 3, 2, 1, 0].map((x) => [x, 8])];
+    const second = [...Array.from({ length: 8 }, (_, i) => [size - 1 - i, 8]), ...Array.from({ length: 7 }, (_, i) => [8, size - 7 + i])];
+    for (const copy of [first, second]) {
+      const bits = copy.reduce((sum, [x, y], i) => sum | (dark.has(`${x},${y}`) ? 1 << i : 0), 0);
+      assert.equal(bits, 0x77c4, "level L, mask 0");
+    }
+    const version = (size - 17) / 4;
+    if (version < 7) continue;
+    seen.add(version);
+    const cells = Array.from({ length: 18 }, (_, i) => [size - 11 + (i % 3), Math.floor(i / 3)]);
+    for (const copy of [cells, cells.map(([x, y]) => [y, x])]) {
+      const bits = copy.reduce((sum, [x, y], i) => sum | (dark.has(`${x},${y}`) ? 1 << i : 0), 0);
+      assert.equal(bits, versionBits[version], `version ${version}`);
+    }
+  }
+  assert.deepEqual([...seen], [7, 8, 9, 10, 11, 12, 13]);
+});
+
+await test("QR code: a pairing link with every address it may carry is drawn, a longer text is not", () => {
+  const addresses = Array.from({ length: 8 }, (_, i) => ({ host: `192.0.2.${101 + i}`, port: 40123 + i }));
+  const uri = req("../electron/lan/pairing.cjs").buildPairUri({ id: Buffer.alloc(32, 7), addresses, secret: Buffer.alloc(16, 9), expiresAt: 1800000000000 });
+  assert.ok(uri.length > 192);
+  assert.ok(kc.getQrForUrl(uri).svg.startsWith("<svg "));
+  assert.equal(generateQrSvg("x".repeat(426)), null);
+});
+
 // 2. Computers reach each other through kaona-lan only: no UDP presence, no unauthenticated push.
 await test("No UDP presence and no unauthenticated push between computers", () => {
   for (const f of ["electron/kaona-clipboard.cjs", "electron/clipboard-hub.cjs", "electron/flow-lan.cjs"]) {
@@ -474,5 +511,5 @@ await test("kaona-lan: paired computers exchange an item after one OK", async ()
   }
 });
 
-console.log(`\n${passed}/12 passed.`);
+console.log(`\n${passed} passed.`);
 process.exit(0);

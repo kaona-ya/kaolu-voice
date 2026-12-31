@@ -122,7 +122,7 @@ test("« Report a bug » has one button, in Settings, and a report that is not s
   assert.equal(opens.length, 1);
   const settings = dashboard.indexOf('{(activeTab === "settings" || activeTab === "audio") && (');
   assert.ok(settings >= 0 && opens[0] > settings, "the button is on the Settings screen");
-  assert.ok(opens[0] < dashboard.indexOf("<Segmented<SettingsSectionId>", settings), "above the sections, so it shows in each of them");
+  assert.ok(opens[0] > dashboard.indexOf('className="ku-set__last"', settings), "the last line of the page");
   const failure = bugModal.slice(bugModal.indexOf("} catch {"), bugModal.indexOf("} finally {"));
   assert.ok(failure.includes('setError(t("bug.error"))'));
   assert.ok(!/setMessage\(|setContact\(|onClose\(/.test(failure));

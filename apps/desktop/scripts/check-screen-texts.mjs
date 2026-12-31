@@ -128,7 +128,7 @@ test("the screens say « meeting », never « conference » or « take »", () =
 
 test("no name of an internal part in a text or a screen", () => {
   const INTERNAL = /UIPI|\bUAC\b|PBKDF2|faster-whisper|VRAM|\bMCP\b/;
-  for (const file of ["i18n/translations.ts", "i18n/screenStrings.ts"]) {
+  for (const file of ["i18n/translations.ts", "i18n/screenStrings.ts", "i18n/shellStrings.ts"]) {
     const lines = fs.readFileSync(path.join(SRC, file), "utf8").split("\n");
     assert.deepEqual(lines.filter((l) => [...l.matchAll(/": "((?:[^"\\]|\\.)*)"/g)].some((t) => INTERNAL.test(t[1]))), [], file);
   }
@@ -136,18 +136,12 @@ test("no name of an internal part in a text or a screen", () => {
 });
 
 test("what an assistant can do with the app is what the app offers it", () => {
-  const texts = fs.readFileSync(path.join(SRC, "i18n/translations.ts"), "utf8").match(/"adv\.giveAntigravityClaudeCodeOr": ".*"/g);
+  const texts = fs.readFileSync(path.join(SRC, "i18n/shellStrings.ts"), "utf8").match(/"ku\.assistantNote": ".*"/g);
   assert.equal(texts.length, LANGS.length);
   const server = fs.readFileSync(path.join(SRC, "../../../engine/mcp_server.py"), "utf8");
   assert.ok(!/"name": "\w*(speak|say|alert)\w*"/.test(server));
   const ALOUD = /aloud|voix haute|voz alta|\blaut\b|alta voce|hardop|na głos|sesli|вслух|音声で|朗读|소리 내어|بصوت|högt/;
   for (const text of texts) assert.ok(!ALOUD.test(text), text);
-});
-
-test("the field that adds a person is as wide as its text", () => {
-  const field = /<input(?:(?!\/>)[\s\S])*meet\.personAdd(?:(?!\/>)[\s\S])*\/>/.exec(fs.readFileSync(path.join(SRC, "components/Dashboard.tsx"), "utf8"))[0];
-  assert.match(field, /\[field-sizing:content\]/);
-  assert.ok(!/[ `]w-\d/.test(field), "fixed width");
 });
 
 console.log(`check-screen-texts: ${passed}/${total}`);

@@ -9,7 +9,7 @@ import { KaonaCheck } from "./KaonaCheck";
 
 type Perms = { input_monitoring: boolean; accessibility: boolean; microphone: boolean; screen_recording: boolean };
 
-type Props = { bgCard: string; textPrimary: string; textSecondary: string; btnSecondary: string };
+type Props = { textPrimary: string; textSecondary: string; btnSecondary: string };
 
 const PANES: Record<keyof Perms, { label: TranslationKey; why: TranslationKey; url: string }> = {
   input_monitoring: {
@@ -59,7 +59,7 @@ export default function MacPermissionsCard(p: Props) {
   };
 
   return (
-    <div className={`p-5 rounded-2xl border space-y-3 ${p.bgCard}`}>
+    <div className={`vk-account`}>
       <div className="flex items-center gap-2">
         {missing.length ? (
           <ShieldAlert className="w-5 h-5 text-amber-300" />

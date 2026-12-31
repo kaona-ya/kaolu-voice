@@ -26,7 +26,6 @@ type LinuxEnvInfo = {
 };
 
 type Props = {
-  bgCard: string;
   bgSubtle: string;
   textPrimary: string;
   textSecondary: string;
@@ -112,7 +111,7 @@ export default function LinuxPermissionsCard(p: Props) {
   ];
 
   return (
-    <div className={`p-5 rounded-2xl border space-y-3 ${p.bgCard}`}>
+    <div className={`vk-account`}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
           {allCriticalOk ? (

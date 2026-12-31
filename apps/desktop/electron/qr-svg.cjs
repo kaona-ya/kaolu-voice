@@ -1,4 +1,4 @@
-// Self-Contained ISO/IEC 18004 QR Code SVG Generator (Versions 1..8, Byte Mode, EC Level L)
+// Self-Contained ISO/IEC 18004 QR Code SVG Generator (Versions 1..13, Byte Mode, EC Level L)
 // Zero external dependencies — generates crisp vector QR codes offline for Kaolu Clipboard LAN/Cloud sharing.
 
 const EXP = new Uint8Array(512);
@@ -48,7 +48,7 @@ function rsRemainder(data, ecLen) {
   return rem;
 }
 
-// EC Level L table for Versions 1..8: [totalDataCodewords, ecCodewordsPerBlock, numBlocks, alignCenters[]]
+// EC Level L table for Versions 1..13: [totalDataCodewords, ecCodewordsPerBlock, numBlocks, alignCenters[]]
 const VERSION_TABLE = [
   null,
   { dataCw: 19, ecCw: 7, blocks: 1, align: [] },
@@ -59,17 +59,24 @@ const VERSION_TABLE = [
   { dataCw: 136, ecCw: 18, blocks: 2, align: [6, 34] },
   { dataCw: 156, ecCw: 20, blocks: 2, align: [6, 22, 38] },
   { dataCw: 194, ecCw: 24, blocks: 2, align: [6, 24, 42] },
+  { dataCw: 232, ecCw: 30, blocks: 2, align: [6, 26, 46] },
+  { dataCw: 274, ecCw: 18, blocks: 4, align: [6, 28, 50] },
+  { dataCw: 324, ecCw: 20, blocks: 4, align: [6, 30, 54] },
+  { dataCw: 370, ecCw: 24, blocks: 4, align: [6, 32, 58] },
+  { dataCw: 428, ecCw: 26, blocks: 4, align: [6, 34, 62] },
 ];
 
+/** The QR code of `text` as an SVG, or null past 425 bytes. */
 function generateQrSvg(text, options = {}) {
   const bytes = Buffer.from(String(text || ""), "utf8");
   let ver = 1;
-  while (ver <= 8) {
-    const cap = VERSION_TABLE[ver].dataCw - 2; // 4-bit mode + 8-bit len + 4-bit term
+  while (ver < VERSION_TABLE.length) {
+    // 4-bit mode + 4-bit term + the length, on 8 bits, then on 16 from version 10
+    const cap = VERSION_TABLE[ver].dataCw - (ver < 10 ? 2 : 3);
     if (bytes.length <= cap) break;
     ver++;
   }
-  if (ver > 8) return null;
+  if (ver >= VERSION_TABLE.length) return null;
 
   const spec = VERSION_TABLE[ver];
   const size = ver * 4 + 17;
@@ -80,7 +87,7 @@ function generateQrSvg(text, options = {}) {
     for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
   };
   pushBits(0b0100, 4); // Byte mode
-  pushBits(bytes.length, 8);
+  pushBits(bytes.length, ver < 10 ? 8 : 16);
   for (let i = 0; i < bytes.length; i++) pushBits(bytes[i], 8);
   const maxBits = spec.dataCw * 8;
   pushBits(0, Math.min(4, maxBits - bits.length));
@@ -98,20 +105,22 @@ function generateQrSvg(text, options = {}) {
   }
 
   // 2. Split into blocks & compute Reed-Solomon EC codewords
-  const blockDataLen = Math.floor(spec.dataCw / spec.blocks);
+  // The words that do not share out evenly go to the last blocks, one each.
+  const shortLen = Math.floor(spec.dataCw / spec.blocks);
+  const shortBlocks = spec.blocks - (spec.dataCw % spec.blocks);
   const dataBlocks = [];
   const ecBlocks = [];
   let offset = 0;
   for (let b = 0; b < spec.blocks; b++) {
-    const slice = dataWords.slice(offset, offset + blockDataLen);
-    offset += blockDataLen;
+    const slice = dataWords.slice(offset, offset + shortLen + (b < shortBlocks ? 0 : 1));
+    offset += slice.length;
     dataBlocks.push(slice);
     ecBlocks.push(rsRemainder(slice, spec.ecCw));
   }
 
   const finalCw = [];
-  for (let i = 0; i < blockDataLen; i++) {
-    for (let b = 0; b < spec.blocks; b++) finalCw.push(dataBlocks[b][i]);
+  for (let i = 0; i <= shortLen; i++) {
+    for (let b = 0; b < spec.blocks; b++) if (i < dataBlocks[b].length) finalCw.push(dataBlocks[b][i]);
   }
   for (let i = 0; i < spec.ecCw; i++) {
     for (let b = 0; b < spec.blocks; b++) finalCw.push(ecBlocks[b][i]);
@@ -220,18 +229,23 @@ function generateQrSvg(text, options = {}) {
 
   // 5. Format bits for EC Level L (01) + Mask 0 (000) -> 0b01000 BCH + 0x5412 XOR = 0x77c4
   const fmtBits = 0x77c4;
-  for (let i = 0; i <= 5; i++) modules[8][i] = (fmtBits >>> i) & 1;
-  modules[8][7] = (fmtBits >>> 6) & 1;
-  modules[8][8] = (fmtBits >>> 7) & 1;
-  modules[7][8] = (fmtBits >>> 8) & 1;
-  for (let i = 9; i < 15; i++) modules[14 - i][8] = (fmtBits >>> i) & 1;
-  for (let i = 0; i < 8; i++) modules[size - 1 - i][8] = (fmtBits >>> i) & 1;
-  for (let i = 8; i < 15; i++) modules[8][size - 15 + i] = (fmtBits >>> i) & 1;
+  const fmt = (x, y, i) => {
+    modules[y][x] = (fmtBits >>> i) & 1;
+  };
+  // First copy, around the top left finder: down column 8, then left along row 8.
+  for (let i = 0; i <= 5; i++) fmt(8, i, i);
+  fmt(8, 7, 6);
+  fmt(8, 8, 7);
+  fmt(7, 8, 8);
+  for (let i = 9; i < 15; i++) fmt(14 - i, 8, i);
+  // Second copy: row 8 from the right edge, then column 8 down to the bottom edge.
+  for (let i = 0; i < 8; i++) fmt(size - 1 - i, 8, i);
+  for (let i = 8; i < 15; i++) fmt(8, size - 15 + i, i);
 
   // 6. Render compact SVG path
-  const margin = 2;
+  const margin = 4; // the quiet zone the standard asks for
   const viewSize = size + margin * 2;
-  const fg = options.fg || "#09090b";
+  const fg = options.fg || "#000000";
   const bg = options.bg || "#ffffff";
   let pathData = "";
   for (let y = 0; y < size; y++) {
@@ -241,7 +255,7 @@ function generateQrSvg(text, options = {}) {
       }
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewSize} ${viewSize}" shape-rendering="crispEdges"><rect width="${viewSize}" height="${viewSize}" rx="2" fill="${bg}"/><path d="${pathData}" fill="${fg}"/></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewSize} ${viewSize}" shape-rendering="crispEdges"><rect width="${viewSize}" height="${viewSize}" fill="${bg}"/><path d="${pathData}" fill="${fg}"/></svg>`;
 }
 
 module.exports = { generateQrSvg };

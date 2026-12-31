@@ -363,6 +363,8 @@ class KaonaIdSync:
         self.db = db
         self._lock = threading.RLock()
         self._sync_lock = threading.Lock()
+        # Held while meetings received from the account replace those here. Shared with those who edit them.
+        self.meetings_lock = threading.RLock()
         self.last_sync_at: Optional[float] = None
         self.last_error: Optional[str] = None
         self.last_counts: Dict[str, int] = {}
@@ -1304,38 +1306,40 @@ class KaonaIdSync:
         new_state = []
         while True:
             page = self._http("GET", f"/v1/me/speech?since={cursor}", token=token)
-            # Read after the wait: what was changed here meanwhile counts.
-            local = self._local_items(kinds) if page.get("items") else {}
-            received: Dict[Tuple[str, str], Tuple[int, bool]] = {}
-            for it in page.get("items", []):
-                k = (it["kind"], it["id"])
-                others.pop(k, None)
-                if k[0] not in kinds:
-                    continue
-                seen = state.get(k)
-                if seen and _already_seen(seen, it):
-                    dated[k] = int(it["at"])
-                    continue
-                if self._newer_here(local.get(k), seen, it):
-                    kept[k] = int(it["at"])
-                    continue
-                deleted = bool(it.get("deleted"))
-                if self._apply(it["kind"], it.get("data"), deleted, local.get(k)) is False:
-                    answer_changed = True
-                    break
-                received[k] = (int(it["at"]), deleted)
-                pulled += 1
-            # Remember what was applied as it reads back here (SQLite types, defaults), so an
-            # item that comes back slightly different is not taken for a change made here.
-            local = self._local_items(kinds) if received else {}
-            for k, (at, deleted) in received.items():
-                if not deleted and k not in local:
-                    # Received but not applied here (a kind this version does not keep):
-                    # never record it as deleted, or it would be skipped for good.
-                    continue
-                h = "" if deleted else _hash(local[k])
-                new_state.append((k[0], k[1], h, at, 1 if deleted else 0))
-                state[k] = {"hash": h, "at": at, "deleted": 1 if deleted else 0}
+            # No meeting is being changed by hand between its reading here and its replacement.
+            with self.meetings_lock:
+                # Read after the wait: what was changed here meanwhile counts.
+                local = self._local_items(kinds) if page.get("items") else {}
+                received: Dict[Tuple[str, str], Tuple[int, bool]] = {}
+                for it in page.get("items", []):
+                    k = (it["kind"], it["id"])
+                    others.pop(k, None)
+                    if k[0] not in kinds:
+                        continue
+                    seen = state.get(k)
+                    if seen and _already_seen(seen, it):
+                        dated[k] = int(it["at"])
+                        continue
+                    if self._newer_here(local.get(k), seen, it):
+                        kept[k] = int(it["at"])
+                        continue
+                    deleted = bool(it.get("deleted"))
+                    if self._apply(it["kind"], it.get("data"), deleted, local.get(k)) is False:
+                        answer_changed = True
+                        break
+                    received[k] = (int(it["at"]), deleted)
+                    pulled += 1
+                # Remember what was applied as it reads back here (SQLite types, defaults), so an
+                # item that comes back slightly different is not taken for a change made here.
+                local = self._local_items(kinds) if received else {}
+                for k, (at, deleted) in received.items():
+                    if not deleted and k not in local:
+                        # Received but not applied here (a kind this version does not keep):
+                        # never record it as deleted, or it would be skipped for good.
+                        continue
+                    h = "" if deleted else _hash(local[k])
+                    new_state.append((k[0], k[1], h, at, 1 if deleted else 0))
+                    state[k] = {"hash": h, "at": at, "deleted": 1 if deleted else 0}
             applied.update(received)
             if answer_changed:
                 break
@@ -1583,6 +1587,8 @@ def install_kaona_id(app: Any, coordinator: Any) -> KaonaIdSync:
     from pydantic import BaseModel
 
     sync = KaonaIdSync(coordinator.db)
+    if hasattr(coordinator, "_meetings_lock"):
+        sync.meetings_lock = coordinator._meetings_lock
 
     def _refresh_engine_settings() -> None:
         s = coordinator.db.get_settings()

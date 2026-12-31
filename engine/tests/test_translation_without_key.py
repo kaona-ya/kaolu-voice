@@ -66,12 +66,7 @@ class TranslationWithoutKeyTests(unittest.TestCase):
                          "Pas de traduction : ajoute une clé API ou Ollama.")
 
     def test_the_engine_never_stores_the_source_as_its_translation(self):
-        # engine/main.py is too heavy to import here: its callers are checked in the source.
-        conf = MAIN[MAIN.index("def translate_conference"):MAIN.index("def transform_prompt_architect")]
-        self.assertIn("is_untranslated(tr_mod)", conf)
-        self.assertIn("raise TranslationUnavailable(untranslated_why)", conf)
-        self.assertIn("if untranslated_why and not translated_now:", conf)
-        self.assertIn("not is_untranslated(sum_mod)", conf)
+        # A meeting: engine/tests/test_meeting_edits.py.
         self.assertIn("@app.exception_handler(TranslationUnavailable)", MAIN)
         self.assertIn("if is_untranslated(tr_mod):", MAIN[MAIN.index("Step 2b"):MAIN.index("Step 2b") + 1500])
 

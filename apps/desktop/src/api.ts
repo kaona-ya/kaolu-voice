@@ -319,20 +319,22 @@ export interface ConferenceSegment {
   detected_lang?: string;
   translated_text?: string | null;
   translated_lang?: string | null;
+  /** Language code -> this line in that language. */
+  translations?: Record<string, string>;
 }
 
 export interface ConferenceSpeakerSuggestion {
   id: string;
-  target_speaker: string;
+  current_speaker: string;
   cluster_id?: string | null;
   suggested_name: string;
   confidence: number;
   reason: string;
-  evidence_quote: string;
-  segment_id: string;
-  start_sec: number;
+  /** The line where the name was heard. Absent when the voice itself was recognised. */
+  segment_id?: string;
+  timestamp_sec: number;
   status: string;
-  source?: string;
+  source_type?: string;
 }
 
 export interface ConferenceBookmark {
@@ -409,6 +411,12 @@ export interface ConferenceCompactedData {
   translated_summary?: string | null;
   translated_lang?: string | null;
   translated_full_transcript?: string | null;
+  /** Language code -> the summary in that language. */
+  translations?: Record<
+    string,
+    Pick<ConferenceCompactedData, "context_overview" | "ai_deep_synthesis" | "key_points" | "action_items" | "by_speaker" | "compacted_turns">
+  >;
+  ai_summary?: boolean;
 }
 
 export interface ConferenceItem {

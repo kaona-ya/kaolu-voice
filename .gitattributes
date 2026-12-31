@@ -4,3 +4,4 @@
 *.plist text eol=lf
 # Root update helper and polkit action shipped in the .deb (shebang read by Linux).
 installer/linux/* text eol=lf
+vendor/kaolu-ui/** -text

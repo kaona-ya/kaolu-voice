@@ -38,7 +38,6 @@ type VariantMode = "auto" | "manual" | "off";
 
 interface Props {
   isDark: boolean;
-  bgCard: string;
   bgSubtle: string;
   textPrimary: string;
   textSecondary: string;
@@ -56,7 +55,6 @@ interface Props {
 
 export const LocalDictationCard: React.FC<Props> = ({
   isDark,
-  bgCard,
   bgSubtle,
   textPrimary,
   textSecondary,
@@ -165,12 +163,7 @@ export const LocalDictationCard: React.FC<Props> = ({
   const kind = latestEntry ? processingKind(latestEntry) : null;
 
   return (
-    <div className={`p-5 rounded-2xl border space-y-4 ${bgCard}`} data-testid="local-dictation-card">
-      <div className="space-y-1">
-        <h3 className={`text-sm font-semibold ${textPrimary}`}>{t("settings.localDict.title")}</h3>
-        <p className={`text-note leading-snug ${textSecondary}`}>{t("settings.localDict.desc")}</p>
-      </div>
-
+    <div className="vk-body" data-testid="local-dictation-card">
       <div className="space-y-1.5">
         <div className={`text-note font-medium ${textSecondary}`}>{t("settings.localDict.cleanup")}</div>
         <Segmented<CleanupMode>

@@ -44,6 +44,18 @@ test("Store assets: 6 logos at 100 % and 200 %, right sizes", () => {
   }
 });
 
+test("Store assets: transparent icons, with the unplated forms for the taskbar", () => {
+  assert.equal(pkg.build.appx.backgroundColor, "transparent");
+  for (const size of [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256]) {
+    for (const form of ["", "_altform-unplated", "_altform-lightunplated"]) {
+      const name = `Square44x44Logo.targetsize-${size}${form}.png`;
+      const buf = fs.readFileSync(new URL(`../build/appx/${name}`, import.meta.url));
+      assert.equal(buf.readUInt32BE(16), size, `${name} width`);
+      assert.equal(buf[25], 6, `${name} has transparency`);
+    }
+  }
+});
+
 test("build-msix: prepackaged win-unpacked, own output folder, no UIPI bridge exe", () => {
   const s = read("./build-msix.mjs");
   assert.match(s, /prepackaged: STAGE/);
@@ -99,14 +111,14 @@ test("renderer: no update check, no UIPI bridge, no start-up switch in the Store
   const d = read("../src/components/Dashboard.tsx");
   const s = read("../src/components/SettingsAdvancedCards.tsx");
   assert.match(d, /const handleCheckUpdate = async \(\) => \{\s*\/\/[^\n]*\n\s*if \(IS_WINDOWS_STORE\) return;/);
-  assert.match(d, /\{IS_WINDOWS_STORE \? \(\s*<span[\s\S]{0,200}settings\.storeManaged/);
-  assert.match(d, /\{IS_WINDOWS_STORE \? \(\s*\/\/[^\n]*\n\s*<p[\s\S]{0,160}settings\.storeStartup/);
-  for (const h of ["handleCheckSignedOta", "handleDownloadSignedOta", "handleApplySignedOta", "handleToggleUipi", "handleUpdateUipi"]) {
+  assert.match(d, /IS_WINDOWS_STORE \? t\("settings\.storeManaged"\)/);
+  assert.match(d, /\{!IS_WINDOWS_STORE && \(\s*<button[^\n]*onClick=\{handleCheckUpdate\}/);
+  assert.match(d, /\{IS_WINDOWS_STORE \? \(\s*\/\/[^\n]*\n\s*<SetRow[^\n]{0,160}settings\.storeStartup/);
+  for (const h of ["handleToggleUipi", "handleUpdateUipi"]) {
     assert.match(s, new RegExp(`const ${h} = async \\(\\) => \\{\\s*if \\(IS_WINDOWS_STORE\\) return;`), h);
   }
-  assert.match(s, /\{!IS_WINDOWS_STORE && \(\s*<div[^>]*>\s*<div[^>]*>\s*<div[^>]*>\s*<h3[\s\S]{0,200}adv\.signedAutomaticUpdatesVVersion/);
-  assert.match(s, /\{IS_WIN && !IS_WINDOWS_STORE && \(/);
-  assert.match(s, /if \(IS_WIN && !IS_WINDOWS_STORE\) \{\s*try \{\s*const u = await apiFetch<UipiBridgeStatus>/);
+  assert.match(s, /if \(!IS_WIN\) return null;[\s\S]{0,120}if \(IS_WINDOWS_STORE\) return <SetRow[^\n]*adv\.uipiStoreUnavailable/);
+  assert.match(s, /if \(IS_WIN && !IS_WINDOWS_STORE\) apiFetch<UipiBridgeStatus>/);
 });
 
 test("15 languages: the Store texts", () => {

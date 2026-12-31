@@ -8,6 +8,7 @@ viennent d'autres auteurs et gardent leur propre licence.
 | Capture du micro dans le clavier iOS, adaptée de Hex (Christopher Langton) | `apps/ios/KaonaSpeechKeyboard/KaonaDirectKeyboardDictationEngine.swift` (notice complète en tête du fichier) | MIT |
 | Police Inter | `apps/desktop/src/assets/fonts/` (voir `OFL.txt`) | SIL Open Font License 1.1 |
 | Gradle Wrapper | `apps/android/gradlew`, `apps/android/gradlew.bat`, `apps/android/gradle/wrapper/` | Apache 2.0 |
+| AndroidX Autofill et ses dépendances AndroidX, dans l'appli Android (suggestions de mots de passe du clavier) | installé par Gradle (`apps/android/app/build.gradle.kts`) | Apache 2.0 |
 | `uv` (Astral), joint aux installateurs pour installer le Python du moteur | téléchargé par `installer/build_win_release.ps1`, `installer/build_linux_release.sh`, `apps/macos/build_full_app.sh` (version figée) ; <https://github.com/astral-sh/uv> | MIT ou Apache 2.0, au choix |
 | Modèle de débruitage GTCRN (Xiaobin Rong et al.), version ONNX `gtcrn_simple.onnx` publiée par sherpa-onnx | téléchargé au premier usage du filtre « Studio Voice » (`engine/audio/studio_voice.py`) ; <https://github.com/Xiaobin-Rong/gtcrn>, <https://github.com/k2-fsa/sherpa-onnx> | MIT (GTCRN) ; Apache 2.0 (sherpa-onnx) |
 

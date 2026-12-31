@@ -544,11 +544,10 @@ await test("« up to date » is said only after an answer of the update server",
   assert.match(button, /\} catch \{\n\s*sayNoAnswer\(\);\n\s*\} finally/);
   assert.match(button, /if \(r === "not-asked"\) return sayNoAnswer\(\);/);
   assert.equal(button.split("updates.upToDate").length, 2);
-  // The « Advanced » card: the engine's sentence, in French only, is not shown.
-  const card = src("components/SettingsAdvancedCards.tsx");
-  assert.match(card, /\{otaInfo\?\.up_to_date && otaInfo\?\.remote_checked && \(/);
-  assert.match(card, /\{t\(otaInfo\.strict_local_only \? "upd\.strictLocal" : "upd\.noAnswer"\)\}/);
-  assert.ok(!/otaInfo\??\.message/.test(card));
+  // One place for updates: the answer shows beside the button, the offer on top of the other pages.
+  assert.match(dash, /\{activeTab !== "settings" && updateNotice\}/);
+  assert.match(dash, /\{updateNotice && <div className="vk-body vk-sep">\{updateNotice\}<\/div>\}/);
+  assert.ok(!/otaInfo|SignedOta/.test(src("components/SettingsAdvancedCards.tsx")));
 });
 
 await test("macOS: the app's own check tells « up to date » from « the server was not asked »", async () => {

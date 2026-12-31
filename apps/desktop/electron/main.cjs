@@ -744,18 +744,42 @@ function requestRemoteEngineShutdown(token) {
         },
       },
       (res) => {
-        res.resume();
-        resolve(res.statusCode === 200);
+        let raw = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => {
+          if (raw.length < 4096) raw += chunk;
+        });
+        res.on("end", () => {
+          if (res.statusCode !== 200) return resolve(null);
+          let savingMeeting = false;
+          try {
+            savingMeeting = JSON.parse(raw).saving_meeting === true;
+          } catch (e) {}
+          resolve({ savingMeeting });
+        });
       }
     );
-    req.on("error", () => resolve(false));
+    req.on("error", () => resolve(null));
     req.setTimeout(1000, () => {
       req.destroy();
-      resolve(false);
+      resolve(null);
     });
     req.write("{}");
     req.end();
   });
+}
+
+// Quit: the engine stops by itself, the meeting being recorded saved first, and is only killed when
+// it takes too long. The one left by an earlier start of the installed app stops too.
+let engineStopping = null;
+function stopOwnEngine() {
+  if (engineStopping) return engineStopping;
+  const child = pythonProc;
+  const ours = Boolean(child) || (IS_PACKAGED && !IS_AGENT_SANDBOX);
+  engineStopping = ours
+    ? engineLaunch.stopEngine({ child, requestStop: () => requestRemoteEngineShutdown() })
+    : Promise.resolve("none");
+  return engineStopping;
 }
 
 function ensurePythonEngine() {
@@ -835,12 +859,21 @@ function ensurePythonEngine() {
       console.error(`[moteur] Python du moteur absent : ${ENGINE_PYTHON}`);
       return;
     }
+    const named = IS_WIN_PACKAGED
+      ? engineLaunch.namedWindowsPython({
+          fs: require("fs"),
+          python: ENGINE_PYTHON,
+          source: path.join(process.resourcesPath, "bin", engineLaunch.NAMED_PYTHON),
+          log: (msg) => console.error(`[moteur] ${msg}`),
+        })
+      : { cmd: ENGINE_PYTHON, env: {} };
+    if (isQuitting) return;
     const child = engineLaunch.launchWithLog({
       spawn,
       fs: require("fs"),
-      cmd: ENGINE_PYTHON,
+      cmd: named.cmd,
       args: ENGINE_ARGS,
-      options: { cwd: ENGINE_ROOT, env: childEnv, windowsHide: true },
+      options: { cwd: ENGINE_ROOT, env: { ...childEnv, ...named.env }, windowsHide: true },
       logFile,
     });
     pythonProc = child;
@@ -1917,9 +1950,7 @@ app.whenReady().then(async () => {
     },
     beforeRelaunch: async () => {
       isQuitting = true;
-      try {
-        if (pythonProc) pythonProc.kill();
-      } catch (e) {}
+      await stopOwnEngine();
     },
     // The small "update available" icon next to Minimize (Dashboard.tsx).
     onAvailable: (info) => {
@@ -2001,8 +2032,34 @@ app.whenReady().then(async () => {
   }, 16);
 });
 
-app.on("before-quit", () => {
+// The computer is going down: nothing to wait for, a cancelled quit would hold the session open.
+let sessionEnding = false;
+app.whenReady().then(() => {
+  require("electron").powerMonitor.on("shutdown", () => {
+    sessionEnding = true;
+  });
+});
+// A second start only hands over to the first one: it leaves at once and touches no engine.
+let quitReady = !gotTheLock;
+
+app.on("before-quit", (event) => {
   isQuitting = true;
+  if (!quitReady && !sessionEnding) {
+    // The windows go at once; the app itself leaves once its engine has stopped.
+    event.preventDefault();
+    for (const w of BrowserWindow.getAllWindows()) {
+      try {
+        if (!w.isDestroyed()) w.hide();
+      } catch (e) {}
+    }
+    stopOwnEngine()
+      .catch(() => {})
+      .then(() => {
+        quitReady = true;
+        app.quit();
+      });
+    return;
+  }
   try {
     customShortcuts.clear();
   } catch (e) {}

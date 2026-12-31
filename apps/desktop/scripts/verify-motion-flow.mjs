@@ -179,58 +179,66 @@ async function waitFor(expr, max = 9000) {
 // Helpers in the page.
 const btnText = (txt, root = "document") =>
   `[...${root}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${J(txt)} && b.getClientRects().length)`;
-const navBtn = (label) => `[...document.querySelectorAll('nav .nav__item, .side__foot .nav__item')].find((b) => b.querySelector('.nav__label') && b.querySelector('.nav__label').textContent.trim() === ${J(label)})`;
+const navBtn = (label) => `[...document.querySelectorAll('.ku-side__nav .ku-row, .ku-foot__settings')].find((b) => b.querySelector('.ku-label') && b.querySelector('.ku-label').textContent.trim() === ${J(label)})`;
 const historyRows = `document.querySelectorAll('.kaona__main [data-kcascade-key^="h"]')`;
 const clipRow = (id) => `document.querySelector('[data-kcascade-key=${J(id)}]')`;
 
 /* The gestures, in order (each starts from the state the previous one left, on a fresh page per mode).
-   nav: a plain navigation step (no kit motion expected). */
+   nav: a plain navigation step (no kit motion expected). kit: the interface kit moves it, with its own guard-rails. */
 const GESTURES = [
   { id: "search", brick: "cascade + highlight (history)", go: async () => {
       await clickEl(`document.querySelector('input[placeholder="Search dictations…"], .kaona__main input[type="text"]')`);
-      await type("kaona");
+      await type("kaolu");
     }, ready: `${historyRows}.length === 2 && document.querySelectorAll('.kaona__main mark.kmark').length >= 2`,
     state: `${historyRows}.length === 2 && document.querySelectorAll('.kaona__main mark.kmark').length >= 2` },
   { id: "search-clear", brick: "cascade (new rows only)", go: async () => {
       await ev(`(() => { const i = document.querySelector('[data-vt="x"]'); i && i.focus(); i && i.select(); })()`);
       await key("Backspace", 8);
     }, ready: `${historyRows}.length === 3`, state: `${historyRows}.length === 3 && !document.querySelector('.kaona__main mark.kmark')` },
-  { id: "copy", brick: "flyTo + swap + check", go: () => clickEl(`[...document.querySelectorAll('.kaona__main [data-kcascade-key="h1"] button')].find((b) => b.textContent.trim() === 'Copy')`, "copy"),
+  { id: "copy", brick: "flyTo + swap + check", go: () => clickEl(`[...document.querySelectorAll('.insp__acts button')].find((b) => b.textContent.trim() === 'Copy')`, "copy"),
     shot: "gesture-copy",
     mid: `!!document.querySelector('[data-vt="copy"] svg.kcheck') && document.querySelector('[data-vt="copy"]').textContent.includes('Copied')`,
     ready: `document.querySelector('[data-vt="copy"]').textContent.trim() === 'Copy' && !document.querySelector('[data-vt="copy"] svg.kcheck')`, max: 4000,
     state: `!document.querySelector('.kfly') && document.querySelector('[data-vt="copy"]').textContent.trim() === 'Copy'` },
   { id: "delete-undo", brick: "dissolve + undoBar (Undo)", go: async () => {
-      await clickEl(`document.querySelector('.kaona__main [data-kcascade-key="h2"] button[title="Supprimer"]')`);
+      await clickEl(`document.querySelector('.kaona__main [data-kcascade-key="h2"]')`);
+      await clickEl(`document.querySelector('.insp__acts button[aria-label="Delete"]')`);
       await waitFor(`document.querySelector('.kundo.is-on')`, 3000);
       await sleep(300);
       await clickEl(`document.querySelector('.kundo__btn')`);
     }, ready: `!document.querySelector('.kundo') && ${historyRows}.length === 3`,
     state: `${historyRows}.length === 3 && !window.__kfMock.deleted.includes('/api/history/h2')` },
-  { id: "delete-commit", brick: "dissolve + undoBar (delay)", go: () => clickEl(`document.querySelector('.kaona__main [data-kcascade-key="h3"] button[title="Supprimer"]')`),
+  { id: "delete-commit", brick: "dissolve + undoBar (delay)", go: async () => {
+      await clickEl(`document.querySelector('.kaona__main [data-kcascade-key="h3"]')`);
+      await clickEl(`document.querySelector('.insp__acts button[aria-label="Delete"]')`);
+    },
     ready: `!document.querySelector('.kundo') && window.__kfMock.deleted.includes('/api/history/h3')`, max: 9000,
     state: `window.__kfMock.deleted.includes('/api/history/h3') && !document.querySelector('[data-kcascade-key="h3"]')` },
   { id: "received", brick: "toast + counter (clip received)", go: () => ev(`window.__kfMock.receive('iPhone')`),
     ready: `!document.querySelector('.ktoast')`, max: 8000,
     state: `(() => { const c = document.querySelector('.nav__count'); return c && !c.hidden && c.textContent === '1'; })()` },
-  { id: "to-settings", nav: true, brick: "(navigation)", go: () => clickEl(`document.querySelector('.side__foot .nav__item')`),
-    ready: `!!document.querySelector('.kpill-host .kpill')`, state: `!!document.querySelector('.kpill-host .kpill')` },
-  { id: "pill", brick: "pill (settings tabs)", go: () => clickEl(`document.querySelectorAll('.kpill-host > button')[1]`),
-    state: `(() => { const h = document.querySelector('.kpill-host'); const p = h.querySelector('.kpill').getBoundingClientRect(); const b = h.querySelectorAll(':scope > button')[1].getBoundingClientRect();
-      return Math.abs(p.left - b.left) < 1.5 && Math.abs(p.width - b.width) < 1.5; })()` },
+  { id: "to-settings", nav: true, brick: "(navigation)", go: () => clickEl(`document.querySelector('.ku-foot__settings')`),
+    ready: `!!document.querySelector('.ku-set .ksons')`, state: `document.querySelector('.ku-set').lastElementChild.className === 'ku-set__last'` },
+  { id: "window-style", brick: "window style (Full Frame)", nav: true, kit: true, go: () => clickEl(`document.querySelector('.ku-winstyle [data-style="full"]')`),
+    ready: `document.documentElement.dataset.kuWindow === 'full'`, state: `document.documentElement.dataset.kuWindow === 'full' && localStorage.getItem('kaona_window_style') === 'full'` },
+  { id: "window-style-back", brick: "window style (One Sheet)", nav: true, go: () => clickEl(`document.querySelector('.ku-winstyle [data-style="sheet"]')`),
+    ready: `document.documentElement.dataset.kuWindow === 'sheet'`, state: `document.documentElement.dataset.kuWindow === 'sheet'` },
   { id: "select", brick: "select (1.1)", go: () => clickEl(`document.querySelector('.kaona__main .kselect__btn')`), state: `!!document.querySelector('.kselect.is-open')` },
   { id: "select-close", brick: "select (1.1, Escape)", go: () => key("Escape", 27), state: `!document.querySelector('.kselect.is-open')` },
-  { id: "pill-back", brick: "pill (back)", go: () => clickEl(`document.querySelectorAll('.kpill-host > button')[0]`),
-    state: `(() => { const h = document.querySelector('.kpill-host'); const p = h.querySelector('.kpill').getBoundingClientRect(); const b = h.querySelectorAll(':scope > button')[0].getBoundingClientRect();
-      return Math.abs(p.left - b.left) < 1.5; })()` },
-  { id: "toggle", brick: "toggle.enhance (settings)", go: () => clickEl(`[...document.querySelectorAll('.kaona__main label .ktoggle[aria-checked="false"]')].find((b) => !b.closest('.ksons'))`, "tg"),
+  { id: "toggle", brick: "toggle.enhance (settings)", go: () => clickEl(`document.querySelector('[data-setting="launch"] .ktoggle[aria-checked="false"]')`, "tg"),
     state: `document.querySelector('[data-vt="tg"]').getAttribute('aria-checked') === 'true' && document.querySelector('[data-vt="tg"]').previousElementSibling.checked` },
-  { id: "toggle-label", brick: "toggle.enhance (its label)", go: () => clickEl(`document.querySelector('[data-vt="tg"]').closest('label').querySelector('span')`),
+  { id: "toggle-label", brick: "toggle.enhance (its label)", go: () => clickEl(`document.querySelector('[data-setting="launch"] label')`),
     state: `document.querySelector('[data-vt="tg"]').getAttribute('aria-checked') === 'false'` },
-  { id: "theme", brick: "themeRipple (cover)", go: () => clickEl(`[...document.querySelectorAll('.kaona__main button')].find((b) => { const s = b.querySelector('span[style]'); return s && /243, 244, 248/.test(s.getAttribute('style') || ''); })`),
-    ready: `document.documentElement.dataset.theme === 'light'`, state: `document.documentElement.dataset.theme === 'light' && !document.querySelector('.kripple')` },
-  { id: "theme-back", brick: "themeRipple (cover, back)", go: () => clickEl(`[...document.querySelectorAll('.kaona__main button')].find((b) => { const s = b.querySelector('span[style]'); return s && /18, 19, 26/.test(s.getAttribute('style') || ''); })`),
-    ready: `document.documentElement.dataset.theme !== 'light'`, state: `document.documentElement.dataset.theme !== 'light' && !document.querySelector('.kripple')` },
+  { id: "theme", brick: "wheel (theme)", nav: true, kit: true, go: async () => {
+      await clickEl(`document.querySelector('[data-setting="theme"] .ku-wheel')`);
+      await key("End", 35);
+      await key("Enter", 13);
+    }, ready: `document.documentElement.dataset.theme === 'light'`, state: `document.documentElement.dataset.theme === 'light' && localStorage.getItem('kaona_theme') === 'light'` },
+  { id: "theme-back", brick: "wheel (theme, back)", nav: true, kit: true, go: async () => {
+      await clickEl(`document.querySelector('[data-setting="theme"] .ku-wheel')`);
+      await key("Home", 36);
+      await key("Enter", 13);
+    }, ready: `document.documentElement.dataset.theme !== 'light'`, state: `document.documentElement.dataset.theme !== 'light'` },
   { id: "sound-type-off", brick: "toggle (sound type Clicks off)", go: () => clickEl(`document.querySelector('.ksons__ligne[data-groupe="click"] > .ktoggle')`, "ks"),
     state: `KaonaSons.groupeCoupe('click') && JSON.parse(localStorage.getItem('kaona:sons:off') || '[]').includes('click') && document.querySelector('[data-vt="ks"]').getAttribute('aria-checked') === 'false'` },
   { id: "sound-type-on", brick: "toggle (sound type Clicks on)", go: () => clickEl(`document.querySelector('.ksons__ligne[data-groupe="click"] > .ktoggle')`, "ks"),
@@ -276,7 +284,7 @@ async function shot(name, clip) {
   fs.writeFileSync(path.join(SHOTS, name + ".png"), Buffer.from(r.data, "base64"));
 }
 async function toSoundSettings() {
-  await clickEl(`document.querySelector('.side__foot .nav__item')`);
+  await clickEl(`document.querySelector('.ku-foot__settings')`);
   if (!(await waitFor(`!!document.querySelector('.ksons')`, 5000))) throw new Error("sound settings not found");
   await ev(`document.querySelector('.ksons').scrollIntoView({ block: 'center' })`);
   await sleep(400);
@@ -321,7 +329,7 @@ async function soundChecks() {
   const hoverSounds = async () => {
     await ev(`(() => { if (!window.__kgain) { const o = AudioContext.prototype.createGain; window.__kgain = 0;
       AudioContext.prototype.createGain = function () { window.__kgain++; return o.apply(this, arguments); }; } })()`);
-    const p = await ev(`(() => { const r = document.querySelectorAll('.nav__item[data-kaona-survol]')[2].getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; })()`);
+    const p = await ev(`(() => { const r = document.querySelectorAll('.ku-side__nav .ku-row[data-kaona-survol]')[2].getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; })()`);
     await mouse("mouseMoved", 700, 900, { button: "none", clickCount: 0 });
     await sleep(120);
     const g0 = await ev("window.__kgain");
@@ -335,7 +343,7 @@ async function soundChecks() {
   await sleep(400);
   const hoverOff = await hoverSounds();
   await check("hover-mouse-on-lists", `${J(hoverOn)} >= 1 && ${J(hoverOff)} === 0`);
-  await check("hover-type-silent", `KaonaSons.groupeCoupe('hover') && KaonaSons.jouer('hover') === false && document.querySelectorAll('.nav__item[data-kaona-survol]').length >= 3`);
+  await check("hover-type-silent", `KaonaSons.groupeCoupe('hover') && KaonaSons.jouer('hover') === false && document.querySelectorAll('.ku-side__nav .ku-row[data-kaona-survol]').length >= 3`);
   // the switches moved to the Kit toggle: one click, one flip (and back)
   const flips = async (label, expr) => {
     const btn = `document.querySelector('.kaona__main .ktoggle[aria-label=${J(label)}]')`;
@@ -430,7 +438,7 @@ async function pass(mode) {
         const fades = await nFades();
         a1 = await nMotion();
         if (fades) note += fades + " opacity fade(s) <= 200 ms (allowed); ";
-        if (a1 !== 0) {
+        if (!g.kit && (a1 !== 0)) {
           ok = false;
           note += "motion despite the guard-rail: " + (await whichAnims()).join(", ") + "; ";
         }
@@ -447,7 +455,7 @@ async function pass(mode) {
         ok = false;
         note += "final state missing; ";
       }
-      if (rafDuring || rafAfter) {
+      if (!g.kit && (rafDuring || rafAfter)) {
         ok = false;
         note += "rAF called; ";
       }
