@@ -246,7 +246,7 @@ export function describeTarget(app, target, tokenInfo) {
  * Common start of the three scripts: --dry-run removed from the arguments, address, token and SSH
  * route resolved; an invalid address exits (1); a dry run prints its choice and exits (0),
  * before any signature, file read or network access.
- * @returns {{ args: string[], target: ReturnType<typeof resolvePublishTarget>, tokenInfo: ReturnType<typeof resolveUpdatesToken>, ssh: ReturnType<typeof resolveSshUpload> }}
+ * @returns {{ args: string[], target: ReturnType<typeof resolvePublishTarget>, tokenInfo: ReturnType<typeof resolveUpdatesToken>, ssh: ReturnType<typeof resolveSshUpload>, services: Record<string, string> }}
  */
 export function openPublication(argv, env, { defaultApp = "speech", readServices = defaultReadServices } = {}) {
   const dryRun = isDryRun(argv, env);
@@ -271,7 +271,8 @@ export function openPublication(argv, env, { defaultApp = "speech", readServices
     process.exit(0);
   }
   // A package built without its service addresses runs, but never finds an update nor an account.
-  const missing = missingServices(readServices());
+  const packed = readServices();
+  const missing = missingServices(packed);
   if (missing.length) {
     console.error(`Publication refusée : adresses de service absentes (${missing.join(", ")}). Remplir apps/desktop/.env.local, puis reconstruire les paquets.`);
     process.exit(1);
@@ -289,7 +290,7 @@ export function openPublication(argv, env, { defaultApp = "speech", readServices
     console.error(err.message);
     process.exit(1);
   }
-  return { args, target, tokenInfo, ssh };
+  return { args, target, tokenInfo, ssh, services: JSON.parse(packed) };
 }
 
 /** Admin address: /healthz must answer before the first upload, otherwise nothing is published. */
@@ -302,8 +303,8 @@ export async function assertPublishTargetReachable(target) {
   }
 }
 
-// Addresses the published app needs: account and updates, bug reports, public site.
-export const SERVICE_NAMES = Object.freeze(["api", "relay", "site"]);
+// Addresses the published app needs: account and updates, update files, bug reports, public site.
+export const SERVICE_NAMES = Object.freeze(["api", "files", "relay", "site"]);
 
 /** Service addresses absent from the file packed with the app (names only, never a value). */
 export function missingServices(text, names = SERVICE_NAMES) {

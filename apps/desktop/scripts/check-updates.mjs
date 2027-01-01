@@ -11,7 +11,8 @@ import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
 // Addresses of the tests: example.com only, never those of a build.
-require("../electron/services.cjs").configure({ api: "https://api.example.com", relay: "https://relay.example.com" });
+const SERVICES = { api: "https://api.example.com", files: "https://files.example.com", relay: "https://relay.example.com", site: "https://site.example.com" };
+require("../electron/services.cjs").configure(SERVICES);
 const sig = require("../electron/update-signature.cjs");
 
 // mac-updater.cjs needs electron's app/dialog only when started: stub them.
@@ -63,10 +64,14 @@ await test("signature bound to version, SHA-256 and key", () => {
 
 await test("mac-updater: pinned host, no downgrade", () => {
   assert.ok(mac.isSafeUpdateUrl(URL_OK));
+  assert.ok(mac.isSafeUpdateUrl(URL_OK.replace("api.", "files.")), "the address the server gives its files");
   for (const bad of [
     "https://github.com/x/a.zip",
     "https://objects.githubusercontent.com/a.zip",
     "https://relay.example.com/v1/updates/speech/files/a.zip",
+    "https://site.example.com/v1/updates/speech/files/a.zip",
+    "https://files.example.com.evil.test/v1/updates/speech/files/a.zip",
+    "https://files.example.com:8443/v1/updates/speech/files/a.zip",
     "http://api.example.com/v1/updates/speech/files/a.zip",
     "https://api.example.com/v1/updates/capture/files/a.zip",
   ]) assert.ok(!mac.isSafeUpdateUrl(bad), bad);
@@ -74,6 +79,25 @@ await test("mac-updater: pinned host, no downgrade", () => {
   assert.ok(mac.newerThan("2.10.0", "2.9.9"));
   assert.ok(!mac.newerThan("2.4.2", "2.4.2"));
   assert.ok(!mac.newerThan("2.4.1", "2.4.2"));
+});
+
+await test("update files: the same two addresses for the window, the engine and the build", async () => {
+  const services = require("../electron/services.cjs");
+  assert.deepEqual(services.updateHosts(), ["api.example.com", "files.example.com"]);
+  assert.deepEqual(services.updateHosts({ api: SERVICES.api }), ["api.example.com"]);
+  assert.deepEqual(services.updateHosts({ files: SERVICES.files }), []);
+  const { servicesFrom } = await import("./write-services-config.mjs");
+  const { SERVICE_NAMES } = await import("../../../installer/publish-endpoint.mjs");
+  const written = servicesFrom({ VITE_KAONA_API_URL: "a", KAONA_UPDATE_FILES_URL: "b", VITE_KAONA_RELAY_URL: "c", KAONA_SITE_URL: "d" });
+  assert.deepEqual(Object.keys(written), [...SERVICE_NAMES]);
+  const names = (rel, re) => [...fs.readFileSync(new URL(rel, import.meta.url), "utf8").match(re)[1].matchAll(/"?(\w+)"?: "(KAONA_\w+)"/g)].map((m) => m.slice(1));
+  const electron = names("../electron/services.cjs", /ENV_NAMES = \{([^}]*)\}/);
+  assert.deepEqual(electron.map(([k]) => k), [...SERVICE_NAMES]);
+  assert.deepEqual(names("../../../engine/services_config.py", /_ENV_NAMES = \{([^}]*)\}/), electron);
+  // A build stops without the address of the files, a development run does not.
+  const { scripts } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.match(scripts.prebuild, /--release$/);
+  assert.doesNotMatch(scripts.predev + scripts.prestart, /--release/);
 });
 
 await test("mac-updater: an installed app ignores KAONA_API and KAONA_UPDATE_AUTO", () => {
@@ -178,7 +202,9 @@ await test("mac-updater: <zip>.v3.sig for darwin-aarch64 first, <zip>.sig only w
   const serve = (files) => async (url, opts) => {
     calls.push(url);
     assert.equal(opts && opts.redirect, "error");
-    const v = files[url];
+    let v = files[url];
+    if (Array.isArray(v)) v = v.length > 1 ? v.shift() : v[0]; // one answer per request
+    if (v instanceof Error) throw v;
     return typeof v === "number" ? new Response("", { status: v }) : v === undefined ? new Response("", { status: 404 }) : new Response(v, { status: 200 });
   };
   const run = (files) => {
@@ -186,7 +212,12 @@ await test("mac-updater: <zip>.v3.sig for darwin-aarch64 first, <zip>.sig only w
     globalThis.fetch = serve(files);
     return mac.checkPublisherSignature(URL_OK, "2.4.3", sha);
   };
+  const waits = mac.SIGNATURE_RETRY_DELAYS_MS.splice(0, Infinity, 0, 0, 0);
+  const v3Url = `${URL_OK}.v3.sig`;
   try {
+    assert.deepEqual(waits, [1000, 3000, 6000]);
+    const py = fs.readFileSync(new URL("../../../engine/updater.py", import.meta.url), "utf8");
+    assert.ok(py.includes(`SIGNATURE_RETRY_DELAYS = (${waits.map((ms) => (ms / 1000).toFixed(1)).join(", ")})`), "same waits as the engine");
     // The test key stands in for the suite key (mac-updater reads sig.UPDATE_PUBLIC_KEY_HEX at each check).
     sig.UPDATE_PUBLIC_KEY_HEX = testKeyHex;
     assert.equal(await run({ [`${URL_OK}.v3.sig`]: sign3("darwin-aarch64") }), 3);
@@ -195,13 +226,24 @@ await test("mac-updater: <zip>.v3.sig for darwin-aarch64 first, <zip>.sig only w
     assert.deepEqual(calls, [`${URL_OK}.v3.sig`, `${URL_OK}.sig`]);
     await assert.rejects(run({ [`${URL_OK}.v3.sig`]: sign3("linux-x86_64"), [`${URL_OK}.sig`]: sign("2.4.3", sha) }), /invalide/);
     await assert.rejects(run({ [`${URL_OK}.v3.sig`]: 500, [`${URL_OK}.sig`]: sign("2.4.3", sha) }), /illisible \(HTTP 500\)/);
-    assert.deepEqual(calls, [`${URL_OK}.v3.sig`], "no fallback after a server error");
+    assert.deepEqual(calls, [v3Url, v3Url, v3Url, v3Url], "asked again, no fallback after a server error");
+    // A passing failure is asked again; what comes next is checked as usual.
+    for (const failures of [[503], [429], [502, 503, 504], [new TypeError("fetch failed")]]) {
+      assert.equal(await run({ [v3Url]: [...failures, sign3("darwin-aarch64")] }), 3);
+      assert.equal(calls.length, failures.length + 1);
+    }
+    assert.equal(await run({ [`${URL_OK}.sig`]: [503, sign("2.4.3", sha)] }), 2);
+    await assert.rejects(run({ [v3Url]: [503, sign3("linux-x86_64")] }), /invalide/);
+    await assert.rejects(run({ [v3Url]: new TypeError("fetch failed") }), /fetch failed/);
+    await assert.rejects(run({ [v3Url]: 403 }), /illisible \(HTTP 403\)/);
+    assert.deepEqual(calls, [v3Url], "a clear answer is not asked again");
     const good = sign3("darwin-aarch64");
     const tampered = good.slice(0, 10) + (good[10] === "0" ? "1" : "0") + good.slice(11);
     await assert.rejects(run({ [`${URL_OK}.v3.sig`]: tampered }), /invalide/);
   } finally {
     globalThis.fetch = realFetch;
     sig.UPDATE_PUBLIC_KEY_HEX = realKey;
+    mac.SIGNATURE_RETRY_DELAYS_MS.splice(0, Infinity, ...waits);
   }
 });
 
@@ -250,7 +292,7 @@ await test("publish scripts sign (v2 and v3) and upload the .sig before the mani
 });
 
 await test("publish-update.mjs refuses a macOS archive without a stapled notarization ticket", async () => {
-  const { assertNotarizedMacArchive, zipEntries } = await import("../../macos/notarized-archive.mjs");
+  const { assertNotarizedMacArchive, packedServices, zipEntries } = await import("../../macos/notarized-archive.mjs");
   // Minimal zip (stored entries, local headers + central directory), as ditto -c -k writes them.
   const makeZip = (entries) => {
     const locals = [];
@@ -294,6 +336,9 @@ await test("publish-update.mjs refuses a macOS archive without a stapled notariz
   const NAME = "Kaolu-Voice-2.6.1-darwin-aarch64.zip";
   assert.deepEqual(zipEntries(makeZip(stapled)).map((e) => e.name), stapled.map(([n]) => n));
   assert.equal(assertNotarizedMacArchive(makeZip(stapled), NAME), A);
+  assert.deepEqual(packedServices(makeZip(stapled), A), {});
+  const own = [...stapled, [`${A}/Contents/Resources/engine/services.local.json`, JSON.stringify(SERVICES)]];
+  assert.deepEqual(packedServices(makeZip(own), A), SERVICES);
   assert.throws(() => assertNotarizedMacArchive(makeZip(signed), NAME), /aucun ticket de notarisation/);
   assert.throws(
     () => assertNotarizedMacArchive(makeZip(stapled), "Kaolu-Voice-2.6.1-darwin-aarch64-ARCHIVE-DE-TEST-NE-PAS-PUBLIER.zip"),
@@ -503,7 +548,7 @@ await test("no address configured: no download is trusted and no update server i
     assert.equal(mac.apiBase({}), "");
     assert.equal(await mac.check("speech", "1.0.0", async () => false), undefined);
   } finally {
-    services.configure({ api: "https://api.example.com", relay: "https://relay.example.com" });
+    services.configure(SERVICES);
   }
 });
 
@@ -586,4 +631,4 @@ await test("macOS: the app's own check tells « up to date » from « the server
   }
 });
 
-console.log(`\n${passed}/16 passed.`);
+console.log(`\n${passed}/17 passed.`);

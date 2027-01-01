@@ -3,7 +3,7 @@
 import sqlite3
 import unittest
 
-from engine.storage.db import INITIAL_DICTIONARY_SEED, rename_suite_words
+from engine.storage.db import INITIAL_DICTIONARY_SEED, rename_suite_words, restore_sample_name
 
 NOW = "2026-01-01T00:00:00+00:00"
 
@@ -46,6 +46,17 @@ class KaoluDictionaryTests(unittest.TestCase):
         before = [tuple(r) for r in self.db.execute("SELECT * FROM dictionary ORDER BY word")]
         rename_suite_words(self.db, NOW)
         self.assertEqual(before, [tuple(r) for r in self.db.execute("SELECT * FROM dictionary ORDER BY word")])
+
+    def test_sample_gets_its_own_name_back(self):
+        self.db.executemany("INSERT INTO dictionary VALUES (?, ?, ?, 'x', 'seed', 3, ?, 'then')", [
+            ("20", "Kaona Sample", "Kaolu Lab", 1), ("21", "kaona sampo", "Kaolu Lab", 0),
+            ("22", "Kaona Semple", "Mon labo", 1), ("23", "Kaona Darkroom", "Kaolu Lab", 1)])
+        restore_sample_name(self.db)
+        self.assertEqual(self.row("Kaona Sample")["replacement"], "Kaolu Sample")
+        self.assertEqual((self.row("kaona sampo")["replacement"], self.row("kaona sampo")["is_active"]), ("Kaolu Sample", 0))
+        self.assertEqual(self.row("Kaona Semple")["replacement"], "Mon labo", "the user's own choice is kept")
+        self.assertEqual(self.row("Kaona Darkroom")["replacement"], "Kaolu Lab")
+        self.assertIsNone(self.row("Kaona Simple"), "a word the user removed does not come back")
 
     def test_seed_has_no_duplicate(self):
         words = [w.casefold() for w, _, _ in INITIAL_DICTIONARY_SEED]

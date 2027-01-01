@@ -15,7 +15,7 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 
 !ifndef VERSION
-  !define VERSION "2.14.0"
+  !define VERSION "2.14.3"
 !endif
 !ifndef SOURCE_DIR
   !define SOURCE_DIR "..\dist-release\win-unpacked"

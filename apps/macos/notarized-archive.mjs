@@ -8,7 +8,10 @@
 //     the ticket to <name>.app/Contents/CodeResources (not under _CodeSignature). Unstapled
 //     apps do not have that file. Only its presence (non-empty) is checked, not its content:
 //     mac-updater.cjs still checks codesign + Team ID on every Mac before swapping the app.
-// Only the zip's central directory is read (ZIP64 included); nothing is extracted.
+// Only the zip's central directory (ZIP64 included) and the service addresses packed with the app
+// (for installer/shipped-addresses.mjs) are read; nothing is written.
+
+import zlib from "node:zlib";
 
 export const TEST_ARCHIVE_MARK = "NE-PAS-PUBLIER";
 
@@ -17,7 +20,7 @@ const ZIP64_LOCATOR_SIG = 0x07064b50;
 const ZIP64_EOCD_SIG = 0x06064b50;
 const CDH_SIG = 0x02014b50;
 
-/** Names and uncompressed sizes listed in the central directory of a zip held in `buf`. */
+/** Names, sizes and places of the files listed in the central directory of a zip held in `buf`. */
 export function zipEntries(buf) {
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
@@ -43,7 +46,7 @@ export function zipEntries(buf) {
     const nameLen = buf.readUInt16LE(p + 28);
     const extraLen = buf.readUInt16LE(p + 30);
     const commentLen = buf.readUInt16LE(p + 32);
-    out.push({ name: buf.subarray(p + 46, p + 46 + nameLen).toString("utf8"), size });
+    out.push({ name: buf.subarray(p + 46, p + 46 + nameLen).toString("utf8"), size, method: buf.readUInt16LE(p + 10), packed: buf.readUInt32LE(p + 20), at: buf.readUInt32LE(p + 42) });
     p += 46 + nameLen + extraLen + commentLen;
   }
   return out;
@@ -75,4 +78,13 @@ export function assertNotarizedMacArchive(buf, fileName) {
     throw new Error(`${fileName} : aucun ticket de notarisation agrafé dans ${app} (xcrun stapler staple), publication refusée`);
   }
   return app;
+}
+
+/** The services.local.json packed with the engine of `app`, {} without one. */
+export function packedServices(buf, app) {
+  const entry = zipEntries(buf).find((e) => e.name === `${app}/Contents/Resources/engine/services.local.json`);
+  if (!entry) return {};
+  const start = entry.at + 30 + buf.readUInt16LE(entry.at + 26) + buf.readUInt16LE(entry.at + 28);
+  const body = buf.subarray(start, start + entry.packed);
+  return JSON.parse((entry.method === 8 ? zlib.inflateRawSync(body) : body).toString("utf8"));
 }

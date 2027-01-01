@@ -3,7 +3,10 @@
 One rule for the folders, shared with the interface (apps/desktop/electron/app-paths.cjs): the folder at
 the current name is used once its migration is complete (MARKER), or when there is nothing at a
 former name; until then the former folder stays in use. Only the interface copies the data
-(apps/desktop/electron/legacy-migration.cjs)."""
+(apps/desktop/electron/legacy-migration.cjs).
+
+Microsoft Store build: the interface gives the folder in use (KAONA_VAULT_DIR, data and token), because
+the engine runs outside the package and does not see its files under %LOCALAPPDATA%."""
 
 from __future__ import annotations
 
@@ -60,6 +63,11 @@ def _bases(platform: str, env: Mapping[str, str], home: Path) -> Tuple[Path, Pat
     return Path(env.get("XDG_DATA_HOME") or home / ".local" / "share"), config, Path(env.get("XDG_CONFIG_HOME") or config)
 
 
+def _given(env: Optional[Mapping[str, str]]) -> Optional[Path]:
+    folder = (os.environ if env is None else env).get("KAONA_VAULT_DIR")
+    return Path(folder) if folder else None
+
+
 class _Folders(NamedTuple):
     data: Path
     token: Path
@@ -96,11 +104,17 @@ def _resolve(platform: Optional[str], env: Optional[Mapping[str, str]], home: Op
 
 
 def vault_dir(platform: Optional[str] = None, env: Optional[Mapping[str, str]] = None, home: Optional[Path] = None) -> Path:
+    given = _given(env)
+    if given:
+        return given
     f = _resolve(platform, env, home)
     return f.data / f.name
 
 
 def token_dir(platform: Optional[str] = None, env: Optional[Mapping[str, str]] = None, home: Optional[Path] = None) -> Path:
+    given = _given(env)
+    if given:
+        return given
     f = _resolve(platform, env, home)
     return f.token / f.name
 

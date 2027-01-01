@@ -4,7 +4,7 @@
 // Before the archive (a zip of the .app made with ditto) replaces the app in place, in this
 // order, any failure refusing the update:
 //   1. its version is strictly newer than the running one;
-//   2. it and its .sig come from https://<update server>/v1/updates/speech/files/ only,
+//   2. it and its .sig come from https://<update server>/v1/updates/speech/files/ only (services.cjs),
 //      redirects refused;
 //   3. its SHA-256 matches the manifest;
 //   4. <zip>.v3.sig, when published, is the Ed25519 signature, by the Kaolu Suite key, of
@@ -44,6 +44,8 @@ const TEAM_ID = "P5XGV7D886";
 // The only macOS build published (check() refuses an answer without it); named by a v3 signature.
 const UPDATE_PLATFORM = "darwin-aarch64";
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+// Waits before asking again for a signature the server could not give (same as engine/updater.py).
+const SIGNATURE_RETRY_DELAYS_MS = [1000, 3000, 6000];
 
 function bundlePath() {
   // …/Kaolu Voice.app/Contents/MacOS/Kaolu Voice → …/Kaolu Voice.app
@@ -105,10 +107,30 @@ async function download(url, dest) {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
+// GET, asked again after a passing failure: no answer, 429 or 5xx. Any other answer is returned at
+// once, and the last failure is returned or thrown as it is: the caller still refuses the update.
+async function getSignature(url) {
+  const ask = async () => {
+    const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(15000) });
+    return { res, body: Buffer.from(await res.arrayBuffer()) };
+  };
+  for (const delay of SIGNATURE_RETRY_DELAYS_MS) {
+    try {
+      const answer = await ask();
+      if (answer.res.status !== 429 && answer.res.status < 500) return answer;
+    } catch {
+      // asked again below
+    }
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  return ask();
+}
+
 /**
  * Fetches the signature and checks it against this platform, the version and the computed SHA-256.
  * Fail-closed. <zip>.v3.sig first (bound to darwin-aarch64): when served, it alone
  * decides; a clean 404 means "not published", then <zip>.sig (v2) while MIN_SIGNATURE_VERSION is 2.
+ * A passing failure is asked again a few times first (getSignature).
  * Returns the format that passed (3 or 2).
  */
 async function checkPublisherSignature(zipUrl, version, sha256Hex) {
@@ -117,8 +139,7 @@ async function checkPublisherSignature(zipUrl, version, sha256Hex) {
   const sigUrl = sig.signatureUrlFor(zipUrl);
   if (!isSafeUpdateUrl(sig3Url) || !isSafeUpdateUrl(sigUrl)) throw new Error("adresse de la signature non autorisée");
   const get = async (url) => {
-    const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(15000) });
-    const body = Buffer.from(await res.arrayBuffer());
+    const { res, body } = await getSignature(url);
     if (res.ok && body.length > sig.MAX_SIGNATURE_BYTES) throw new Error("signature de l'éditeur trop longue : mise à jour refusée");
     return { status: res.status, text: res.ok ? body.toString("ascii") : null };
   };
@@ -381,4 +402,4 @@ function start({ appKey, appName, otherNames = [], displayName, version, beforeR
   return run;
 }
 
-module.exports = { start, check, apiBase, devEnv, newerThan, isSafeUpdateUrl, checkPublisherSignature, pickBundle, executableOf, swapBundle, sweepLeftovers, isPermissionError };
+module.exports = { SIGNATURE_RETRY_DELAYS_MS, start, check, apiBase, devEnv, newerThan, isSafeUpdateUrl, checkPublisherSignature, pickBundle, executableOf, swapBundle, sweepLeftovers, isPermissionError };

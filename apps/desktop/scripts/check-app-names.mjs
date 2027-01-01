@@ -72,7 +72,7 @@ const LISTS = [
   "apps/android/app/src/main/java/fr/lucasmoreau/kaonaspeech/KaonaSpeechEngine.kt",
 ];
 // A new name made from the brand and a former word.
-const MIXED = /Kaolu (?:Speech|Speak|Flow|Studio|OS|Frame|Darkroom|Create|Sample|Lens|Music|Video|PDF)(?![A-Za-z])/g;
+const MIXED = /Kaolu (?:Speech|Speak|Flow|Studio|OS|Frame|Darkroom|Create|Lens|Music|Video|PDF)(?![A-Za-z])/g;
 
 const problems = [];
 const used = new Set();

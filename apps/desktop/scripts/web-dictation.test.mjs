@@ -65,6 +65,17 @@ function make(extra = {}) {
 const live = (events) => events.filter((e) => e.type === "dictation_live_text").map((e) => e.text);
 const notices = (events) => events.filter((e) => e.type === "web_dictation_notice" && e.notice).map((e) => e.notice);
 
+/** The session ended without a word: no entry, no made-up sentence, nothing on the clipboard. */
+function assertNothingWritten({ d, events, clipboard }) {
+  assert.equal(d.isListening, false, "the button must leave the stop state");
+  assert.equal(d.entries.length, 0);
+  assert.deepEqual(clipboard, []);
+  assert.deepEqual(live(events).filter(Boolean), [], "no sentence may appear as live text");
+  assert.ok(!events.some((e) => e.type === "history_updated"));
+  assert.ok(!events.some((e) => e.type === "state_changed" && e.state === "injected"));
+  assert.deepEqual(events.at(-1), { type: "state_changed", state: "cancelled", mode: "hands_free" });
+}
+
 test("speechLangTag: every interface language has its BCP-47 tag", () => {
   const langs = ["en", "fr", "es", "de", "it", "pt", "nl", "pl", "tr", "ru", "ar", "sv", "ja", "ko", "zh"];
   const tags = langs.map(speechLangTag);
@@ -134,21 +145,16 @@ test("Chrome ending a session on its own: listening starts again", async () => {
   await d.cancel();
 });
 
-test("no API: a clear notice, then the demo sentence at once, marked as demo, clipboard untouched", async () => {
+test("no API: a clear notice and nothing written, clipboard untouched", async () => {
   const { d, events, clipboard } = make({ SpeechRecognition: undefined });
-  d.demoSentence = "Demo sentence.";
   const started = await d.start();
   assert.equal(started.notice, "unsupported");
   assert.equal(started.state, "idle");
-  assert.equal(d.isListening, false);
   assert.deepEqual(notices(events), ["unsupported"]);
-  assert.equal(d.entries[0].demo, true);
-  assert.equal(d.entries[0].polished_text, "Demo sentence.");
-  assert.deepEqual(clipboard, [], "the demo sentence must not replace the visitor's clipboard");
-  assert.ok(events.some((e) => e.type === "state_changed" && e.state === "injected"));
+  assertNothingWritten({ d, events, clipboard });
 });
 
-test("microphone refused (getUserMedia): no recognizer, a notice, then the demo sentence at once", async () => {
+test("microphone refused (getUserMedia): no recognizer, a notice and nothing written", async () => {
   const before = FakeRecognition.instances;
   const { d, events, clipboard } = make({
     getUserMedia: async () => {
@@ -159,12 +165,11 @@ test("microphone refused (getUserMedia): no recognizer, a notice, then the demo 
   assert.equal(started.state, "idle");
   assert.equal(FakeRecognition.instances, before);
   assert.deepEqual(notices(events), ["denied"]);
-  assert.equal(d.entries[0].demo, true);
-  assert.deepEqual(clipboard, []);
+  assertNothingWritten({ d, events, clipboard });
 });
 
-test("speech service refused mid-session: notice, no restart, the session ends by itself", async () => {
-  const { d, events } = make();
+test("speech service refused mid-session: notice, no restart, the session ends by itself with nothing written", async () => {
+  const { d, events, clipboard } = make();
   await d.start();
   const rec = FakeRecognition.last;
   rec.onerror({ error: "not-allowed" });
@@ -172,9 +177,7 @@ test("speech service refused mid-session: notice, no restart, the session ends b
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(rec.started, 1);
   assert.deepEqual(notices(events), ["denied"]);
-  assert.equal(d.isListening, false, "the button must leave the stop state");
-  assert.equal(d.entries[0].demo, true);
-  assert.deepEqual(events.at(-1).type, "history_updated");
+  assertNothingWritten({ d, events, clipboard });
   assert.ok(events.some((e) => e.type === "audio_level" && e.bars.every((b) => b === 0.08)));
 });
 
@@ -257,16 +260,15 @@ test("a recognizer that already ended is not waited for", async () => {
   assert.equal(res.text, "Done.");
 });
 
-test("a service that ends at once again and again: no endless restart loop, the session ends", async () => {
-  const { d, events } = make();
+test("a service that ends at once again and again: no endless restart loop, the session ends with nothing written", async () => {
+  const { d, events, clipboard } = make();
   await d.start();
   const rec = FakeRecognition.last;
   for (let i = 0; i < 10; i++) rec.onend();
   await new Promise((r) => setTimeout(r, 0));
   assert.ok(rec.started <= 6, `restarted ${rec.started} times`);
   assert.deepEqual(notices(events), ["network"]);
-  assert.equal(d.isListening, false);
-  assert.equal(d.entries[0].demo, true);
+  assertNothingWritten({ d, events, clipboard });
 });
 
 test("stop then start again while the microphone is being asked: one recognizer, one meter", async () => {
@@ -293,6 +295,40 @@ test("stop then start again while the microphone is being asked: one recognizer,
   const res = await d.stop();
   assert.equal(res.text, "Second session.");
   assert.equal(timers - cleared, 0, "no meter left running");
+});
+
+test("microphone answers in any order: only the overtaken one is released, the live track keeps running", async () => {
+  class TrackRecognition extends FakeRecognition {
+    static available() {}
+    start(track) {
+      this.track = track;
+      super.start();
+    }
+  }
+  const microphone = () => {
+    const track = { live: true, stop() { this.live = false; } };
+    return { track, getTracks: () => [track], getAudioTracks: () => [track] };
+  };
+  for (const order of [[0, 1], [1, 0]]) {
+    const answers = [];
+    const mics = [microphone(), microphone()];
+    const { d } = make({
+      SpeechRecognition: TrackRecognition,
+      getUserMedia: () => new Promise((resolve) => answers.push(resolve)),
+    });
+    const starts = [d.start()];
+    await d.stop(); // the visitor stops while the browser still asks
+    starts.push(d.start()); // and starts again
+    for (const i of order) {
+      answers[i](mics[i]);
+      await starts[i];
+    }
+    assert.equal(FakeRecognition.last.track, mics[1].track);
+    assert.equal(mics[1].track.live, true, `answers ${order}: the live track was stopped`);
+    assert.equal(mics[0].track.live, false, `answers ${order}: the overtaken microphone stays open`);
+    await d.cancel();
+    assert.equal(mics[1].track.live, false, "the microphone is released at the end");
+  }
 });
 
 test("a second recognizer always aborts the first one", async () => {

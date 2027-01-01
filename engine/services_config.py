@@ -6,9 +6,10 @@ packaging scripts); an engine started from a git checkout also reads the environ
 An installed engine never reads the environment, so a program of the user's account cannot redirect
 updates or the account session.
 
-    api    KAONA_API         account and update server (origin, https)
-    relay  KAONA_RELAY_URL   release manifest and bug reports (origin, https)
-    site   KAONA_SITE_URL    public site that hosts the sign-in approval page (origin, https)
+    api    KAONA_API               account and update server (origin, https)
+    files  KAONA_UPDATE_FILES_URL  address that server gives its update files (origin, https)
+    relay  KAONA_RELAY_URL         release manifest and bug reports (origin, https)
+    site   KAONA_SITE_URL          public site that hosts the sign-in approval page (origin, https)
 
 A missing or invalid address is an empty string: the feature that needs it reports "service not
 configured" and every trust check built on it refuses.
@@ -17,10 +18,15 @@ configured" and every trust check built on it refuses.
 import json
 import os
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 from urllib.parse import urlparse
 
-_ENV_NAMES = {"api": "KAONA_API", "relay": "KAONA_RELAY_URL", "site": "KAONA_SITE_URL"}
+_ENV_NAMES = {
+    "api": "KAONA_API",
+    "files": "KAONA_UPDATE_FILES_URL",
+    "relay": "KAONA_RELAY_URL",
+    "site": "KAONA_SITE_URL",
+}
 _FILE = Path(__file__).resolve().with_name("services.local.json")
 _DEV_CHECKOUT = (Path(__file__).resolve().parents[1] / ".git").exists()
 _override: Optional[Dict[str, str]] = None
@@ -76,6 +82,10 @@ def site_host() -> str:
     return urlparse(_read()["site"]).hostname or ""
 
 
-def api_host() -> str:
-    """The only host an installer may be downloaded from, or "" (nothing is trusted)."""
-    return urlparse(_read()["api"]).hostname or ""
+def update_hosts() -> Tuple[str, ...]:
+    """The only hosts an installer may be downloaded from: the update server and the address it gives
+    its files. Empty without an update server (nothing is trusted)."""
+    services = _read()
+    if not services["api"]:
+        return ()
+    return tuple(urlparse(a).hostname or "" for a in (services["api"], services["files"]) if a)

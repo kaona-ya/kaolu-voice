@@ -4,6 +4,7 @@ from unittest import mock
 
 TEST_SERVICES = {
     "api": "https://api.example.com",
+    "files": "https://files.example.com",
     "relay": "https://relay.example.com",
     "site": "https://site.example.com",
 }

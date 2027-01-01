@@ -26,6 +26,7 @@ import {
   assertReleaseVersion,
   assertPublishedArtifact,
 } from "./publish-endpoint.mjs";
+import { assertShippedAddresses, refusedInstallers } from "./shipped-addresses.mjs";
 import { readKeyMaterial } from "../apps/desktop/scripts/sign-update.mjs";
 
 const ADMIN = "https://admin.example.net";
@@ -241,8 +242,30 @@ test("no publication while a service address is missing; the message gives names
   t.mock.method(process, "exit", (code) => { throw new Error(`exit ${code}`); });
   const env = { KAONA_API: PUBLIC_API, KAONA_FLOW_UPDATES_TOKEN: "x" };
   assert.throws(() => openPublication(["speech"], env, { readServices: () => JSON.stringify({ api: PUBLIC_API }) }), /exit 1/);
-  assert.match(said[0], /relay, site/);
+  assert.match(said[0], /files, relay, site/);
   assert.doesNotMatch(said[0], /example\.com/);
+});
+
+test("a release that would refuse the published files is stopped before it is signed", async () => {
+  const FILES = "https://files.example.com";
+  const both = { api: PUBLIC_API, files: FILES };
+  const url = `${FILES}/v1/updates/speech/files/a.exe`;
+  const manifest = { files: [{ kind: "installer", url }, { kind: "other", url: "https://elsewhere.example/a.zip" }] };
+  assert.deepEqual(refusedInstallers(manifest, both), []);
+  assert.deepEqual(refusedInstallers(manifest, { api: PUBLIC_API }), [url]);
+  assert.deepEqual(refusedInstallers(manifest, {}), [url]);
+  const asked = [];
+  const answer = (status) => async (address, options) => (asked.push([address, options.redirect]), { ok: status === 200, status, json: async () => manifest });
+  await assertShippedAddresses(PUBLIC_API, "speech", both, answer(200));
+  await assertShippedAddresses(PUBLIC_API, "speech", {}, answer(404));
+  await assert.rejects(assertShippedAddresses(PUBLIC_API, "speech", { api: PUBLIC_API }, answer(200)), /KAONA_UPDATE_FILES_URL.*Rien n'a été publié/);
+  await assert.rejects(assertShippedAddresses(PUBLIC_API, "speech", both, answer(500)), /HTTP 500/);
+  assert.deepEqual(asked[0], [`${PUBLIC_API}/v1/updates/speech/latest.json`, "error"]);
+  for (const script of ["installer/publish_win_update.mjs", "installer/publish_linux_update.mjs", "apps/macos/publish-update.mjs"]) {
+    const src = fs.readFileSync(path.join(repo, script), "utf8");
+    const at = src.indexOf("await assertShippedAddresses(");
+    assert.ok(at > 0 && at < src.indexOf("signAndUploadSignature({"), script);
+  }
 });
 
 test("public address: an https origin only, and the message never repeats the value", () => {

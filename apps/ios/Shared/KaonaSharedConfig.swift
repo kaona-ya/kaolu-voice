@@ -745,7 +745,7 @@ public enum KaonaSharedConfig {
     // Only the Kaona app names and generic terms: each user's own words come from
     // their dictionary (speechContextualVocabulary adds them first).
     public static let builtInContextualVocabulary: [String] = [
-        "Kaolu", "Kaona", "Kaonaya", "Kaolu Voice", "Kaolu Suite", "Kaolu Lab", "Kaolu Cam", "Kaolu Player",
+        "Kaolu", "Kaona", "Kaonaya", "Kaolu Voice", "Kaolu Suite", "Kaolu Lab", "Kaolu Sample", "Kaolu Cam", "Kaolu Player",
         "Kaolu Files", "Kaolu Capture", "Kaolu Ring", "Kaolu ID",
         "Dynamic Island", "AZERTY", "QWERTY"
     ]
@@ -2474,7 +2474,7 @@ public enum KaonaSharedConfig {
             ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Speech|Speach|Spitch)\\b", "Kaolu Voice"),
             ("(?i)\\b[KC]a[oh]\\s?l(?:u|ou)\\b", "Kaolu"),
             ("(?i)\\b(?:Kona|Carina|Kahona|Kaona|Kaolu|Kao)\\s+(?:Voice|Flow|Flot|Speak)\\b", "Kaolu Voice"),
-            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Sample|Samples)\\b", "Kaolu Lab"),
+            ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Sample|Samples)\\b", "Kaolu Sample"),
             ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Player)\\b", "Kaolu Player"),
             ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Lens)\\b", "Kaolu Cam"),
             ("(?i)\\b(?:Kona|Carina|Kahona|Kaona)\\s+(?:Files)\\b", "Kaolu Files"),

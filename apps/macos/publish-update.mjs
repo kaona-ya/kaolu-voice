@@ -15,7 +15,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { signAndUploadSignature, checkPublishedSignature } from "../../installer/update-sig.mjs";
 import { openPublication, assertPublishTargetReachable, uploadFileOverSsh, assertReleaseVersion, assertPublishedArtifact } from "../../installer/publish-endpoint.mjs";
-import { assertNotarizedMacArchive } from "./notarized-archive.mjs";
+import { assertShippedAddresses } from "../../installer/shipped-addresses.mjs";
+import { assertNotarizedMacArchive, packedServices } from "./notarized-archive.mjs";
 
 // --dry-run (or KAONA_DRY_RUN=1): prints the address and the token source, then stops.
 const { args, target, tokenInfo, ssh } = openPublication(process.argv.slice(2), process.env);
@@ -39,6 +40,8 @@ const data = fs.readFileSync(zipPath);
 // release_mac.command) is never published. Checked from the zip itself, before signing anything.
 const bundle = assertNotarizedMacArchive(data, path.basename(zipPath));
 console.log(`${bundle} : signée, ticket de notarisation agrafé`);
+// The addresses of the app itself, built on another computer.
+await assertShippedAddresses(READ_API, appKey, packedServices(data, bundle));
 const sha = crypto.createHash("sha256").update(data).digest("hex");
 console.log(`${name} : ${(data.length / 1048576).toFixed(1)} Mo, sha256 ${sha.slice(0, 12)}…`);
 

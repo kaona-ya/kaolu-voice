@@ -13,9 +13,10 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { signAndUploadSignature, checkPublishedSignature } from "./update-sig.mjs";
 import { openPublication, assertPublishTargetReachable, uploadFileOverSsh, assertReleaseVersion, assertPublishedArtifact } from "./publish-endpoint.mjs";
+import { assertShippedAddresses } from "./shipped-addresses.mjs";
 
 // --dry-run (or KAONA_DRY_RUN=1): prints the address and the token source, then stops.
-const { args, target, tokenInfo, ssh } = openPublication(process.argv.slice(2), process.env);
+const { args, target, tokenInfo, ssh, services } = openPublication(process.argv.slice(2), process.env);
 const [appKey, artifactPath, version, notes = ""] = args;
 if (!appKey || !artifactPath || !/^\d+\.\d+\.\d+$/.test(version || "")) {
   console.error("usage : node installer/publish_win_update.mjs <app> <exe-or-zip> <x.y.z> [notes]");
@@ -32,6 +33,7 @@ const PLATFORM = "windows-x86_64";
 
 const token = tokenInfo.token; // never printed
 await assertPublishTargetReachable(target);
+await assertShippedAddresses(READ_API, appKey, services);
 console.log(`manifeste vers ${API} (${target.via === "admin" ? "adresse admin" : "adresse publique"}), jeton : ${tokenInfo.source}`);
 const name = path.basename(artifactPath).replace(/[^A-Za-z0-9._ -]/g, "-");
 const data = fs.readFileSync(artifactPath);

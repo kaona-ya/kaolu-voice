@@ -20,7 +20,7 @@ SUITE_NAMES = {
     "Lab": "Kaolu Lab",
     "Frame": "Kaolu Lab",
     "Darkroom": "Kaolu Lab",
-    "Sample": "Kaolu Lab",
+    "Sample": "Kaolu Sample",
     "Create": "Kaolu Lab",
     "Cam": "Kaolu Cam",
     "Lens": "Kaolu Cam",
@@ -856,7 +856,7 @@ class PhoneticLexiconEngine:
     ) -> Tuple[str, List[str]]:
         """
         Deterministically fixes:
-          1. 'Kaolu <Approx>' or 'Kaona <Approx>' -> the app's current name (e.g. 'Kaona Sampo' -> 'Kaolu Lab', 'Carina Player' -> 'Kaolu Player')
+          1. 'Kaolu <Approx>' or 'Kaona <Approx>' -> the app's current name (e.g. 'Kaona Sampo' -> 'Kaolu Sample', 'Carina Player' -> 'Kaolu Player')
           2. 'Uppwind <Approx>' -> canonical 'Uppwind <SubApp>'
           3. Context-aware disambiguations:
              - 'Worksheet' -> 'Worktree' when in Claude / Antigravity / VS Code / Git context

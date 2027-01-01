@@ -13,6 +13,7 @@ from engine.tests import _services
 from pathlib import Path
 from unittest import mock
 
+from engine import services_config
 from engine import update_signature as us
 from engine import updater as upd
 
@@ -43,6 +44,7 @@ NODE_SIGS = [
 ]
 
 GOOD_URL = "https://api.example.com/v1/updates/speech/files/Kaolu-Voice-Setup-2.4.3.exe"
+HOSTS = ("api.example.com", "files.example.com")
 
 # v3: made by Node.js crypto.sign with another throwaway key (not the suite key),
 # version 2.4.3, SHA-256 of b"installer". Same vectors in apps/desktop/scripts/check-updates.mjs.
@@ -99,11 +101,15 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(us.UPDATE_PUBLIC_KEY_HEX, "c8a7c653db685cc726c96f31fe07babe3f18496cc2bc57d001874bc354f5389a")
 
     def test_pinned_download_address(self):
-        self.assertTrue(us.is_trusted_download_url(GOOD_URL, "api.example.com"))
+        self.assertTrue(us.is_trusted_download_url(GOOD_URL, HOSTS))
         for bad in (
             "http://api.example.com/v1/updates/speech/files/a.exe",
             "https://api.example.com.evil.test/v1/updates/speech/files/a.exe",
             "https://evil.test/v1/updates/speech/files/a.exe",
+            "https://files.example.com.evil.test/v1/updates/speech/files/a.exe",
+            "https://files.example.com:8443/v1/updates/speech/files/a.exe",
+            "https://relay.example.com/v1/updates/speech/files/a.exe",
+            "https://site.example.com/v1/updates/speech/files/a.exe",
             "https://github.com/x/releases/download/a.exe",
             "https://api.example.com/v1/updates/wheel/files/a.exe",
             "https://api.example.com:8443/v1/updates/speech/files/a.exe",
@@ -111,9 +117,26 @@ class FormatTests(unittest.TestCase):
             "https://api.example.com/v1/updates/speech/files/../manifest",
             "https://api.example.com/v1/updates/speech/files/a%2fb.exe",
         ):
-            self.assertFalse(us.is_trusted_download_url(bad, "api.example.com"), bad)
+            self.assertFalse(us.is_trusted_download_url(bad, HOSTS), bad)
         self.assertEqual(us.signature_url_for(GOOD_URL + "?x=1"), GOOD_URL + ".sig")
         self.assertFalse(upd.is_safe_update_url("https://objects.githubusercontent.com/a.exe"))
+
+    def test_the_update_server_and_the_address_of_its_files(self):
+        other = GOOD_URL.replace("api.", "files.")
+        for url in (GOOD_URL, other):
+            self.assertTrue(upd.is_safe_update_url(url), url)
+            self.assertFalse(us.is_trusted_download_url(url), url)
+            self.assertFalse(us.is_trusted_download_url(url, "api.example.com files.example.com"), url)
+        self.addCleanup(services_config.configure, _services.TEST_SERVICES)
+        for values, hosts in (
+            ({"api": "https://api.example.com"}, ("api.example.com",)),
+            ({"files": "https://files.example.com"}, ()),
+            ({"api": "http://api.example.com", "files": "https://files.example.com"}, ()),
+            ({}, ()),
+        ):
+            services_config.configure(values)
+            self.assertEqual(services_config.update_hosts(), hosts)
+            self.assertFalse(upd.is_safe_update_url(other), values)
 
 
 class FormatV3Tests(unittest.TestCase):
@@ -131,7 +154,7 @@ class FormatV3Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             us.signed_message_v3("linux-x86_64", "2.4", "a" * 64)
         self.assertEqual(us.signature_v3_url_for(GOOD_URL + "?x=1#f"), GOOD_URL + ".v3.sig")
-        self.assertTrue(us.is_trusted_download_url(us.signature_v3_url_for(GOOD_URL), "api.example.com"))
+        self.assertTrue(us.is_trusted_download_url(us.signature_v3_url_for(GOOD_URL), HOSTS))
 
     def test_node_v3_vectors_bind_the_platform(self):
         for plat, sig in V3_SIGS.items():
@@ -200,7 +223,7 @@ class _Client:
     """Stands in for httpx.AsyncClient: serves the installer and its .sig from a dict."""
 
     def __init__(self, files, seen):
-        self.files, self.seen = files, seen
+        self.files, self.seen, self.asked = files, seen, []
 
     def __call__(self, *a, **kw):
         self.seen.append(kw.get("follow_redirects"))
@@ -213,7 +236,12 @@ class _Client:
         return False
 
     async def get(self, url, **kw):
+        self.asked.append(url)
         body = self.files.get(url)
+        if isinstance(body, list):  # one answer per request, the last one repeated
+            body = body.pop(0) if len(body) > 1 else body[0]
+        if isinstance(body, Exception):
+            raise body
         if isinstance(body, int):  # an HTTP status instead of a file
             return _Resp(body)
         return _Resp(200, body) if url in self.files else _Resp(404)
@@ -244,9 +272,15 @@ class UpdaterDownloadTests(unittest.TestCase):
             "size_mb": 0,
         }
         seen = []
+        client = _Client(files, seen)
+        self.asked, self.waits = client.asked, []
+
+        async def no_wait(seconds):
+            self.waits.append(seconds)
+
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(upd, "UPDATES_DIR", Path(tmp)), mock.patch.object(
-            upd.httpx, "AsyncClient", _Client(files, seen)
-        ):
+            upd.httpx, "AsyncClient", client
+        ), mock.patch.object(upd.asyncio, "sleep", no_wait):
             u = upd.SignedOTAUpdater(current)
             u.last_check = manifest
             res = asyncio.run(u.download_update())
@@ -320,6 +354,41 @@ class UpdaterDownloadTests(unittest.TestCase):
         files = {GOOD_URL: b"installer", GOOD_URL + ".v3.sig": 500, GOOD_URL + ".sig": V3_KEY_V2_SIG.encode()}
         res, left, _ = self._run_v3(files)
         self.assertFalse(res["ok"])
+        self.assertIn("HTTP 500", res["error"])
+        self.assertEqual(left, [])
+        self.assertEqual(self.asked, [GOOD_URL + ".v3.sig"] * 4, "asked again, never the v2 instead")
+        self.assertEqual(self.waits, list(upd.SIGNATURE_RETRY_DELAYS))
+
+    def test_a_passing_failure_is_asked_again(self):
+        good = V3_SIGS["linux-x86_64"].encode()
+        for failures in ([503], [429], [502, 503, 504], [upd.httpx.ConnectError("x"), upd.httpx.ReadTimeout("x")]):
+            with self.subTest(failures=failures):
+                res, left, seen = self._run_v3({GOOD_URL: b"installer", GOOD_URL + ".v3.sig": [*failures, good]})
+                self.assertTrue(res["ok"], res)
+                self.assertEqual(len(left), 1)
+                self.assertEqual(len(self.asked), len(failures) + 1)
+                self.assertTrue(all(v is False for v in seen), "redirects must be refused")
+        # The v2 signature too.
+        res, _, _ = self._run_v3({GOOD_URL: b"installer", GOOD_URL + ".sig": [503, V3_KEY_V2_SIG.encode()]})
+        self.assertTrue(res["ok"], res)
+
+    def test_a_signature_got_after_a_failure_is_still_checked(self):
+        wrong = V3_SIGS["windows-x86_64"].encode()
+        res, left, _ = self._run_v3({GOOD_URL: b"installer", GOOD_URL + ".v3.sig": [503, wrong]})
+        self.assertFalse(res["ok"])
+        self.assertEqual(left, [])
+
+    def test_a_clear_answer_is_not_asked_again(self):
+        for answer in (403, 302, V3_SIGS["windows-x86_64"].encode()):
+            with self.subTest(answer=answer):
+                res, _, _ = self._run_v3({GOOD_URL: b"installer", GOOD_URL + ".v3.sig": answer})
+                self.assertFalse(res["ok"])
+                self.assertEqual((self.asked, self.waits), ([GOOD_URL + ".v3.sig"], []))
+
+    def test_no_answer_at_all_refuses(self):
+        res, left, _ = self._run_v3({GOOD_URL: b"installer", GOOD_URL + ".v3.sig": upd.httpx.ConnectError("x")})
+        self.assertFalse(res["ok"])
+        self.assertIn("introuvable (ConnectError)", res["error"])
         self.assertEqual(left, [])
 
     def test_downgrade_and_foreign_host_are_refused_before_download(self):

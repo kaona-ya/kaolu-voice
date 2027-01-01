@@ -35,10 +35,10 @@ const crypto = require("node:crypto");
 const UPDATE_PUBLIC_KEY_HEX = "c8a7c653db685cc726c96f31fe07babe3f18496cc2bc57d001874bc354f5389a";
 
 // Installers and their .sig are only ever downloaded from here:
-// one host, one path, HTTPS, default port. A redirect elsewhere is refused.
-// The update server's host comes from the build (services.cjs); without one nothing is trusted.
-function updateDownloadHost() {
-  return require("./services.cjs").apiHost();
+// the hosts of the update server, one path, HTTPS, default port. A redirect elsewhere is refused.
+// These hosts come from the build (services.cjs); without an update server nothing is trusted.
+function updateDownloadHosts() {
+  return require("./services.cjs").updateHosts();
 }
 const UPDATE_DOWNLOAD_PATH_PREFIX = "/v1/updates/speech/files/";
 
@@ -123,11 +123,10 @@ function isSignatureCheckEnabled(publicKeyHex = UPDATE_PUBLIC_KEY_HEX) {
   return KEY_RE.test(String(publicKeyHex || "").trim().toLowerCase());
 }
 
-/** True only for https://<update server>/v1/updates/speech/files/<name>; false when no server is configured. */
-function isTrustedUpdateDownloadUrl(parsedUrl) {
+/** True only for https://<one of the hosts>/v1/updates/speech/files/<name>; false when no server is configured. */
+function isTrustedUpdateDownloadUrl(parsedUrl, hosts = updateDownloadHosts()) {
   if (!parsedUrl || parsedUrl.protocol !== "https:") return false;
-  const host = updateDownloadHost();
-  if (!host || parsedUrl.hostname.toLowerCase() !== host) return false;
+  if (!new Set(hosts).has(parsedUrl.hostname.toLowerCase())) return false;
   if (parsedUrl.port && parsedUrl.port !== "443") return false;
   if (parsedUrl.username || parsedUrl.password) return false;
   const p = parsedUrl.pathname;
@@ -156,7 +155,7 @@ function signatureV3UrlFor(installerUrl) {
 
 module.exports = {
   UPDATE_PUBLIC_KEY_HEX,
-  updateDownloadHost,
+  updateDownloadHosts,
   UPDATE_DOWNLOAD_PATH_PREFIX,
   SIGNED_MESSAGE_PREFIX,
   SIGNED_MESSAGE_PREFIX_V3,

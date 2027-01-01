@@ -152,7 +152,7 @@ from engine.mcp_server import (
 )
 from engine.mobile_gateway import MobilePairingGateway
 
-KAONA_VERSION = "2.14.0"
+KAONA_VERSION = "2.14.3"
 KAONA_BUILD_TAG = (
     "2026.11.11 • Kaolu Memory (Ctrl+K) • Studio Voice GTCRN • Continuity Mic QR • "
     "Serveur MCP • Compression Opus • Notes hybrides • Doublage Vocal GPU"

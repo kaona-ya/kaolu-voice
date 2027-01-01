@@ -103,6 +103,7 @@ INITIAL_DICTIONARY_SEED = [
     ("Kaolu Voice", None, "kaona"),
     ("Kaolu Suite", None, "kaona"),
     ("Kaolu Lab", None, "kaona"),
+    ("Kaolu Sample", None, "kaona"),
     ("Kaolu Cam", None, "kaona"),
     ("Kaolu Player", None, "kaona"),
     ("Kaolu Files", None, "kaona"),
@@ -121,10 +122,10 @@ INITIAL_DICTIONARY_SEED = [
     ("Kaona OS", "Kaolu Suite", "kaona"),
     ("Kaona Frame", "Kaolu Lab", "kaona"),
     ("Kaona Darkroom", "Kaolu Lab", "kaona"),
-    ("Kaona Sample", "Kaolu Lab", "kaona"),
-    ("Kaona Simple", "Kaolu Lab", "kaona"),
-    ("Kaona Sampo", "Kaolu Lab", "kaona"),
-    ("Kaona Semple", "Kaolu Lab", "kaona"),
+    ("Kaona Sample", "Kaolu Sample", "kaona"),
+    ("Kaona Simple", "Kaolu Sample", "kaona"),
+    ("Kaona Sampo", "Kaolu Sample", "kaona"),
+    ("Kaona Semple", "Kaolu Sample", "kaona"),
     ("Kaona Lens", "Kaolu Cam", "kaona"),
     ("Kaona Player", "Kaolu Player", "kaona"),
     ("Kaona Music", "Kaolu Player", "kaona"),
@@ -137,6 +138,8 @@ INITIAL_DICTIONARY_SEED = [
 
 # Set in the settings table once the words above have been given to a dictionary older than them.
 SUITE_NAMES_MARKER = "__kaolu_names_v2__"
+# Set once "Sample" has its own name in an existing dictionary.
+SAMPLE_NAME_MARKER = "__kaolu_sample_name__"
 
 
 # Names of the apps during the previous renaming, by the word after "Kao".
@@ -168,6 +171,16 @@ def rename_suite_words(conn: sqlite3.Connection, now_iso: str) -> None:
                 "INSERT OR IGNORE INTO dictionary (id, word, replacement, category, source, frequency_used, is_active, created_at) "
                 "VALUES (?, ?, NULL, ?, 'seed', 0, 1, ?)",
                 (str(uuid.uuid4()), word, category, now_iso),
+            )
+
+
+def restore_sample_name(conn: sqlite3.Connection) -> None:
+    """Once per existing dictionary: "Kaona Sample" and its misheard forms give "Kaolu Sample"."""
+    for word, replacement, _ in INITIAL_DICTIONARY_SEED:
+        if replacement == "Kaolu Sample":
+            conn.execute(
+                "UPDATE dictionary SET replacement=? WHERE word=? COLLATE NOCASE AND replacement='Kaolu Lab'",
+                (replacement, word),
             )
 
 
@@ -1061,6 +1074,9 @@ class DatabaseManager:
             if conn.execute("SELECT 1 FROM dictionary LIMIT 1").fetchone():
                 rename_suite_words(conn, datetime.now(timezone.utc).isoformat())
             conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (SUITE_NAMES_MARKER, "1"))
+        if not conn.execute("SELECT 1 FROM settings WHERE key=?", (SAMPLE_NAME_MARKER,)).fetchone():
+            restore_sample_name(conn)
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (SAMPLE_NAME_MARKER, "1"))
 
     def _seed_starters(self, conn: sqlite3.Connection) -> None:
         """The words, snippets and styles of a new installation."""

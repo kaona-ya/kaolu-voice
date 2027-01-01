@@ -187,7 +187,7 @@ function migrate(opts, log = () => {}) {
   const found = [c.userData, c.vault, c.token].some((x) => hasContent(x.former));
   try {
     if (found) {
-      if (hasContent(c.userData.former)) {
+      if (!c.direct && hasContent(c.userData.former)) {
         copyTree(c.userData, { skip: SKIP_USER_DATA });
         mergeClipboard(c.userData);
         const lan = path.join(c.userData.current, "kaona-lan");

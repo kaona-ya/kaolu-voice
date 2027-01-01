@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Optional
+from typing import Iterable, Optional
 from urllib.parse import urlparse
 
 # Raw 32-byte Ed25519 public key of the Kaona Electron suite.
@@ -229,15 +229,14 @@ def verify_update_signatures(
     return 0
 
 
-def is_trusted_download_url(url: str, host: str = "") -> bool:
-    """True only for https://<host>/v1/updates/speech/files/<name>; False when no host is given."""
+def is_trusted_download_url(url: str, hosts: Iterable[str] = ()) -> bool:
+    """True only for https://<one of the hosts>/v1/updates/speech/files/<name>; False without a host."""
     try:
         p = urlparse(str(url or ""))
         port = p.port  # raises ValueError on a malformed port
     except Exception:
         return False
-    host = (host or "").lower()
-    if not host or p.scheme != "https" or (p.hostname or "").lower() != host:
+    if p.scheme != "https" or not p.hostname or p.hostname.lower() not in {h.lower() for h in hosts}:
         return False
     if port not in (None, 443) or p.username or p.password:
         return False

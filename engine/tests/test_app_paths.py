@@ -33,6 +33,14 @@ class Folders(unittest.TestCase):
     def _dirs(self):
         return app_paths.vault_dir(env=self.env, home=self.home), app_paths.token_dir(env=self.env, home=self.home)
 
+    def test_folder_given_by_the_interface(self):
+        former = self._vault(app_paths.FORMER[1])
+        former.mkdir(parents=True)
+        (former / "kept").write_text("x")
+        given = self.home / "Own" / FOLDER
+        self.env["KAONA_VAULT_DIR"] = str(given)
+        self.assertEqual(self._dirs(), (given, given))
+
     def test_former_folder_until_the_migration_is_complete(self):
         fresh = self._dirs()
         former = self._vault(app_paths.FORMER[1])

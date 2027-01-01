@@ -3,7 +3,7 @@ const path = require("path");
 const { spawn } = require("child_process");
 const http = require("http");
 
-const { APP_NAME, BRAND, FORMER, candidates, formerFolders, formerKeyringName, resolvePaths } = require("./app-paths.cjs");
+const { APP_NAME, BRAND, FORMER, candidates, formerFolders, formerKeyringName, resolvePaths, storeLocalFolder } = require("./app-paths.cjs");
 // macOS: an update from the former app arrives under its bundle name (former-name.cjs).
 if (require("./former-name.cjs").takeCurrentName({ formerName: "Kaona Speech", currentName: APP_NAME })) {
   app.exit(0);
@@ -20,7 +20,9 @@ if (process.platform === "win32") {
 // acquire the instance lock of the user's own data folder!
 const IS_AGENT_SANDBOX =
   process.platform === "win32" && process.env.ANTIGRAVITY_AGENT === "1" && process.env.KAONA_ALLOW_REAL_LOCK !== "1";
-const PATH_OPTIONS = { home: app.getPath("home"), appData: app.getPath("appData") };
+// Microsoft Store build: the engine runs outside the package, its folders are given by their real path.
+const STORE_LOCAL = process.platform === "win32" && process.windowsStore ? storeLocalFolder() : null;
+const PATH_OPTIONS = { home: app.getPath("home"), appData: app.getPath("appData"), storeLocal: STORE_LOCAL };
 let PATHS = resolvePaths(PATH_OPTIONS);
 app.setPath("userData", PATHS.userData);
 if (process.env.KAONA_USER_DATA_DIR) {
@@ -315,6 +317,8 @@ function prepareWindowsEngine() {
       UV_PYTHON_PREFERENCE: "only-managed",
       UV_PYTHON_INSTALL_BIN: "0",
       UV_PYTHON_INSTALL_REGISTRY: "0",
+      // uv starts Python on scripts of its cache: in the Store build, Python only sees real paths.
+      ...(STORE_LOCAL ? { UV_CACHE_DIR: path.join(ENGINE_ROOT, "uv-cache") } : {}),
     });
     const run = (cmd, args) =>
       new Promise((resolve, reject) =>
@@ -340,6 +344,8 @@ function prepareWindowsEngine() {
       if (!fs.existsSync(uv)) throw new Error("uv.exe absent des ressources");
       // An existing venv keeps its Python: only a missing one is (re)created, in our folder.
       if (!fs.existsSync(python)) {
+        // Store build: a Python left by an interrupted install may hold links to paths it cannot see.
+        if (STORE_LOCAL) fs.rmSync(WIN_ENGINE_PYTHON_DIR, { recursive: true, force: true });
         await run(uv, ["python", "install", "3.12"]);
         await run(uv, ["venv", "-q", "-p", "3.12", path.join(ENGINE_ROOT, "engine", ".venv")]);
       }
@@ -849,6 +855,8 @@ function ensurePythonEngine() {
     }
     if (IS_WINDOWS_STORE) childEnv.KAONA_WINDOWS_STORE = "1";
     else delete childEnv.KAONA_WINDOWS_STORE;
+    if (STORE_LOCAL) childEnv.KAONA_VAULT_DIR = PATHS.vault;
+    else delete childEnv.KAONA_VAULT_DIR;
     delete childEnv.ELECTRON_RUN_AS_NODE;
     if (!IS_AGENT_SANDBOX) {
       delete childEnv.ANTIGRAVITY_AGENT;

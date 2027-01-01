@@ -39,6 +39,20 @@ function lastUsed(vault, fsx = fs) {
   return Math.max(at(db), at(`${db}-wal`));
 }
 
+/**
+ * Microsoft Store build: real path of the folder where Windows keeps what the package writes under
+ * %LOCALAPPDATA%; null when `execPath` is not inside an installed package.
+ * Only the programs of the package see those files under %LOCALAPPDATA%. The engine's Python is not
+ * one of them: Windows starts it outside the package, so it needs the real path.
+ */
+function storeLocalFolder({ execPath = process.execPath, env = process.env, home = os.homedir(), fsx = fs } = {}) {
+  const m = /[\\/]WindowsApps[\\/]([^\\/_]+)_[^\\/]*_([a-z0-9]+)[\\/]/i.exec(execPath || "");
+  if (!m) return null;
+  const p = path.win32;
+  const own = p.join(env.LOCALAPPDATA || p.join(home, "AppData", "Local"), "Packages", `${m[1]}_${m[2]}`);
+  return fsx.existsSync(own) ? p.join(own, "LocalCache", "Local") : null;
+}
+
 function bases({ platform = process.platform, env = process.env, home = os.homedir(), appData }) {
   const p = platform === "win32" ? path.win32 : path.posix;
   if (platform === "win32") {
@@ -75,16 +89,37 @@ function pickFormer(list, fsx = fs) {
   return complete && lastUsed(latest.vault, fsx) >= lastUsed(oldest.vault, fsx) ? latest : oldest;
 }
 
+function currentFolders(opts) {
+  const now = foldersOf(bases(opts), { name: BRAND.app, folder: BRAND.folder, unix: BRAND.slug });
+  if (!opts.storeLocal) return now;
+  const vault = path.join(opts.storeLocal, BRAND.folder);
+  return { ...now, vault, token: vault };
+}
+
+/**
+ * Store build: data that the app downloaded from the site left at the current name, as the package sees
+ * it under %LOCALAPPDATA%, and that its own folder does not have yet. Null when there is none.
+ */
+function directFolders(opts, fsx) {
+  if (!opts.storeLocal) return null;
+  const seen = foldersOf(bases(opts), { name: BRAND.app, folder: BRAND.folder, unix: BRAND.slug });
+  const own = currentFolders(opts).vault;
+  const onlyThere = (...file) => fsx.existsSync(path.join(seen.vault, ...file)) && !fsx.existsSync(path.join(own, ...file));
+  return onlyThere(MARKER) || onlyThere(...DATABASE) ? seen : null;
+}
+
 /** Current and former folder of each kind. */
 function candidates(opts) {
-  const now = foldersOf(bases(opts), { name: BRAND.app, folder: BRAND.folder, unix: BRAND.slug });
-  const before = pickFormer(formerFolders(opts), opts.fsx || fs);
+  const fsx = opts.fsx || fs;
+  const now = currentFolders(opts);
+  const direct = directFolders(opts, fsx);
+  const before = direct || pickFormer(formerFolders(opts), fsx);
   const both = (kind) => ({ current: now[kind], former: before[kind] });
-  return { userData: both("userData"), vault: both("vault"), token: both("token"), keyring: before.keyring };
+  return { userData: both("userData"), vault: both("vault"), token: both("token"), keyring: before.keyring, direct: Boolean(direct) };
 }
 
 function isMigrated(c, fsx = fs) {
-  return fsx.existsSync(path.join(c.vault.current, MARKER));
+  return !c.direct && fsx.existsSync(path.join(c.vault.current, MARKER));
 }
 
 /** The folders to use now: { userData, vault, token, former } (former: true while the old ones are in use). */
@@ -109,5 +144,5 @@ function formerKeyringName(userData, { former, keyring }, fsx = fs) {
 
 module.exports = {
   APP_NAME, BRAND, FORMER, FORMER_KEYRING_MARK, MARKER,
-  candidates, formerFolders, formerKeyringName, hasContent, isMigrated, resolvePaths,
+  candidates, formerFolders, formerKeyringName, hasContent, isMigrated, resolvePaths, storeLocalFolder,
 };

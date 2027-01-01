@@ -4,7 +4,7 @@ import unittest
 
 from engine.brain.lexicon import lexicon_engine
 
-SUITE = ["Kaolu Suite", "Kaolu Lab", "Kaolu Voice", "Kaolu Files", "Kaolu Cam", "Kaolu Player",
+SUITE = ["Kaolu Suite", "Kaolu Lab", "Kaolu Sample", "Kaolu Voice", "Kaolu Files", "Kaolu Cam", "Kaolu Player",
          "Kaolu Capture", "Kaolu Ring", "Kaolu Clipboard", "Kaolu Account", "Kaolu ID"]
 FORMER = {"Kaona Flow": "Kaolu Voice", "Kaona Speech": "Kaolu Voice", "Kaona Studio": "Kaolu Suite", "Kaona OS": "Kaolu Suite",
           "Kaona Frame": "Kaolu Lab", "Kaona Darkroom": "Kaolu Lab", "Kaona Lens": "Kaolu Cam", "Kaona Player": "Kaolu Player",
@@ -43,6 +43,11 @@ class SuiteNamesTests(unittest.TestCase):
                             "Kao Speak": "Kaolu Voice", "Kao Lens": "Kaolu Cam", "Kao Lab": "Kaolu Lab",
                             "Kaona Voice": "Kaolu Voice"}.items():
             self.assertEqual(fix(heard), name)
+
+    def test_sample_and_lab_are_two_apps(self):
+        for heard in ("Kaolu Sample", "kaolu sample", "Kaona Sample", "Kaona Sampo", "Kaona Semple"):
+            self.assertEqual(fix(f"ouvre {heard} maintenant"), "ouvre Kaolu Sample maintenant")
+        self.assertEqual(fix("Kaolu Sample et Kaolu Lab"), "Kaolu Sample et Kaolu Lab")
 
     def test_wheel_is_not_reel(self):
         self.assertEqual(fix("Kaolu Wheel"), "Kaolu Ring")

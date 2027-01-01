@@ -4,9 +4,10 @@
 // by git, packed with the app). A development run (`electron .`) also reads the environment variables
 // below; an installed app never does, so a program of the user's account cannot redirect updates.
 //
-//   api    KAONA_API         account and update server (https origin)
-//   relay  KAONA_RELAY_URL   bug-report relay (https origin)
-//   site   KAONA_SITE_URL    public site (https origin)
+//   api    KAONA_API               account and update server (https origin)
+//   files  KAONA_UPDATE_FILES_URL  address that server gives its update files (https origin)
+//   relay  KAONA_RELAY_URL         bug-report relay (https origin)
+//   site   KAONA_SITE_URL          public site (https origin)
 //
 // A missing or invalid address is "": the feature reports "service not configured" and every trust
 // check built on it refuses.
@@ -14,7 +15,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const ENV_NAMES = { api: "KAONA_API", relay: "KAONA_RELAY_URL", site: "KAONA_SITE_URL" };
+const ENV_NAMES = { api: "KAONA_API", files: "KAONA_UPDATE_FILES_URL", relay: "KAONA_RELAY_URL", site: "KAONA_SITE_URL" };
 const FILE = path.join(__dirname, "services.local.json");
 let injected = null;
 
@@ -55,10 +56,13 @@ function read(proc = process) {
 
 const apiBase = (proc) => read(proc).api;
 const siteBase = (proc) => read(proc).site;
-/** The only host an installer may be downloaded from, or "" (nothing is trusted). */
-const apiHost = (proc) => {
-  const a = read(proc).api;
-  return a ? new URL(a).hostname : "";
+/**
+ * The only hosts an installer may be downloaded from: the update server and the address it gives its
+ * files. None without an update server (nothing is trusted).
+ */
+const updateHosts = (services = read()) => {
+  const [api, files] = [origin(services.api), origin(services.files)];
+  return api ? [api, files].filter(Boolean).map((a) => new URL(a).hostname) : [];
 };
 
-module.exports = { configure, apiBase, siteBase, apiHost, origin };
+module.exports = { configure, apiBase, siteBase, updateHosts, origin };

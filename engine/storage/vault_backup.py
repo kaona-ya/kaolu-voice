@@ -167,7 +167,7 @@ def get_vault_summary(db: Any) -> Dict[str, Any]:
 
 def create_vault_backup(
     db: Any,
-    app_version: str = "2.14.0",
+    app_version: str = "2.14.3",
     include_audio: bool = False,
     password: Optional[str] = None,
 ) -> Tuple[bytes, str, Dict[str, Any]]:

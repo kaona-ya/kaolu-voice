@@ -35,7 +35,7 @@
       return settings;
     }
     if (path === "/api/status") return { state: "idle", mode: "dictation", engine_pid: 1, audio: {} };
-    if (path === "/api/version") return { version: "2.14.0", up_to_date: true };
+    if (path === "/api/version") return { version: "2.14.3", up_to_date: true };
     if (method !== "GET") return { ok: true };
     const last = path.split("/").pop() || "";
     return /s$/.test(last) && !/status|settings|stats/.test(last) ? [] : {};

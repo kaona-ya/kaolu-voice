@@ -42,6 +42,14 @@ export function speechLangTag(lang: string | null | undefined): string {
   return SPEECH_TAGS[code] || "en-US";
 }
 
+function spokenLanguage(): string {
+  try {
+    return localStorage.getItem("kaolu:langue-parlee") || "";
+  } catch {
+    return "";
+  }
+}
+
 /** Recognition errors after which listening again cannot help. */
 const FATAL_ERRORS: Record<string, WebDictationNotice> = {
   "not-allowed": "denied",
@@ -93,6 +101,8 @@ export class WebDictation {
   private interimText = "";
   private startedAt = 0;
   private mode = "hands_free";
+  /** The microphone the visitor allowed, handed to the recognizer where the browser accepts a track. */
+  private stream: any = null;
   private levelTimer: any = null;
   private recEnded = true;
   private restarts: number[] = [];
@@ -193,18 +203,22 @@ export class WebDictation {
     if (this.deps.getUserMedia) {
       try {
         const stream = await this.deps.getUserMedia({ audio: true });
-        try {
-          stream?.getTracks?.().forEach((t: any) => t.stop());
-        } catch {
-          /* already stopped */
+        // Stopped, or stopped and started again, while the browser asked for the microphone: only this
+        // answer is released, the session that took over keeps its own.
+        if (session !== this.session || !this.listening) {
+          this.stopTracks(stream);
+          return { ok: true, state: "idle" };
         }
+        // Where start() takes a track, the recognizer hears the microphone chosen in the browser;
+        // alone, it listens to the system's default one, which can be another.
+        this.closeStream();
+        this.stream = stream;
+        if (typeof this.deps.SpeechRecognition.available !== "function") this.closeStream();
       } catch (err: any) {
         if (session !== this.session || !this.listening) return { ok: true, state: "idle" };
         const name = String(err?.name || "");
         return this.failAtStart(name === "NotFoundError" || name === "OverconstrainedError" ? "no-mic" : "denied");
       }
-      // Stopped, or stopped and started again, while the browser asked for the microphone.
-      if (session !== this.session || !this.listening) return { ok: true, state: "idle" };
     }
 
     this.startLevels();
@@ -218,6 +232,32 @@ export class WebDictation {
     this.notice(kind);
     await this.stop();
     return { ok: true, state: "idle", notice: kind };
+  }
+
+  private stopTracks(stream: any) {
+    try {
+      stream?.getTracks?.().forEach((t: any) => t.stop());
+    } catch {
+      /* already stopped */
+    }
+  }
+
+  private closeStream() {
+    this.stopTracks(this.stream);
+    this.stream = null;
+  }
+
+  private listen(rec: any) {
+    const track = this.stream?.getAudioTracks?.()[0];
+    if (track) {
+      try {
+        rec.start(track);
+        return;
+      } catch {
+        /* the track is not accepted: the default microphone */
+      }
+    }
+    rec.start();
   }
 
   private openRecognizer() {
@@ -243,7 +283,8 @@ export class WebDictation {
     this.rec = rec;
     this.recEnded = false;
     this.restarts = [];
-    rec.lang = speechLangTag(this.lang);
+    // The site asks which language the visitor speaks: it can differ from the language of the screens.
+    rec.lang = speechLangTag(spokenLanguage() || this.lang);
     rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
@@ -285,7 +326,7 @@ export class WebDictation {
         this.restarts.push(now);
         if (this.restarts.length <= 5) {
           try {
-            rec.start();
+            this.listen(rec);
             return;
           } catch {
             /* falls through: finished */
@@ -303,7 +344,7 @@ export class WebDictation {
       if (this.fatal && this.listening && !this.stopping) void this.stop();
     };
     try {
-      rec.start();
+      this.listen(rec);
     } catch {
       this.recEnded = true;
       this.fatal = "unsupported";
@@ -332,6 +373,7 @@ export class WebDictation {
   }
 
   private releaseAudio() {
+    this.closeStream();
     if (this.levelTimer) {
       this.deps.clearInterval(this.levelTimer);
       this.levelTimer = null;
@@ -387,9 +429,9 @@ export class WebDictation {
     this.releaseAudio();
 
     const spoken = this.combined();
-    if (!spoken && !this.fatal && this.supported) {
-      // Recognition worked but heard nothing: no demo sentence, the visitor is told so.
-      this.notice("no-speech");
+    if (!spoken) {
+      // Nothing was written: the visitor is told why, and no sentence is made up.
+      if (!this.fatal) this.notice("no-speech");
       this.emit({ type: "state_changed", state: "cancelled", mode: this.mode });
       return { ok: true, state: "idle", text: "" };
     }

@@ -1740,6 +1740,7 @@ def build_whisper_prompt_and_hotwords(
         "Kaolu Voice",
         "Kaolu Suite",
         "Kaolu Lab",
+        "Kaolu Sample",
         "Kaolu Player",
         "Kaolu Cam",
         "Kaolu Files",

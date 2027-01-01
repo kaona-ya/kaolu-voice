@@ -5,6 +5,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import Module, { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
 
 const require = createRequire(import.meta.url);
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
@@ -77,6 +79,102 @@ test("main: Store flag from process.windowsStore, passed to the engine, no quit-
   assert.match(m, /if \(IS_WINDOWS_STORE\) childEnv\.KAONA_WINDOWS_STORE = "1";\s*else delete childEnv\.KAONA_WINDOWS_STORE;/);
   assert.match(m, /if \(process\.platform !== "win32" \|\| IS_WINDOWS_STORE\) return;/);
   assert.match(m, /ipcMain\.on\("kaona-flow:platform-info-sync"/);
+});
+
+const { MARKER, resolvePaths, storeLocalFolder } = require("../electron/app-paths.cjs");
+const { migrate } = require("../electron/legacy-migration.cjs");
+
+test("store folder: real path of the package's own data, null outside a package", () => {
+  const env = { LOCALAPPDATA: "C:\\Users\\user\\AppData\\Local" };
+  const own = `${env.LOCALAPPDATA}\\Packages\\Example.App_abc123def456g`;
+  const at = (execPath, there = true) => storeLocalFolder({ execPath, env, fsx: { existsSync: (p) => there && p === own } });
+  assert.equal(at("C:\\Program Files\\WindowsApps\\Example.App_2.0.1.0_x64__abc123def456g\\app\\App.exe"), `${own}\\LocalCache\\Local`);
+  assert.equal(at("X:\\Program Files\\WindowsApps\\Example.App_2.0.1.0_x64__abc123def456g\\app\\App.exe"), `${own}\\LocalCache\\Local`);
+  assert.equal(at("C:\\Program Files\\WindowsApps\\Example.App_2.0.1.0_x64__abc123def456g\\app\\App.exe", false), null);
+  assert.equal(at("C:\\Users\\user\\AppData\\Local\\Programs\\App\\App.exe"), null);
+});
+
+// `local` stands for %LOCALAPPDATA% as the package sees it, `own` for its real folder.
+function storeProfile(fn) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "voice-store-"));
+  const local = path.join(home, "Local");
+  const own = path.join(home, "Own");
+  const put = (base, rel, text = "x") => {
+    fs.mkdirSync(path.dirname(path.join(base, rel)), { recursive: true });
+    fs.writeFileSync(path.join(base, rel), text);
+  };
+  const has = (rel) => fs.existsSync(path.join(own, "KaoluVoice", rel));
+  const opts = { platform: "win32", home, appData: path.join(home, "Roaming"), env: { LOCALAPPDATA: local }, storeLocal: own };
+  try {
+    fn({ local, own, put, has, opts });
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+const database = (base, text) => {
+  const file = path.join(base, "KaoluVoice", "runtime", "data", "kaona_flow.sqlite");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new (require("node:sqlite").DatabaseSync)(file);
+  db.exec("CREATE TABLE IF NOT EXISTS t (v TEXT)");
+  if (text) db.prepare("INSERT INTO t VALUES (?)").run(text);
+  const rows = db.prepare("SELECT v FROM t").all().map((r) => r.v);
+  db.close();
+  return rows;
+};
+
+test("store data: a new user works in the package's real folder", () => {
+  storeProfile(({ own, has, opts }) => {
+    const vault = path.join(own, "KaoluVoice");
+    assert.equal(resolvePaths(opts).vault, vault);
+    assert.equal(migrate(opts), "fresh");
+    assert.ok(has(MARKER));
+    const after = resolvePaths(opts);
+    assert.deepEqual([after.vault, after.token, after.former], [vault, vault, false]);
+  });
+});
+
+test("store data: what the app from the site left is copied once, never moved", () => {
+  storeProfile(({ local, own, put, has, opts }) => {
+    put(local, `KaoluVoice/${MARKER}`, "{}");
+    put(local, "KaoluVoice/models/a.bin");
+    put(local, "KaoluVoice/runtime/engine/main.py");
+    put(path.join(opts.appData, "Kaolu Voice"), "Preferences", "kept");
+    database(local, "dictated");
+    assert.deepEqual([resolvePaths(opts).vault, resolvePaths(opts).former], [path.join(local, "KaoluVoice"), true]);
+    assert.equal(migrate(opts), "migrated");
+    assert.deepEqual(database(own), ["dictated"]);
+    assert.ok(has("models/a.bin") && has("runtime/engine-consent.txt") && !has("runtime/engine"));
+    assert.ok(fs.existsSync(path.join(local, "KaoluVoice/runtime/engine/main.py")));
+    assert.equal(fs.readFileSync(path.join(opts.appData, "Kaolu Voice", "Preferences"), "utf8"), "kept");
+    assert.equal(resolvePaths(opts).vault, path.join(own, "KaoluVoice"));
+    database(local, "later");
+    assert.equal(migrate(opts), "done");
+    assert.deepEqual(database(own), ["dictated"]);
+  });
+});
+
+test("store data: a package already started before its engine ever ran still takes the data", () => {
+  storeProfile(({ local, own, put, opts }) => {
+    put(own, `KaoluVoice/${MARKER}`, "{}");
+    database(local, "dictated");
+    assert.equal(migrate(opts), "migrated");
+    assert.deepEqual(database(own), ["dictated"]);
+  });
+});
+
+test("store data: an older name is read where the package sees it", () => {
+  storeProfile(({ local, has, put, opts }) => {
+    put(local, "KaonaSpeech/models/a.bin");
+    assert.equal(migrate(opts), "migrated");
+    assert.ok(has("models/a.bin") && has(MARKER));
+  });
+});
+
+test("main: real folder given to uv and to the engine in the Store build only", () => {
+  const m = read("../electron/main.cjs");
+  assert.match(m, /const STORE_LOCAL = process\.platform === "win32" && process\.windowsStore \? storeLocalFolder\(\) : null;/);
+  assert.match(m, /STORE_LOCAL \? \{ UV_CACHE_DIR: path\.join\(ENGINE_ROOT, "uv-cache"\) \}/);
+  assert.match(m, /if \(STORE_LOCAL\) childEnv\.KAONA_VAULT_DIR = PATHS\.vault;\s*else delete childEnv\.KAONA_VAULT_DIR;/);
 });
 
 function loadPreload(sendSync) {

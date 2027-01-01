@@ -25,6 +25,7 @@ Features:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -86,9 +87,30 @@ if os.name == "posix":
 # that copy before dpkg reads it (installer/linux/install-update.py).
 LINUX_INSTALL_HELPER = "/usr/lib/kaolu-voice/install-update"
 
+# Waits, in seconds, before asking again for a signature the server could not give.
+SIGNATURE_RETRY_DELAYS = (1.0, 3.0, 6.0)
+
+
+async def _get_signature(client: httpx.AsyncClient, url: str) -> httpx.Response:
+    """GET, asked again after a passing failure: no answer, 429 or 5xx.
+
+    Any other answer is returned at once, and the last failure is returned or raised as it is:
+    the caller still decides, and still refuses the update.
+    """
+    for delay in SIGNATURE_RETRY_DELAYS:
+        try:
+            resp = await client.get(url)
+            if resp.status_code != 429 and resp.status_code < 500:
+                return resp
+        except httpx.TransportError:
+            pass
+        await asyncio.sleep(delay)
+    return await client.get(url)
+
+
 def is_safe_update_url(url: str) -> bool:
-    """Installers come from kaona-api only: no other host, no GitHub."""
-    return is_trusted_download_url(url, services_config.api_host())
+    """Installers come from the update server only: no other host, no GitHub."""
+    return is_trusted_download_url(url, services_config.update_hosts())
 
 
 def parse_semver(ver: str) -> Tuple[int, int, int, str]:
@@ -610,7 +632,8 @@ class SignedOTAUpdater:
 
         <installer>.v3.sig first (bound to this platform): when served, it alone decides. A clean
         404 means "not published": then <installer>.sig (v2), while MIN_SIGNATURE_VERSION is 2.
-        Any other answer or error refuses the update.
+        Any other answer or error refuses the update, once asked again a few times when it may
+        be passing (_get_signature).
         """
         sig3_url = signature_v3_url_for(installer_url)
         sig_url = signature_url_for(installer_url)
@@ -619,7 +642,7 @@ class SignedOTAUpdater:
         kaona_plat = self._kaona_platform()
         try:
             async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
-                resp3 = await client.get(sig3_url)
+                resp3 = await _get_signature(client, sig3_url)
                 if resp3.status_code == 200 and len(resp3.content) <= MAX_SIGNATURE_BYTES:
                     sig3_text = resp3.content.decode("ascii", "replace")
                     ok = verify_update_signature_v3(kaona_plat, version, sha256_hex, sig3_text)
@@ -633,7 +656,7 @@ class SignedOTAUpdater:
                     return False, f"Signature de l'éditeur (v3) illisible (HTTP {resp3.status_code}) : mise à jour refusée."
                 if MIN_SIGNATURE_VERSION > 2:
                     return False, "Signature de l'éditeur liée à la plateforme (v3) absente : mise à jour refusée."
-                resp = await client.get(sig_url)
+                resp = await _get_signature(client, sig_url)
         except Exception as err:
             return False, f"Signature de l'éditeur introuvable ({type(err).__name__}) : mise à jour refusée."
         if resp.status_code != 200 or len(resp.content) > MAX_SIGNATURE_BYTES:
